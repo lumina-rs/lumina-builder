@@ -13,7 +13,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, Color, CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, View,
+    AlignItems, Color, CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, View, clone,
 };
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::label;
@@ -309,131 +309,137 @@ impl TreePanelState {
         // Snapshot the current rename target so the row renderer below can
         // check membership without re-reading the signal per row.
         let rename_target = self.rename_target.get();
-        let rename_buffer = self.rename_buffer.clone();
-        let panel_for_row = self.clone();
         let selected_text = theme.list().selected_text.unwrap_or(Color::WHITE);
 
         // Build the tree_view.
-        let mut tv = tree_view(&tree_nodes, move |data: &NodeData, _depth, is_selected| {
-            // If this row is the rename target, swap the label for an inline
-            // text_input. The field lets Escape through, and the wrapping view
-            // takes it to cancel the rename.
-            if rename_target.as_deref() == Some(data.node_id.as_str()) {
-                let panel = panel_for_row.clone();
-                let input = text_input(&rename_buffer)
-                    .request_focus()
-                    .on_submit({
-                        let panel = panel.clone();
-                        move |_text: &str| panel.commit_rename()
-                    })
-                    .on_blur({
-                        let panel = panel.clone();
-                        move || panel.commit_rename()
-                    })
-                    .build()
-                    .fill_width();
-                return View::new()
-                    .style(Style::new().width_percent(100.0).flex_grow(1.0))
-                    .child(input)
-                    .focusable(false)
-                    .on_key_down(move |e: &KeyEvent| match e {
-                        KeyEvent::Down {
-                            key: Key::Escape, ..
-                        } => {
-                            panel.cancel_rename();
-                            EventResult::Consume
-                        }
-                        _ => EventResult::Propagate,
-                    });
-            }
-
-            let color = if data.hidden {
-                tc.text_tertiary
-            } else if is_selected {
-                selected_text
-            } else {
-                tc.text
-            };
-            let name_view = label(&data.display_name).caption().color(color).build();
-            if data.repeater_count.is_some()
-                || data.state_badge.is_some()
-                || data.responsive_badge.is_some()
-            {
-                let (badge_bg, badge_fg) = if is_selected {
-                    (selected_text.with_alpha(0.14), selected_text)
-                } else {
-                    crate::theme::accent_pill(tc.primary, tc.surface, 0.18)
-                };
-                let make_badge = |text: String| {
-                    View::new()
-                        .style(
-                            Style::new()
-                                .padding_left(Space::Px(5.0))
-                                .padding_right(Space::Px(5.0))
-                                .padding_top(Space::Px(1.0))
-                                .padding_bottom(Space::Px(1.0))
-                                .corner_radius(Radius::Px(4.0))
-                                .background(badge_bg)
-                                .flex_shrink(0.0),
-                        )
-                        .child(
-                            label(text)
-                                .font_size((small.size - 1.0).max(9.0))
-                                .color(badge_fg)
-                                .build(),
-                        )
-                };
-                let mut row_items = vec![name_view];
-                if let Some(ref st_label) = data.state_badge {
-                    row_items.push(make_badge(st_label.clone()));
-                }
-                if let Some(ref resp_label) = data.responsive_badge {
-                    let mut badge = make_badge(resp_label.clone());
-                    if let Some(class) = data.first_responsive_class {
-                        let panel = panel_for_row.clone();
-                        let nid = data.node_id.clone();
-                        badge = badge
-                            .key(format!("layer-resp-badge-{}", data.node_id))
-                            .role(Role::Button)
-                            .label(format!(
-                                "Inspect {} responsive override on {}",
-                                class.label(),
-                                data.display_name
-                            ))
-                            .with_style(|s| s.cursor(CursorStyle::Pointer))
-                            .on_click_event(move |_| {
-                                panel.commit_rename();
-                                panel.canvas.selection.set(HashSet::from([nid.clone()]));
-                                if let Some(cb) = &panel.on_inspect_responsive {
-                                    cb(class);
+        let mut tv = tree_view(
+            &tree_nodes,
+            clone!(
+                [self.rename_buffer => rename_buffer, self => panel_for_row],
+                move |data: &NodeData, _depth, is_selected| {
+                    // If this row is the rename target, swap the label for an inline
+                    // text_input. The field lets Escape through, and the wrapping view
+                    // takes it to cancel the rename.
+                    if rename_target.as_deref() == Some(data.node_id.as_str()) {
+                        let input = text_input(&rename_buffer)
+                            .request_focus()
+                            .on_submit(clone!([panel_for_row => panel], move |_text: &str| {
+                                panel.commit_rename()
+                            }))
+                            .on_blur(clone!([panel_for_row => panel], move || {
+                                panel.commit_rename()
+                            }))
+                            .build()
+                            .fill_width();
+                        return View::new()
+                            .style(Style::new().width_percent(100.0).flex_grow(1.0))
+                            .child(input)
+                            .focusable(false)
+                            .on_key_down(clone!(
+                                [panel_for_row => panel],
+                                move |e: &KeyEvent| match e {
+                                    KeyEvent::Down {
+                                        key: Key::Escape, ..
+                                    } => {
+                                        panel.cancel_rename();
+                                        EventResult::Consume
+                                    }
+                                    _ => EventResult::Propagate,
                                 }
-                                EventResult::Consume
-                            });
+                            ));
                     }
-                    row_items.push(badge);
+
+                    let color = if data.hidden {
+                        tc.text_tertiary
+                    } else if is_selected {
+                        selected_text
+                    } else {
+                        tc.text
+                    };
+                    let name_view = label(&data.display_name).caption().color(color).build();
+                    if data.repeater_count.is_some()
+                        || data.state_badge.is_some()
+                        || data.responsive_badge.is_some()
+                    {
+                        let (badge_bg, badge_fg) = if is_selected {
+                            (selected_text.with_alpha(0.14), selected_text)
+                        } else {
+                            crate::theme::accent_pill(tc.primary, tc.surface, 0.18)
+                        };
+                        let make_badge = |text: String| {
+                            View::new()
+                                .style(
+                                    Style::new()
+                                        .padding_left(Space::Px(5.0))
+                                        .padding_right(Space::Px(5.0))
+                                        .padding_top(Space::Px(1.0))
+                                        .padding_bottom(Space::Px(1.0))
+                                        .corner_radius(Radius::Px(4.0))
+                                        .background(badge_bg)
+                                        .flex_shrink(0.0),
+                                )
+                                .child(
+                                    label(text)
+                                        .font_size((small.size - 1.0).max(9.0))
+                                        .color(badge_fg)
+                                        .build(),
+                                )
+                        };
+                        let mut row_items = vec![name_view];
+                        if let Some(ref st_label) = data.state_badge {
+                            row_items.push(make_badge(st_label.clone()));
+                        }
+                        if let Some(ref resp_label) = data.responsive_badge {
+                            let mut badge = make_badge(resp_label.clone());
+                            if let Some(class) = data.first_responsive_class {
+                                badge = badge
+                                    .key(format!("layer-resp-badge-{}", data.node_id))
+                                    .role(Role::Button)
+                                    .label(format!(
+                                        "Inspect {} responsive override on {}",
+                                        class.label(),
+                                        data.display_name
+                                    ))
+                                    .with_style(|s| s.cursor(CursorStyle::Pointer))
+                                    .on_click_event(clone!(
+                                        [panel_for_row => panel, data.node_id => nid],
+                                        move |_| {
+                                            panel.commit_rename();
+                                            panel
+                                                .canvas
+                                                .selection
+                                                .set(HashSet::from([nid.clone()]));
+                                            if let Some(cb) = &panel.on_inspect_responsive {
+                                                cb(class);
+                                            }
+                                            EventResult::Consume
+                                        }
+                                    ));
+                            }
+                            row_items.push(badge);
+                        }
+                        if let Some(count) = data.repeater_count {
+                            row_items.push(make_badge(format!("\u{00D7}{count}")));
+                        }
+                        View::new()
+                            .style(
+                                Style::new()
+                                    .row()
+                                    .align(AlignItems::Center)
+                                    .gap(Space::Px(6.0)),
+                            )
+                            .children(row_items)
+                    } else {
+                        name_view
+                    }
                 }
-                if let Some(count) = data.repeater_count {
-                    row_items.push(make_badge(format!("\u{00D7}{count}")));
-                }
-                View::new()
-                    .style(
-                        Style::new()
-                            .row()
-                            .align(AlignItems::Center)
-                            .gap(Space::Px(6.0)),
-                    )
-                    .children(row_items)
-            } else {
-                name_view
-            }
-        })
+            ),
+        )
         .indent_width(12.0)
         .horizontal_overflow(true)
         .expanded_signal(self.expanded.clone())
-        .on_select({
-            let selection = self.canvas.selection.clone();
-            let panel = self.clone();
-            let id_map = id_map.clone();
+        .on_select(clone!(
+            [self.canvas.selection => selection, self => panel, id_map],
             move |hash_id: u64| {
                 // A click on a different row while a rename is in progress
                 // commits the rename (Finder-style) rather than dropping it.
@@ -442,30 +448,26 @@ impl TreePanelState {
                     selection.set(HashSet::from([string_id.clone()]));
                 }
             }
-        })
-        .on_context_menu({
-            let panel = self.clone();
-            let id_map = id_map.clone();
-            move |hash_id: u64, event| {
-                let Some(string_id) = id_map.get(&hash_id).cloned() else {
-                    return EventResult::Propagate;
-                };
-                // Select the right-clicked row if it isn't already selected,
-                // matching canvas/Finder behavior.
-                panel.canvas.selection.update(|s| {
-                    if !s.contains(&string_id) {
-                        s.clear();
-                        s.insert(string_id.clone());
-                    }
-                });
-                panel.ctx_target.set(Some(string_id));
-                panel.ctx_position.set((event.x, event.y));
-                panel.ctx_visible.set(true);
-                EventResult::Consume
-            }
-        })
-        .trailing_actions({
-            let canvas = self.canvas.clone();
+        ))
+        .on_context_menu(clone!([self => panel, id_map], move |hash_id: u64, event| {
+            let Some(string_id) = id_map.get(&hash_id).cloned() else {
+                return EventResult::Propagate;
+            };
+            // Select the right-clicked row if it isn't already selected,
+            // matching canvas/Finder behavior.
+            panel.canvas.selection.update(|s| {
+                if !s.contains(&string_id) {
+                    s.clear();
+                    s.insert(string_id.clone());
+                }
+            });
+            panel.ctx_target.set(Some(string_id));
+            panel.ctx_position.set((event.x, event.y));
+            panel.ctx_visible.set(true);
+            EventResult::Consume
+        }))
+        .trailing_actions(clone!(
+            [self.canvas => canvas],
             move |data: &NodeData, _depth, _is_selected| {
                 let eye_icon = build_action_icon(
                     widget_icons.as_ref(),
@@ -494,36 +496,27 @@ impl TreePanelState {
                     },
                 );
 
-                let node_id = data.node_id.clone();
                 let eye_btn = eye_icon
                     .with_style(|s| s.cursor(CursorStyle::Pointer))
-                    .on_click_event({
-                        let canvas = canvas.clone();
-                        let id = node_id.clone();
-                        move |_| {
-                            canvas.toggle_hide(&id);
-                            EventResult::Consume
-                        }
-                    })
+                    .on_click_event(clone!([canvas, data.node_id => id], move |_| {
+                        canvas.toggle_hide(&id);
+                        EventResult::Consume
+                    }))
                     .role(Role::Button)
                     .label(if data.hidden { "Show" } else { "Hide" });
 
                 let lock_btn = lock_icon
                     .with_style(|s| s.cursor(CursorStyle::Pointer))
-                    .on_click_event({
-                        let canvas = canvas.clone();
-                        let id = data.node_id.clone();
-                        move |_| {
-                            canvas.toggle_lock(&id);
-                            EventResult::Consume
-                        }
-                    })
+                    .on_click_event(clone!([canvas, data.node_id => id], move |_| {
+                        canvas.toggle_lock(&id);
+                        EventResult::Consume
+                    }))
                     .role(Role::Button)
                     .label(if data.locked { "Unlock" } else { "Lock" });
 
                 vec![eye_btn, lock_btn]
             }
-        })
+        ))
         .a11y_label(|data: &NodeData| data.display_name.clone());
 
         // Wire type icons via node_icon callback.
@@ -565,10 +558,8 @@ impl TreePanelState {
     /// closure rebuilds the menu each time it opens so labels stay in sync
     /// with the current node state (lock/hide) and available screens.
     fn build_context_menu_registration(&self) -> OverlayRegistration {
-        let content: Rc<dyn Fn() -> View> = {
-            let panel = self.clone();
-            Rc::new(move || panel.build_context_menu_content())
-        };
+        let content: Rc<dyn Fn() -> View> =
+            Rc::new(clone!([self => panel], move || panel.build_context_menu_content()));
 
         OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
             self.ctx_visible.clone(),
@@ -581,10 +572,9 @@ impl TreePanelState {
     /// Mirrors the canvas context menu so the two panels offer the same
     /// operations, with an extra Rename action and a Move to Screen submenu.
     fn build_context_menu_content(&self) -> View {
-        let canvas = self.canvas.clone();
+        let canvas = &self.canvas;
         let target = self.ctx_target.get_untracked();
         let has_clipboard = !canvas.clipboard.get_untracked().nodes.is_empty();
-        let close_signal = self.ctx_visible.clone();
 
         let items: Vec<MenuEntry> = if let Some(ref nid) = target {
             let proj = canvas.project.get_untracked();
@@ -624,66 +614,47 @@ impl TreePanelState {
                 .enumerate()
                 .filter(|(i, _)| *i != idx)
                 .map(|(target_idx, screen)| {
-                    let c = canvas.clone();
-                    let id = nid.clone();
                     menu_item(&screen.name)
-                        .action(move || c.move_node_to_screen(&id, target_idx))
+                        .action(clone!([canvas => c, nid => id], move || {
+                            c.move_node_to_screen(&id, target_idx)
+                        }))
                         .into()
                 })
                 .collect();
             let has_other_screens = !screen_entries.is_empty();
-
-            let nid_owned = nid.clone();
 
             let _ = canvas.actions.revision().get();
             let mut entries: Vec<MenuEntry> = vec![
                 menu_item("Cut")
                     .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_CUT))
                     .disabled(is_root)
-                    .action({
-                        let c = canvas.clone();
-                        move || c.cut_selected()
-                    })
+                    .action(clone!([canvas => c], move || c.cut_selected()))
                     .into(),
                 menu_item("Copy")
                     .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_COPY))
-                    .action({
-                        let c = canvas.clone();
-                        move || c.copy_selected()
-                    })
+                    .action(clone!([canvas => c], move || c.copy_selected()))
                     .into(),
                 menu_item("Paste")
                     .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_PASTE))
                     .disabled(!has_clipboard)
-                    .action({
-                        let c = canvas.clone();
-                        move || c.paste()
-                    })
+                    .action(clone!([canvas => c], move || c.paste()))
                     .into(),
                 menu_item("Duplicate")
                     .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_DUPLICATE))
                     .disabled(is_root)
-                    .action({
-                        let c = canvas.clone();
-                        move || c.duplicate_selected()
-                    })
+                    .action(clone!([canvas => c], move || c.duplicate_selected()))
                     .into(),
                 menu_item("Delete")
                     .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_DELETE))
                     .disabled(is_root)
-                    .action({
-                        let c = canvas.clone();
-                        move || c.delete_selected()
-                    })
+                    .action(clone!([canvas => c], move || c.delete_selected()))
                     .into(),
                 menu_separator(),
                 menu_item("Rename\u{2026}")
                     .disabled(is_root)
-                    .action({
-                        let panel = self.clone();
-                        let id = nid_owned.clone();
-                        move || panel.begin_rename(&id)
-                    })
+                    .action(clone!([self => panel, nid => id], move || {
+                        panel.begin_rename(&id)
+                    }))
                     .into(),
             ];
 
@@ -698,62 +669,45 @@ impl TreePanelState {
                 menu_item("Wrap in VStack")
                     .shortcut_opt(canvas.actions.shortcut(keybindings::CANVAS_WRAP))
                     .disabled(is_root)
-                    .action({
-                        let c = canvas.clone();
-                        move || c.wrap_selected_in(Widget::VStack { gap: Some(8.0) })
-                    })
+                    .action(clone!([canvas => c], move || {
+                        c.wrap_selected_in(Widget::VStack { gap: Some(8.0) })
+                    }))
                     .into(),
                 menu_item("Wrap in HStack")
                     .disabled(is_root)
-                    .action({
-                        let c = canvas.clone();
-                        move || c.wrap_selected_in(Widget::HStack { gap: Some(8.0) })
-                    })
+                    .action(clone!([canvas => c], move || {
+                        c.wrap_selected_in(Widget::HStack { gap: Some(8.0) })
+                    }))
                     .into(),
                 menu_item("Wrap in ZStack")
                     .disabled(is_root)
-                    .action({
-                        let c = canvas.clone();
-                        move || c.wrap_selected_in(Widget::ZStack)
-                    })
+                    .action(clone!([canvas => c], move || {
+                        c.wrap_selected_in(Widget::ZStack)
+                    }))
                     .into(),
                 menu_item("Wrap in Panel")
                     .disabled(is_root)
-                    .action({
-                        let c = canvas.clone();
-                        move || c.wrap_selected_in(Widget::Panel { glass: None })
-                    })
+                    .action(clone!([canvas => c], move || {
+                        c.wrap_selected_in(Widget::Panel { glass: None })
+                    }))
                     .into(),
                 menu_item("Unwrap")
                     .shortcut_opt(canvas.actions.shortcut(keybindings::CANVAS_UNWRAP))
                     .disabled(!is_container || is_root || !has_children)
-                    .action({
-                        let c = canvas.clone();
-                        move || c.unwrap_selected()
-                    })
+                    .action(clone!([canvas => c], move || c.unwrap_selected()))
                     .into(),
                 menu_item(repeater_label)
                     .disabled(!is_container)
-                    .action({
-                        let c = canvas.clone();
-                        let id = nid_owned.clone();
-                        move || c.toggle_repeater(&id)
-                    })
+                    .action(clone!([canvas => c, nid => id], move || {
+                        c.toggle_repeater(&id)
+                    }))
                     .into(),
                 menu_separator(),
                 menu_item(lock_label)
-                    .action({
-                        let c = canvas.clone();
-                        let id = nid_owned.clone();
-                        move || c.toggle_lock(&id)
-                    })
+                    .action(clone!([canvas => c, nid => id], move || c.toggle_lock(&id)))
                     .into(),
                 menu_item(hide_label)
-                    .action({
-                        let c = canvas.clone();
-                        let id = nid_owned;
-                        move || c.toggle_hide(&id)
-                    })
+                    .action(clone!([canvas => c, nid => id], move || c.toggle_hide(&id)))
                     .into(),
             ]);
             entries
@@ -764,15 +718,12 @@ impl TreePanelState {
                 menu_item("Paste")
                     .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_PASTE))
                     .disabled(!has_clipboard)
-                    .action({
-                        let c = canvas.clone();
-                        move || c.paste()
-                    })
+                    .action(clone!([canvas => c], move || c.paste()))
                     .into(),
             ]
         };
 
-        menu(items).close_signal(&close_signal).build()
+        menu(items).close_signal(&self.ctx_visible).build()
     }
 }
 

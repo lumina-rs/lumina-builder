@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use lumina::{
     AlignItems as LuminaAlignItems, Color, CursorStyle, EventResult, FontWeight, Overflow, Role,
-    Style, View,
+    Style, View, clone,
 };
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
@@ -56,6 +56,8 @@ fn bindable_prop(
         .filter(|s| !s.is_empty())
         .unwrap_or("item");
 
+    let handle = ctx.handle();
+    let key = prop_key.to_string();
     if let Some(expr) = bound_expr {
         let state = ctx.text_state(&format!("__bind_{prop_key}__"), expr);
         let (bound_bg, bound_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
@@ -69,16 +71,11 @@ fn bindable_prop(
                     .corner_radius(Radius::Px(4.0))
                     .flex_shrink(0.0)
             })
-            .on_click({
-                let handle = ctx.handle();
-                let key = prop_key.to_string();
-                move || {
-                    let key = key.clone();
-                    handle.update_node(move |node| {
-                        node.bindings.remove(&key);
-                    });
-                }
-            });
+            .on_click(clone!([handle, key], move || {
+                handle.update_node(clone!([key], move |node| {
+                    node.bindings.remove(&key);
+                }));
+            }));
 
         let header = hstack(vec![
             label(label_text)
@@ -95,17 +92,12 @@ fn bindable_prop(
 
         let path_input = text_input(&state)
             .placeholder(format!("{item_var}.{prop_key}"))
-            .on_change({
-                let handle = ctx.handle();
-                let key = prop_key.to_string();
-                move |new_text: &str| {
-                    let key = key.clone();
-                    let val = new_text.to_string();
-                    handle.update_node(move |node| {
-                        node.bindings.insert(key, val);
-                    });
-                }
-            })
+            .on_change(clone!([handle, key], move |new_text: &str| {
+                let val = new_text.to_string();
+                handle.update_node(clone!([key], move |node| {
+                    node.bindings.insert(key, val);
+                }));
+            }))
             .build();
 
         let mut col = vec![header, path_input];
@@ -118,9 +110,6 @@ fn bindable_prop(
                     .take(6)
                     .map(|field| {
                         let target_expr = format!("{item_var}.{field}");
-                        let handle = ctx.handle();
-                        let key_chip = prop_key.to_string();
-                        let target_clone = target_expr.clone();
                         View::new()
                             .style(
                                 Style::new()
@@ -133,13 +122,11 @@ fn bindable_prop(
                             .role(Role::Button)
                             .label(format!("Bind to {target_expr}"))
                             .child(label(&field).caption().build())
-                            .on_click(move || {
-                                let key_chip = key_chip.clone();
-                                let target_clone = target_clone.clone();
-                                handle.update_node(move |node| {
-                                    node.bindings.insert(key_chip, target_clone);
-                                });
-                            })
+                            .on_click(clone!([handle, key], move || {
+                                handle.update_node(clone!([key, target_expr], move |node| {
+                                    node.bindings.insert(key, target_expr);
+                                }));
+                            }))
                     })
                     .collect();
                 col.push(
@@ -166,17 +153,10 @@ fn bindable_prop(
         .theme(ctx.theme)
         .build()
         .no_shrink()
-        .on_click({
-            let handle = ctx.handle();
-            let key = prop_key.to_string();
-            let expr = default_expr;
-            move || {
-                let key = key.clone();
-                let expr = expr.clone();
-                handle.update_node(move |node| {
-                    node.bindings.insert(key, expr);
-                });
-            }
+        .on_click(move || {
+            handle.update_node(clone!([key, default_expr => expr], move |node| {
+                node.bindings.insert(key, expr);
+            }));
         });
     let bind_tip = Tooltip::new(format!("Bind {label_text} to {item_var} field"))
         .trigger(bind_btn)
@@ -679,7 +659,6 @@ pub(super) fn build_property_editors(
                     } else {
                         "Browse\u{2026}"
                     };
-                let doc_browse = ctx.doc.clone();
                 let handle_browse = ctx.handle();
                 let alt_is_default = alt.is_empty() || alt == "Image";
                 action_btns.push(
@@ -687,7 +666,7 @@ pub(super) fn build_property_editors(
                         .key("inspector-image-browse")
                         .variant(UiButtonVariant::Secondary)
                         .theme(theme)
-                        .on_click(move || {
+                        .on_click(clone!([ctx.doc => doc_browse], move || {
                             let dir = doc_browse.project_dir();
                             let mut cfg = lumina::FileDialogConfig::new()
                                 .title("Select Image")
@@ -752,7 +731,7 @@ pub(super) fn build_property_editors(
                                     }
                                 }
                             }
-                        })
+                        }))
                         .build(),
                 );
             }
@@ -950,7 +929,6 @@ pub(super) fn build_property_editors(
                 ];
                 for (prop_key, prop_def) in &manifest.properties {
                     let stored = properties.get(prop_key);
-                    let key_owned = prop_key.clone();
                     let editor = bindable_prop(ctx, prop_key, prop_key, bctx, || match prop_def {
                         crate::custom_widgets::CustomPropDef::F32 { min, max, step, .. } => {
                             let cur = prop_def.f32_value(stored);
@@ -960,22 +938,20 @@ pub(super) fn build_property_editors(
                             let hi = max.unwrap_or(NUMBER.max);
                             let st = step.unwrap_or(1.0);
                             let handle = ctx.handle();
-                            let k = key_owned.clone();
                             vstack(vec![
                                 label(prop_key).body().secondary().build(),
                                 widgets::number_input(&num_state)
                                     .range(lo, hi)
                                     .step(st)
-                                    .on_change(move |val: f32| {
-                                        let k = k.clone();
-                                        handle.update_node(move |node| {
+                                    .on_change(clone!([prop_key => k], move |val: f32| {
+                                        handle.update_node(clone!([k], move |node| {
                                             if let Widget::Custom { properties, .. } =
                                                 &mut node.widget
                                             {
                                                 properties.insert(k, serde_json::json!(val));
                                             }
-                                        });
-                                    })
+                                        }));
+                                    }))
                                     .build(),
                             ])
                             .gap(Space::Xs)
@@ -984,20 +960,18 @@ pub(super) fn build_property_editors(
                         crate::custom_widgets::CustomPropDef::Bool { .. } => {
                             let cur = prop_def.bool_value(stored);
                             let handle = ctx.handle();
-                            let k = key_owned.clone();
                             let next_val = !cur;
-                            widgets::checkbox(cur, prop_key)
-                                .build()
-                                .on_click_event(move |_| {
-                                    let k = k.clone();
-                                    handle.update_node(move |node| {
+                            widgets::checkbox(cur, prop_key).build().on_click_event(
+                                clone!([prop_key => k], move |_| {
+                                    handle.update_node(clone!([k], move |node| {
                                         if let Widget::Custom { properties, .. } = &mut node.widget
                                         {
                                             properties.insert(k, serde_json::Value::Bool(next_val));
                                         }
-                                    });
+                                    }));
                                     EventResult::Consume
-                                })
+                                }),
+                            )
                         }
                         crate::custom_widgets::CustomPropDef::Enum { options, .. } => {
                             let cur_str = prop_def.string_value(stored);
@@ -1005,25 +979,27 @@ pub(super) fn build_property_editors(
                             let sel_state =
                                 ctx.select_state(&format!("__custom_{prop_key}__"), cur_idx);
                             let opt_refs: Vec<&str> = options.iter().map(String::as_str).collect();
-                            let opts_cloned = options.clone();
                             let handle = ctx.handle();
-                            let k = key_owned.clone();
                             vstack(vec![
                                 label(prop_key).body().secondary().build(),
                                 widgets::select_with_state(&opt_refs, &sel_state)
-                                    .on_change(move |idx: usize, _lbl: &str| {
-                                        if let Some(opt) = opts_cloned.get(idx).cloned() {
-                                            let k = k.clone();
-                                            handle.update_node(move |node| {
-                                                if let Widget::Custom { properties, .. } =
-                                                    &mut node.widget
-                                                {
-                                                    properties
-                                                        .insert(k, serde_json::Value::String(opt));
-                                                }
-                                            });
+                                    .on_change(clone!(
+                                        [options => opts_cloned, prop_key => k],
+                                        move |idx: usize, _lbl: &str| {
+                                            if let Some(opt) = opts_cloned.get(idx).cloned() {
+                                                handle.update_node(clone!([k], move |node| {
+                                                    if let Widget::Custom { properties, .. } =
+                                                        &mut node.widget
+                                                    {
+                                                        properties.insert(
+                                                            k,
+                                                            serde_json::Value::String(opt),
+                                                        );
+                                                    }
+                                                }));
+                                            }
                                         }
-                                    })
+                                    ))
                                     .build(),
                             ])
                             .gap(Space::Xs)
@@ -1033,22 +1009,20 @@ pub(super) fn build_property_editors(
                             let cur = prop_def.string_value(stored);
                             let ts = ctx.text_state(&format!("__custom_{prop_key}__"), &cur);
                             let handle = ctx.handle();
-                            let k = key_owned.clone();
                             vstack(vec![
                                 label(prop_key).body().secondary().build(),
                                 text_input(&ts)
-                                    .on_change(move |new_text: &str| {
-                                        let k = k.clone();
+                                    .on_change(clone!([prop_key => k], move |new_text: &str| {
                                         let text = new_text.to_string();
-                                        handle.update_node(move |node| {
+                                        handle.update_node(clone!([k], move |node| {
                                             if let Widget::Custom { properties, .. } =
                                                 &mut node.widget
                                             {
                                                 properties
                                                     .insert(k, serde_json::Value::String(text));
                                             }
-                                        });
-                                    })
+                                        }));
+                                    }))
                                     .build(),
                             ])
                             .gap(Space::Xs)

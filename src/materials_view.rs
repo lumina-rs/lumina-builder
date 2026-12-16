@@ -30,7 +30,7 @@ use lumina::{
     AlignItems, BackdropConfig, BlurAlgorithm, BlurRamp, Color, CursorStyle, DisplacementShape,
     EventResult, FontWeight, JustifyContent, Key, KeyEvent, LightingMode, Material, MaterialBorder,
     MaterialConfig, MaterialGradient, MaterialGradientKind, Overflow, PointerEvent, Radius, Shadow,
-    ShadowMode, Signal, Space, Style, SurfaceEffect, View,
+    ShadowMode, Signal, Space, Style, SurfaceEffect, View, clone,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
@@ -907,10 +907,9 @@ impl MaterialsViewState {
     }
 
     fn build_context_menu_registration(&self) -> OverlayRegistration {
-        let content: Rc<dyn Fn() -> View> = {
-            let st = self.clone();
-            Rc::new(move || st.build_context_menu_content())
-        };
+        let content: Rc<dyn Fn() -> View> = Rc::new(clone!([self => st], move || {
+            st.build_context_menu_content()
+        }));
         OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
             self.ctx_visible.clone(),
             self.ctx_position.clone(),
@@ -929,25 +928,25 @@ impl MaterialsViewState {
                 let usage_entry: MenuEntry = match usages.as_slice() {
                     [] => menu_item("No Widget Usages").disabled(true).into(),
                     [single] => {
-                        let st = self.clone();
                         let screen_idx = single.screen_idx;
-                        let node_id = single.node_id.0.clone();
                         menu_item(format!(
                             "Jump to {} ({})",
                             single.node_name, single.screen_name
                         ))
-                        .action(move || st.jump_to_widget(screen_idx, node_id.clone()))
+                        .action(clone!([self => st, single.node_id.0 => node_id], move || {
+                            st.jump_to_widget(screen_idx, node_id.clone())
+                        }))
                         .into()
                     }
                     many => {
                         let sub_entries: Vec<MenuEntry> = many
                             .iter()
                             .map(|u| {
-                                let st = self.clone();
                                 let screen_idx = u.screen_idx;
-                                let node_id = u.node_id.0.clone();
                                 menu_item(format!("{} ({})", u.node_name, u.screen_name))
-                                    .action(move || st.jump_to_widget(screen_idx, node_id.clone()))
+                                    .action(clone!([self => st, u.node_id.0 => node_id], move || {
+                                        st.jump_to_widget(screen_idx, node_id.clone())
+                                    }))
                                     .into()
                             })
                             .collect();
@@ -957,59 +956,45 @@ impl MaterialsViewState {
                     }
                 };
 
-                let st_rename = self.clone();
-                let st_dup = self.clone();
-                let st_copy = self.clone();
-                let st_del = self.clone();
-                let n_rename = name.clone();
-                let n_dup = name.clone();
-                let n_copy = name.clone();
-                let n_del = name;
-
                 vec![
                     menu_item("Rename\u{2026}")
-                        .action(move || st_rename.start_rename(&n_rename))
+                        .action(clone!([self => st, name], move || st.start_rename(&name)))
                         .into(),
                     menu_item("Duplicate")
-                        .action(move || st_dup.duplicate_named(&n_dup))
+                        .action(clone!([self => st, name], move || {
+                            st.duplicate_named(&name)
+                        }))
                         .into(),
                     menu_item("Copy Rust")
-                        .action(move || {
-                            let _ = st_copy.copy_rust_for_named(&n_copy);
-                        })
+                        .action(clone!([self => st, name], move || {
+                            let _ = st.copy_rust_for_named(&name);
+                        }))
                         .into(),
                     menu_separator(),
                     usage_entry,
                     menu_separator(),
                     menu_item("Delete")
-                        .action(move || st_del.delete_named(&n_del))
+                        .action(clone!([self => st], move || st.delete_named(&name)))
                         .into(),
                 ]
             }
-            Some(MaterialCtxTarget::Preset(preset)) => {
-                let st_fork = self.clone();
-                let st_copy = self.clone();
-                vec![
-                    menu_item("Save to Project")
-                        .action(move || st_fork.fork_preset(preset))
-                        .into(),
-                    menu_item("Copy Rust")
-                        .action(move || {
-                            let _ = st_copy.copy_rust_for_preset(preset);
-                        })
-                        .into(),
-                ]
-            }
-            _ => {
-                let st_new = self.clone();
-                vec![
-                    menu_item("New Material")
-                        .action(move || {
-                            let _ = st_new.create_material("New Material", MaterialDef::default());
-                        })
-                        .into(),
-                ]
-            }
+            Some(MaterialCtxTarget::Preset(preset)) => vec![
+                menu_item("Save to Project")
+                    .action(clone!([self => st], move || st.fork_preset(preset)))
+                    .into(),
+                menu_item("Copy Rust")
+                    .action(clone!([self => st], move || {
+                        let _ = st.copy_rust_for_preset(preset);
+                    }))
+                    .into(),
+            ],
+            _ => vec![
+                menu_item("New Material")
+                    .action(clone!([self => st], move || {
+                        let _ = st.create_material("New Material", MaterialDef::default());
+                    }))
+                    .into(),
+            ],
         };
 
         menu(items).close_signal(&close_signal).build()
@@ -1026,12 +1011,9 @@ impl MaterialsViewState {
         // Header row with "+ New" button — starts from a clean blank Material::new()
         let new_btn = widgets::button("+ New")
             .variant(ButtonVariant::Secondary)
-            .on_click({
-                let st = self.clone();
-                move || {
-                    let _ = st.create_material("New Material", MaterialDef::default());
-                }
-            })
+            .on_click(clone!([self => st], move || {
+                let _ = st.create_material("New Material", MaterialDef::default());
+            }))
             .build();
 
         let header = hstack([
@@ -1069,29 +1051,24 @@ impl MaterialsViewState {
                 let is_renaming = renaming.as_deref() == Some(name.as_str());
 
                 if is_renaming {
-                    let st_commit = self.clone();
-                    let st_cancel = self.clone();
                     let input = widgets::text_input(&self.rename_buffer)
                         .key(format!("mat-rename-{name}"))
-                        .on_submit({
-                            let st = self.clone();
-                            move |_| st.commit_rename()
-                        })
+                        .on_submit(clone!([self => st], move |_| st.commit_rename()))
                         .build()
-                        .on_key_down(move |e: &KeyEvent| {
+                        .on_key_down(clone!([self => st], move |e: &KeyEvent| {
                             if let KeyEvent::Down {
                                 key: Key::Escape, ..
                             } = e
                             {
-                                st_cancel.renaming.set(None);
+                                st.renaming.set(None);
                                 return EventResult::Consume;
                             }
                             EventResult::Propagate
-                        })
-                        .on_blur(move || {
-                            st_commit.commit_rename();
+                        }))
+                        .on_blur(clone!([self => st], move || {
+                            st.commit_rename();
                             EventResult::Propagate
-                        });
+                        }));
                     list_items.push(
                         View::new()
                             .style(Style::new().padding_edges(
@@ -1131,15 +1108,12 @@ impl MaterialsViewState {
                             "Jump to {} on {}",
                             first_usage.node_name, first_usage.screen_name
                         ))
-                        .on_click({
-                            let st = self.clone();
-                            move || {
-                                st.jump_to_widget(
-                                    first_usage.screen_idx,
-                                    first_usage.node_id.0.clone(),
-                                );
-                            }
-                        })
+                        .on_click(clone!([self => st], move || {
+                            st.jump_to_widget(
+                                first_usage.screen_idx,
+                                first_usage.node_id.0.clone(),
+                            );
+                        }))
                         .build();
                     row_children.push(badge);
                 }
@@ -1149,24 +1123,18 @@ impl MaterialsViewState {
                         .selected(is_selected)
                         .padding_vh(Space::Xs, Space::Sm)
                         .label(format!("Material {name}"))
-                        .on_click({
-                            let st = self.clone();
-                            let name = name.clone();
-                            move || st.selected.set(MaterialSelection::Named(name.clone()))
-                        })
+                        .on_click(clone!([self => st, name], move || {
+                            st.selected.set(MaterialSelection::Named(name.clone()))
+                        }))
                         .build()
                         .fill_width()
-                        .on_context_menu({
-                            let st = self.clone();
-                            let name = name.clone();
-                            move |e: &PointerEvent| {
-                                st.ctx_target
-                                    .set(Some(MaterialCtxTarget::Named(name.clone())));
-                                st.ctx_position.set((e.x, e.y));
-                                st.ctx_visible.set(true);
-                                EventResult::Consume
-                            }
-                        });
+                        .on_context_menu(clone!([self => st, name], move |e: &PointerEvent| {
+                            st.ctx_target
+                                .set(Some(MaterialCtxTarget::Named(name.clone())));
+                            st.ctx_position.set((e.x, e.y));
+                            st.ctx_visible.set(true);
+                            EventResult::Consume
+                        }));
 
                 list_items.push(
                     View::new()
@@ -1182,22 +1150,22 @@ impl MaterialsViewState {
                 // Compact action strip when selected: Rename / Duplicate / Delete
                 if is_selected {
                     let action_strip = hstack([
-                        compact_text_action("Rename", tc.text_secondary, {
-                            let st = self.clone();
-                            let name = name.clone();
-                            move || st.start_rename(&name)
-                        }),
-                        compact_text_action("Duplicate", tc.text_secondary, {
-                            let st = self.clone();
-                            let name = name.clone();
-                            move || st.duplicate_named(&name)
-                        }),
+                        compact_text_action(
+                            "Rename",
+                            tc.text_secondary,
+                            clone!([self => st, name], move || st.start_rename(&name)),
+                        ),
+                        compact_text_action(
+                            "Duplicate",
+                            tc.text_secondary,
+                            clone!([self => st, name], move || st.duplicate_named(&name)),
+                        ),
                         spacer().into(),
-                        compact_text_action("Delete", tc.error, {
-                            let st = self.clone();
-                            let name = name.clone();
-                            move || st.delete_named(&name)
-                        }),
+                        compact_text_action(
+                            "Delete",
+                            tc.error,
+                            clone!([self => st, name], move || st.delete_named(&name)),
+                        ),
                     ])
                     .gap(Space::Sm)
                     .padding_edges(Space::Px(2.0), Space::Md, Space::Xs, Space::Md)
@@ -1247,21 +1215,17 @@ impl MaterialsViewState {
                 .selected(is_selected)
                 .padding_vh(Space::Xs, Space::Sm)
                 .label(format!("Preset {}", preset.label()))
-                .on_click({
-                    let st = self.clone();
-                    move || st.selected.set(MaterialSelection::Preset(preset))
-                })
+                .on_click(clone!([self => st], move || {
+                    st.selected.set(MaterialSelection::Preset(preset))
+                }))
                 .build()
                 .fill_width()
-                .on_context_menu({
-                    let st = self.clone();
-                    move |e: &PointerEvent| {
-                        st.ctx_target.set(Some(MaterialCtxTarget::Preset(preset)));
-                        st.ctx_position.set((e.x, e.y));
-                        st.ctx_visible.set(true);
-                        EventResult::Consume
-                    }
-                });
+                .on_context_menu(clone!([self => st], move |e: &PointerEvent| {
+                    st.ctx_target.set(Some(MaterialCtxTarget::Preset(preset)));
+                    st.ctx_position.set((e.x, e.y));
+                    st.ctx_visible.set(true);
+                    EventResult::Consume
+                }));
 
                 list_items.push(
                     View::new()
@@ -1306,12 +1270,9 @@ impl MaterialsViewState {
 
         // ── Stage top bar: backdrop picker, shape toggle, image button, reset
         let backdrop_picker = select_with_state(StageBackdrop::LABELS, &self.backdrop_select)
-            .on_change({
-                let st = self.clone();
-                move |idx, _| {
-                    st.backdrop.set(StageBackdrop::from_index(idx));
-                }
-            })
+            .on_change(clone!([self => st], move |idx, _| {
+                st.backdrop.set(StageBackdrop::from_index(idx));
+            }))
             .build()
             .with_style(|s| s.width(140.0));
 
@@ -1322,23 +1283,17 @@ impl MaterialsViewState {
         })
         .key("materials-card-shape")
         .variant(ButtonVariant::Secondary)
-        .on_click({
-            let shape = self.card_shape.clone();
-            move || {
-                shape.set(match shape.get_untracked() {
-                    CardShape::RoundedRect => CardShape::Ellipse,
-                    CardShape::Ellipse => CardShape::RoundedRect,
-                });
-            }
-        })
+        .on_click(clone!([self.card_shape => shape], move || {
+            shape.set(match shape.get_untracked() {
+                CardShape::RoundedRect => CardShape::Ellipse,
+                CardShape::Ellipse => CardShape::RoundedRect,
+            });
+        }))
         .build();
 
         let reset_btn = widgets::button("Reset Card")
             .variant(ButtonVariant::Ghost)
-            .on_click({
-                let st = self.clone();
-                move || st.reset_stage_card()
-            })
+            .on_click(clone!([self => st], move || st.reset_stage_card()))
             .build();
 
         let mut bar_items = vec![label("Backdrop").caption().build(), backdrop_picker];
@@ -1347,10 +1302,7 @@ impl MaterialsViewState {
         {
             let img_btn = widgets::button("Image\u{2026}")
                 .variant(ButtonVariant::Secondary)
-                .on_click({
-                    let st = self.clone();
-                    move || st.pick_backdrop_image()
-                })
+                .on_click(clone!([self => st], move || st.pick_backdrop_image()))
                 .build();
             bar_items.push(img_btn);
         }
@@ -1514,12 +1466,9 @@ impl MaterialsViewState {
         // Header: material title + "Copy Rust" button (+ "Save to Project" for presets)
         let copy_btn = widgets::button("Copy Rust")
             .variant(ButtonVariant::Primary)
-            .on_click({
-                let st = self.clone();
-                move || {
-                    let _ = st.copy_rust();
-                }
-            })
+            .on_click(clone!([self => st], move || {
+                let _ = st.copy_rust();
+            }))
             .build();
 
         let header = hstack([
@@ -1541,10 +1490,7 @@ impl MaterialsViewState {
         if let Some(preset) = preset_opt {
             let fork_btn = widgets::button("Save to Project")
                 .variant(ButtonVariant::Secondary)
-                .on_click({
-                    let st = self.clone();
-                    move || st.fork_preset(preset)
-                })
+                .on_click(clone!([self => st], move || st.fork_preset(preset)))
                 .build();
             let banner = hstack([
                 label("Built-in preset \u{2014} editing any control copies it into your project.")
@@ -1571,64 +1517,76 @@ impl MaterialsViewState {
         }
 
         // 1. Surface Fill Gradient
-        let st_fill = self.clone();
         let has_fill = cfg.fill_gradient.is_some_and(|g| !g.is_empty());
         sections.push(
-            disclosure_group("Surface Fill", &self.sec_surface_fill, move || {
-                st_fill.build_surface_fill_controls(has_fill)
-            })
+            disclosure_group(
+                "Surface Fill",
+                &self.sec_surface_fill,
+                clone!([self => st], move || st.build_surface_fill_controls(has_fill)),
+            )
             .build(),
         );
 
         // 2. Backdrop Blur
-        let st_bd = self.clone();
         let has_backdrop = cfg.backdrop.is_some();
         sections.push(
-            disclosure_group("Backdrop Blur", &self.sec_backdrop, move || {
-                st_bd.build_backdrop_controls(has_backdrop)
-            })
+            disclosure_group(
+                "Backdrop Blur",
+                &self.sec_backdrop,
+                clone!([self => st], move || {
+                    st.build_backdrop_controls(has_backdrop)
+                }),
+            )
             .build(),
         );
 
         // 3. Displacement
-        let st_disp = self.clone();
         let disp_shape = cfg
             .backdrop
             .map(|b| DisplacementShape::from_u32(b.displacement_shape))
             .unwrap_or(DisplacementShape::None);
         sections.push(
-            disclosure_group("Displacement", &self.sec_displacement, move || {
-                st_disp.build_displacement_controls(disp_shape)
-            })
+            disclosure_group(
+                "Displacement",
+                &self.sec_displacement,
+                clone!([self => st], move || {
+                    st.build_displacement_controls(disp_shape)
+                }),
+            )
             .build(),
         );
 
         // 4. Surface & Lighting
-        let st_light = self.clone();
         sections.push(
-            disclosure_group("Surface & Lighting", &self.sec_lighting, move || {
-                st_light.build_lighting_controls()
-            })
+            disclosure_group(
+                "Surface & Lighting",
+                &self.sec_lighting,
+                clone!([self => st], move || st.build_lighting_controls()),
+            )
             .build(),
         );
 
         // 5. Bevel & Border
-        let st_bb = self.clone();
         sections.push(
-            disclosure_group("Bevel & Border", &self.sec_bevel_border, move || {
-                st_bb.build_bevel_border_controls()
-            })
+            disclosure_group(
+                "Bevel & Border",
+                &self.sec_bevel_border,
+                clone!([self => st], move || st.build_bevel_border_controls()),
+            )
             .build(),
         );
 
         // 6. Shape & Shadows
-        let st_ss = self.clone();
         let has_outer_shadow = cfg.shadows.iter().any(|s| !s.inset);
         let has_inset_shadow = cfg.shadows.iter().any(|s| s.inset);
         sections.push(
-            disclosure_group("Shape & Shadows", &self.sec_shape_shadows, move || {
-                st_ss.build_shape_shadow_controls(has_outer_shadow, has_inset_shadow)
-            })
+            disclosure_group(
+                "Shape & Shadows",
+                &self.sec_shape_shadows,
+                clone!([self => st], move || {
+                    st.build_shape_shadow_controls(has_outer_shadow, has_inset_shadow)
+                }),
+            )
             .build(),
         );
 
@@ -1657,24 +1615,21 @@ impl MaterialsViewState {
         let mut rows = vec![toggle_row(
             "Enable Fill Gradient",
             &self.controls.fill_enabled,
-            {
-                let st = self.clone();
-                move |enabled| {
-                    st.mutate_active(|c| {
-                        if enabled {
-                            c.fill_gradient.get_or_insert_with(|| {
-                                MaterialGradient::linear(
-                                    Color::srgb(0.24, 0.27, 0.33),
-                                    Color::srgb(0.14, 0.16, 0.21),
-                                    135.0,
-                                )
-                            });
-                        } else {
-                            c.fill_gradient = None;
-                        }
-                    });
-                }
-            },
+            clone!([self => st], move |enabled| {
+                st.mutate_active(|c| {
+                    if enabled {
+                        c.fill_gradient.get_or_insert_with(|| {
+                            MaterialGradient::linear(
+                                Color::srgb(0.24, 0.27, 0.33),
+                                Color::srgb(0.14, 0.16, 0.21),
+                                135.0,
+                            )
+                        });
+                    } else {
+                        c.fill_gradient = None;
+                    }
+                });
+            }),
         )];
 
         if has_fill {
@@ -1683,52 +1638,47 @@ impl MaterialsViewState {
                 "mat-fill-kind",
                 &["Linear", "Conic"],
                 &self.controls.fill_kind,
-                {
-                    let st = self.clone();
-                    move |idx| {
-                        let kind = if idx == 1 {
-                            MaterialGradientKind::Conic
-                        } else {
-                            MaterialGradientKind::Linear
-                        };
-                        st.mutate_active(|c| {
-                            c.fill_gradient
-                                .get_or_insert_with(|| {
-                                    MaterialGradient::linear(
-                                        Color::srgb(0.24, 0.27, 0.33),
-                                        Color::srgb(0.14, 0.16, 0.21),
-                                        135.0,
-                                    )
-                                })
-                                .kind = kind;
-                        });
-                    }
-                },
+                clone!([self => st], move |idx| {
+                    let kind = if idx == 1 {
+                        MaterialGradientKind::Conic
+                    } else {
+                        MaterialGradientKind::Linear
+                    };
+                    st.mutate_active(|c| {
+                        c.fill_gradient
+                            .get_or_insert_with(|| {
+                                MaterialGradient::linear(
+                                    Color::srgb(0.24, 0.27, 0.33),
+                                    Color::srgb(0.14, 0.16, 0.21),
+                                    135.0,
+                                )
+                            })
+                            .kind = kind;
+                    });
+                }),
             ));
             rows.push(swatch_row(
                 "Start Color",
                 &self.controls.swatch_fill_start,
-                {
-                    let st = self.clone();
-                    move |color| {
-                        st.mutate_active(|c| {
-                            c.fill_gradient
-                                .get_or_insert_with(|| MaterialGradient::solid(color))
-                                .start = color;
-                        });
-                    }
-                },
+                clone!([self => st], move |color| {
+                    st.mutate_active(|c| {
+                        c.fill_gradient
+                            .get_or_insert_with(|| MaterialGradient::solid(color))
+                            .start = color;
+                    });
+                }),
             ));
-            rows.push(swatch_row("End Color", &self.controls.swatch_fill_end, {
-                let st = self.clone();
-                move |color| {
+            rows.push(swatch_row(
+                "End Color",
+                &self.controls.swatch_fill_end,
+                clone!([self => st], move |color| {
                     st.mutate_active(|c| {
                         c.fill_gradient
                             .get_or_insert_with(|| MaterialGradient::solid(color))
                             .end = color;
                     });
-                }
-            }));
+                }),
+            ));
             rows.push(slider_num_row(
                 "Angle",
                 "mat-fill-angle",
@@ -1736,16 +1686,13 @@ impl MaterialsViewState {
                 (0.0, 360.0),
                 FILL_ANGLE,
                 0,
-                {
-                    let st = self.clone();
-                    move |v| {
-                        st.mutate_active(|c| {
-                            if let Some(g) = &mut c.fill_gradient {
-                                g.angle_degrees = v;
-                            }
-                        });
-                    }
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| {
+                        if let Some(g) = &mut c.fill_gradient {
+                            g.angle_degrees = v;
+                        }
+                    });
+                }),
             ));
         }
 
@@ -1757,18 +1704,15 @@ impl MaterialsViewState {
         rows.push(toggle_row(
             "Enable Backdrop",
             &self.controls.backdrop_enabled,
-            {
-                let st = self.clone();
-                move |enabled| {
-                    st.mutate_active(|c| {
-                        if enabled {
-                            c.backdrop.get_or_insert_with(BackdropConfig::default);
-                        } else {
-                            c.backdrop = None;
-                        }
-                    });
-                }
-            },
+            clone!([self => st], move |enabled| {
+                st.mutate_active(|c| {
+                    if enabled {
+                        c.backdrop.get_or_insert_with(BackdropConfig::default);
+                    } else {
+                        c.backdrop = None;
+                    }
+                });
+            }),
         ));
 
         if has_backdrop {
@@ -1779,48 +1723,39 @@ impl MaterialsViewState {
                 (0.0, 50.0),
                 NON_NEGATIVE,
                 1,
-                {
-                    let st = self.clone();
-                    move |v| {
-                        st.mutate_active(|c| {
-                            c.backdrop
-                                .get_or_insert_with(BackdropConfig::default)
-                                .blur_radius = v;
-                        });
-                    }
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| {
+                        c.backdrop
+                            .get_or_insert_with(BackdropConfig::default)
+                            .blur_radius = v;
+                    });
+                }),
             ));
             rows.push(select_row(
                 "Algorithm",
                 "mat-blur-alg",
                 &["Kawase", "Gaussian", "DualFilter"],
                 &self.controls.alg,
-                {
-                    let st = self.clone();
-                    move |idx| {
-                        let alg = index_to_algorithm(idx);
-                        st.mutate_active(|c| {
-                            c.backdrop
-                                .get_or_insert_with(BackdropConfig::default)
-                                .algorithm = alg;
-                        });
-                    }
-                },
+                clone!([self => st], move |idx| {
+                    let alg = index_to_algorithm(idx);
+                    st.mutate_active(|c| {
+                        c.backdrop
+                            .get_or_insert_with(BackdropConfig::default)
+                            .algorithm = alg;
+                    });
+                }),
             ));
             rows.push(select_row(
                 "Blur Ramp",
                 "mat-blur-ramp",
                 &["Uniform", "Top to Bottom", "Bottom to Top", "Radial Focus"],
                 &self.controls.ramp,
-                {
-                    let st = self.clone();
-                    move |idx| {
-                        let ramp = index_to_blur_ramp(idx);
-                        st.mutate_active(|c| {
-                            c.backdrop.get_or_insert_with(BackdropConfig::default).ramp = ramp;
-                        });
-                    }
-                },
+                clone!([self => st], move |idx| {
+                    let ramp = index_to_blur_ramp(idx);
+                    st.mutate_active(|c| {
+                        c.backdrop.get_or_insert_with(BackdropConfig::default).ramp = ramp;
+                    });
+                }),
             ));
             rows.push(slider_num_row(
                 "Vibrancy",
@@ -1829,16 +1764,13 @@ impl MaterialsViewState {
                 (0.0, 3.0),
                 NON_NEGATIVE,
                 2,
-                {
-                    let st = self.clone();
-                    move |v| {
-                        st.mutate_active(|c| {
-                            c.backdrop
-                                .get_or_insert_with(BackdropConfig::default)
-                                .vibrancy = v;
-                        });
-                    }
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| {
+                        c.backdrop
+                            .get_or_insert_with(BackdropConfig::default)
+                            .vibrancy = v;
+                    });
+                }),
             ));
             rows.push(slider_num_row(
                 "Brightness",
@@ -1847,16 +1779,13 @@ impl MaterialsViewState {
                 (-1.0, 1.0),
                 BRIGHTNESS,
                 2,
-                {
-                    let st = self.clone();
-                    move |v| {
-                        st.mutate_active(|c| {
-                            c.backdrop
-                                .get_or_insert_with(BackdropConfig::default)
-                                .brightness = v;
-                        });
-                    }
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| {
+                        c.backdrop
+                            .get_or_insert_with(BackdropConfig::default)
+                            .brightness = v;
+                    });
+                }),
             ));
             rows.push(slider_num_row(
                 "Effect Mix",
@@ -1865,38 +1794,33 @@ impl MaterialsViewState {
                 (0.0, 1.0),
                 UNIT,
                 2,
-                {
-                    let st = self.clone();
-                    move |v| {
-                        st.mutate_active(|c| {
-                            c.backdrop
-                                .get_or_insert_with(BackdropConfig::default)
-                                .effect_strength = v;
-                        });
-                    }
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| {
+                        c.backdrop
+                            .get_or_insert_with(BackdropConfig::default)
+                            .effect_strength = v;
+                    });
+                }),
             ));
-            rows.push(swatch_row("Tint", &self.controls.swatch_tint, {
-                let st = self.clone();
-                move |color| {
+            rows.push(swatch_row(
+                "Tint",
+                &self.controls.swatch_tint,
+                clone!([self => st], move |color| {
                     st.mutate_active(|c| {
                         c.backdrop.get_or_insert_with(BackdropConfig::default).tint = color;
                     });
-                }
-            }));
+                }),
+            ));
             rows.push(swatch_row(
                 "Glass Fill",
                 &self.controls.swatch_glass_fill,
-                {
-                    let st = self.clone();
-                    move |color| {
-                        st.mutate_active(|c| {
-                            c.backdrop
-                                .get_or_insert_with(BackdropConfig::default)
-                                .glass_fill_color = color;
-                        });
-                    }
-                },
+                clone!([self => st], move |color| {
+                    st.mutate_active(|c| {
+                        c.backdrop
+                            .get_or_insert_with(BackdropConfig::default)
+                            .glass_fill_color = color;
+                    });
+                }),
             ));
             rows.push(slider_num_row(
                 "Noise Grain",
@@ -1905,27 +1829,25 @@ impl MaterialsViewState {
                 (0.0, 0.15),
                 UNIT,
                 3,
-                {
-                    let st = self.clone();
-                    move |v| {
-                        st.mutate_active(|c| {
-                            c.backdrop
-                                .get_or_insert_with(BackdropConfig::default)
-                                .noise_intensity = v;
-                        });
-                    }
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| {
+                        c.backdrop
+                            .get_or_insert_with(BackdropConfig::default)
+                            .noise_intensity = v;
+                    });
+                }),
             ));
-            rows.push(toggle_row("Blue Noise", &self.controls.blue_noise, {
-                let st = self.clone();
-                move |enabled| {
+            rows.push(toggle_row(
+                "Blue Noise",
+                &self.controls.blue_noise,
+                clone!([self => st], move |enabled| {
                     st.mutate_active(|c| {
                         c.backdrop
                             .get_or_insert_with(BackdropConfig::default)
                             .blue_noise = enabled;
                     });
-                }
-            }));
+                }),
+            ));
         }
 
         vstack(rows).gap(Space::Sm).build()
@@ -1946,46 +1868,43 @@ impl MaterialsViewState {
                 "Edge Band",
             ],
             &self.controls.disp,
-            {
-                let st = self.clone();
-                move |idx| {
-                    let next_shape = index_to_displacement(idx);
-                    st.mutate_active(|c| {
-                        if next_shape == DisplacementShape::None {
-                            if let Some(b) = &mut c.backdrop {
-                                b.displacement_shape = 0;
-                            }
-                            return;
+            clone!([self => st], move |idx| {
+                let next_shape = index_to_displacement(idx);
+                st.mutate_active(|c| {
+                    if next_shape == DisplacementShape::None {
+                        if let Some(b) = &mut c.backdrop {
+                            b.displacement_shape = 0;
                         }
-                        let b = c.backdrop.get_or_insert_with(BackdropConfig::default);
-                        b.displacement_shape = next_shape as u32;
-                        match next_shape {
-                            DisplacementShape::ConvexLens | DisplacementShape::ConcaveLens => {
-                                if b.displacement_strength <= 0.0 {
-                                    b.displacement_strength = 0.2;
-                                }
-                                if c.corner_smoothing < 0.5 {
-                                    c.corner_smoothing = 0.6;
-                                }
+                        return;
+                    }
+                    let b = c.backdrop.get_or_insert_with(BackdropConfig::default);
+                    b.displacement_shape = next_shape as u32;
+                    match next_shape {
+                        DisplacementShape::ConvexLens | DisplacementShape::ConcaveLens => {
+                            if b.displacement_strength <= 0.0 {
+                                b.displacement_strength = 0.2;
                             }
-                            DisplacementShape::EdgeBand => {
-                                if b.displacement_edge_pull <= 0.0 {
-                                    b.displacement_edge_pull = 51.5;
-                                    b.displacement_edge_width = 5.8;
-                                }
+                            if c.corner_smoothing < 0.5 {
+                                c.corner_smoothing = 0.6;
                             }
-                            DisplacementShape::Ripple
-                            | DisplacementShape::HeatHaze
-                            | DisplacementShape::Swirl => {
-                                if b.displacement_strength <= 0.0 {
-                                    b.displacement_strength = 0.12;
-                                }
-                            }
-                            DisplacementShape::None => {}
                         }
-                    });
-                }
-            },
+                        DisplacementShape::EdgeBand => {
+                            if b.displacement_edge_pull <= 0.0 {
+                                b.displacement_edge_pull = 51.5;
+                                b.displacement_edge_width = 5.8;
+                            }
+                        }
+                        DisplacementShape::Ripple
+                        | DisplacementShape::HeatHaze
+                        | DisplacementShape::Swirl => {
+                            if b.displacement_strength <= 0.0 {
+                                b.displacement_strength = 0.12;
+                            }
+                        }
+                        DisplacementShape::None => {}
+                    }
+                });
+            }),
         ));
 
         match shape {
@@ -1998,16 +1917,13 @@ impl MaterialsViewState {
                     (0.0, 80.0),
                     NON_NEGATIVE,
                     1,
-                    {
-                        let st = self.clone();
-                        move |v| {
-                            st.mutate_active(|c| {
-                                c.backdrop
-                                    .get_or_insert_with(BackdropConfig::default)
-                                    .displacement_edge_pull = v;
-                            });
-                        }
-                    },
+                    clone!([self => st], move |v| {
+                        st.mutate_active(|c| {
+                            c.backdrop
+                                .get_or_insert_with(BackdropConfig::default)
+                                .displacement_edge_pull = v;
+                        });
+                    }),
                 ));
                 rows.push(slider_num_row(
                     "Edge Width",
@@ -2016,16 +1932,13 @@ impl MaterialsViewState {
                     (0.5, 32.0),
                     NON_NEGATIVE,
                     1,
-                    {
-                        let st = self.clone();
-                        move |v| {
-                            st.mutate_active(|c| {
-                                c.backdrop
-                                    .get_or_insert_with(BackdropConfig::default)
-                                    .displacement_edge_width = v;
-                            });
-                        }
-                    },
+                    clone!([self => st], move |v| {
+                        st.mutate_active(|c| {
+                            c.backdrop
+                                .get_or_insert_with(BackdropConfig::default)
+                                .displacement_edge_width = v;
+                        });
+                    }),
                 ));
             }
             _ => {
@@ -2036,16 +1949,13 @@ impl MaterialsViewState {
                     (0.0, 1.0),
                     UNIT,
                     2,
-                    {
-                        let st = self.clone();
-                        move |v| {
-                            st.mutate_active(|c| {
-                                c.backdrop
-                                    .get_or_insert_with(BackdropConfig::default)
-                                    .displacement_strength = v;
-                            });
-                        }
-                    },
+                    clone!([self => st], move |v| {
+                        st.mutate_active(|c| {
+                            c.backdrop
+                                .get_or_insert_with(BackdropConfig::default)
+                                .displacement_strength = v;
+                        });
+                    }),
                 ));
                 if matches!(
                     shape,
@@ -2058,16 +1968,13 @@ impl MaterialsViewState {
                         (0.0, 1.0),
                         UNIT,
                         2,
-                        {
-                            let st = self.clone();
-                            move |v| {
-                                st.mutate_active(|c| {
-                                    c.backdrop
-                                        .get_or_insert_with(BackdropConfig::default)
-                                        .displacement_edge_strength = v;
-                                });
-                            }
-                        },
+                        clone!([self => st], move |v| {
+                            st.mutate_active(|c| {
+                                c.backdrop
+                                    .get_or_insert_with(BackdropConfig::default)
+                                    .displacement_edge_strength = v;
+                            });
+                        }),
                     ));
                 }
                 rows.push(slider_num_row(
@@ -2077,16 +1984,13 @@ impl MaterialsViewState {
                     (1.0, 3.0),
                     DISPLACEMENT_IOR,
                     2,
-                    {
-                        let st = self.clone();
-                        move |v| {
-                            st.mutate_active(|c| {
-                                c.backdrop
-                                    .get_or_insert_with(BackdropConfig::default)
-                                    .displacement_ior = v;
-                            });
-                        }
-                    },
+                    clone!([self => st], move |v| {
+                        st.mutate_active(|c| {
+                            c.backdrop
+                                .get_or_insert_with(BackdropConfig::default)
+                                .displacement_ior = v;
+                        });
+                    }),
                 ));
             }
         }
@@ -2106,12 +2010,9 @@ impl MaterialsViewState {
                 .range_y(0.0, 1.0)
                 .size(88.0)
                 .label("Light position")
-                .on_change({
-                    let st = self.clone();
-                    move |x, y| {
-                        st.mutate_active(|c| c.light_position = [x, y]);
-                    }
-                })
+                .on_change(clone!([self => st], move |x, y| {
+                    st.mutate_active(|c| c.light_position = [x, y]);
+                }))
                 .build(),
         ])
         .build();
@@ -2124,10 +2025,9 @@ impl MaterialsViewState {
                 (0.0, 1.0),
                 NON_NEGATIVE,
                 2,
-                {
-                    let st = self.clone();
-                    move |v| st.mutate_active(|c| c.specular_intensity = v)
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| c.specular_intensity = v)
+                }),
             ),
             slider_num_row(
                 "Sharpness",
@@ -2136,10 +2036,9 @@ impl MaterialsViewState {
                 (1.0, 64.0),
                 SPECULAR_POWER,
                 1,
-                {
-                    let st = self.clone();
-                    move |v| st.mutate_active(|c| c.specular_power = v)
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| c.specular_power = v)
+                }),
             ),
             slider_num_row(
                 "Fresnel Rim",
@@ -2148,10 +2047,9 @@ impl MaterialsViewState {
                 (0.0, 2.0),
                 FRESNEL_INTENSITY,
                 2,
-                {
-                    let st = self.clone();
-                    move |v| st.mutate_active(|c| c.fresnel_intensity = v)
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| c.fresnel_intensity = v)
+                }),
             ),
             light_pad,
             select_row(
@@ -2159,18 +2057,15 @@ impl MaterialsViewState {
                 "mat-light-mode",
                 &["Static", "Cursor", "Animated"],
                 &self.controls.light_mode,
-                {
-                    let st = self.clone();
-                    move |idx| {
-                        let mode = index_to_lighting_mode(idx);
-                        st.mutate_active(|c| {
-                            c.lighting_mode = mode;
-                            if mode != LightingMode::Static && c.lighting_strength <= 0.0 {
-                                c.lighting_strength = 0.4;
-                            }
-                        });
-                    }
-                },
+                clone!([self => st], move |idx| {
+                    let mode = index_to_lighting_mode(idx);
+                    st.mutate_active(|c| {
+                        c.lighting_mode = mode;
+                        if mode != LightingMode::Static && c.lighting_strength <= 0.0 {
+                            c.lighting_strength = 0.4;
+                        }
+                    });
+                }),
             ),
             slider_num_row(
                 "Light Strength",
@@ -2179,28 +2074,24 @@ impl MaterialsViewState {
                 (0.0, 1.0),
                 UNIT,
                 2,
-                {
-                    let st = self.clone();
-                    move |v| st.mutate_active(|c| c.lighting_strength = v)
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| c.lighting_strength = v)
+                }),
             ),
             select_row(
                 "Surface Effect",
                 "mat-surface-effect",
                 &["Static", "Shimmer", "Pulse", "Ripple"],
                 &self.controls.effect,
-                {
-                    let st = self.clone();
-                    move |idx| {
-                        let eff = index_to_surface_effect(idx);
-                        st.mutate_active(|c| {
-                            c.surface_effect = eff;
-                            if eff != SurfaceEffect::Static && c.surface_effect_intensity <= 0.0 {
-                                c.surface_effect_intensity = 0.15;
-                            }
-                        });
-                    }
-                },
+                clone!([self => st], move |idx| {
+                    let eff = index_to_surface_effect(idx);
+                    st.mutate_active(|c| {
+                        c.surface_effect = eff;
+                        if eff != SurfaceEffect::Static && c.surface_effect_intensity <= 0.0 {
+                            c.surface_effect_intensity = 0.15;
+                        }
+                    });
+                }),
             ),
             slider_num_row(
                 "Effect Intensity",
@@ -2209,10 +2100,9 @@ impl MaterialsViewState {
                 (0.0, 1.0),
                 UNIT,
                 2,
-                {
-                    let st = self.clone();
-                    move |v| st.mutate_active(|c| c.surface_effect_intensity = v)
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| c.surface_effect_intensity = v)
+                }),
             ),
         ])
         .gap(Space::Sm)
@@ -2230,13 +2120,12 @@ impl MaterialsViewState {
             } else {
                 ButtonVariant::Ghost
             };
-            let st = self.clone();
             widgets::button(label_text)
                 .key(key)
                 .variant(variant)
                 .build()
                 .flex_fill()
-                .on_click(move || st.set_border_mode(to_per_edge))
+                .on_click(clone!([self => st], move || st.set_border_mode(to_per_edge)))
         };
 
         let all_btn = mode_pill("All", "mat-border-mode-all", !per_edge, false);
@@ -2272,10 +2161,9 @@ impl MaterialsViewState {
                 (0.0, 1.0),
                 UNIT,
                 2,
-                {
-                    let st = self.clone();
-                    move |v| st.mutate_active(|c| c.bevel_intensity = v)
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| c.bevel_intensity = v)
+                }),
             ),
             slider_num_row(
                 "Bevel Spread",
@@ -2284,15 +2172,17 @@ impl MaterialsViewState {
                 (0.0, 32.0),
                 NON_NEGATIVE,
                 1,
-                {
-                    let st = self.clone();
-                    move |v| st.mutate_active(|c| c.bevel_spread = v)
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| c.bevel_spread = v)
+                }),
             ),
-            swatch_row("Bevel Color", &self.controls.swatch_bevel, {
-                let st = self.clone();
-                move |color| st.mutate_active(|c| c.bevel_color = color)
-            }),
+            swatch_row(
+                "Bevel Color",
+                &self.controls.swatch_bevel,
+                clone!([self => st], move |color| {
+                    st.mutate_active(|c| c.bevel_color = color)
+                }),
+            ),
             divider().build(),
             border_header,
         ];
@@ -2313,34 +2203,27 @@ impl MaterialsViewState {
                     swatch_key,
                     width_state,
                     swatch_state,
-                    {
-                        let st = self.clone();
-                        let sw = swatch_state.clone();
-                        move |w| {
-                            let fallback_color = sw.color();
-                            st.mutate_active(|c| {
-                                let mut b = c.border.unwrap_or_default();
-                                if w > 0.0 && b.widths[idx] <= 0.0 && b.colors[idx].a <= 0.0 {
-                                    b.colors[idx] = fallback_color;
-                                }
-                                b.widths[idx] = w;
-                                c.border = if b.is_empty() { None } else { Some(b) };
-                            });
-                        }
-                    },
-                    {
-                        let st = self.clone();
-                        move |color| {
-                            st.mutate_active(|c| {
-                                let mut b = c.border.unwrap_or_default();
-                                if b.widths[idx] <= 0.0 {
-                                    b.widths[idx] = 1.0;
-                                }
-                                b.colors[idx] = color;
-                                c.border = Some(b);
-                            });
-                        }
-                    },
+                    clone!([self => st, swatch_state => sw], move |w| {
+                        let fallback_color = sw.color();
+                        st.mutate_active(|c| {
+                            let mut b = c.border.unwrap_or_default();
+                            if w > 0.0 && b.widths[idx] <= 0.0 && b.colors[idx].a <= 0.0 {
+                                b.colors[idx] = fallback_color;
+                            }
+                            b.widths[idx] = w;
+                            c.border = if b.is_empty() { None } else { Some(b) };
+                        });
+                    }),
+                    clone!([self => st], move |color| {
+                        st.mutate_active(|c| {
+                            let mut b = c.border.unwrap_or_default();
+                            if b.widths[idx] <= 0.0 {
+                                b.widths[idx] = 1.0;
+                            }
+                            b.colors[idx] = color;
+                            c.border = Some(b);
+                        });
+                    }),
                 ));
             }
         } else {
@@ -2351,33 +2234,31 @@ impl MaterialsViewState {
                 (0.0, 8.0),
                 NON_NEGATIVE,
                 1,
-                {
-                    let st = self.clone();
-                    move |w| {
-                        st.mutate_active(|c| {
-                            if w <= 0.0 {
-                                c.border = None;
-                            } else {
-                                let col = c.border.map_or(Color::WHITE.with_alpha(0.2), |b| {
-                                    b.colors[prominent_border_edge(&b)]
-                                });
-                                c.border = Some(MaterialBorder::uniform(w, col));
-                            }
-                        });
-                    }
-                },
+                clone!([self => st], move |w| {
+                    st.mutate_active(|c| {
+                        if w <= 0.0 {
+                            c.border = None;
+                        } else {
+                            let col = c.border.map_or(Color::WHITE.with_alpha(0.2), |b| {
+                                b.colors[prominent_border_edge(&b)]
+                            });
+                            c.border = Some(MaterialBorder::uniform(w, col));
+                        }
+                    });
+                }),
             ));
-            rows.push(swatch_row("Border Color", &self.controls.swatch_border, {
-                let st = self.clone();
-                move |color| {
+            rows.push(swatch_row(
+                "Border Color",
+                &self.controls.swatch_border,
+                clone!([self => st], move |color| {
                     st.mutate_active(|c| {
                         let w = c
                             .border
                             .map_or(1.0, |b| b.widths[prominent_border_edge(&b)].max(0.5));
                         c.border = Some(MaterialBorder::uniform(w, color));
                     });
-                }
-            }));
+                }),
+            ));
         }
 
         vstack(rows).gap(Space::Sm).build()
@@ -2439,10 +2320,9 @@ impl MaterialsViewState {
                 (0.0, 1.0),
                 UNIT,
                 2,
-                {
-                    let st = self.clone();
-                    move |v| st.mutate_active(|c| c.corner_smoothing = v)
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| c.corner_smoothing = v)
+                }),
             ),
             slider_num_row(
                 "Preview Radius",
@@ -2451,14 +2331,14 @@ impl MaterialsViewState {
                 (0.0, DEFAULT_CARD_H * 0.5),
                 NON_NEGATIVE,
                 0,
-                {
-                    let card_radius = self.card_radius.clone();
-                    move |v| card_radius.set(v)
-                },
+                clone!([self.card_radius => card_radius], move |v| {
+                    card_radius.set(v)
+                }),
             ),
-            toggle_row("Drop Shadow", &self.controls.shadow_enabled, {
-                let st = self.clone();
-                move |enabled| {
+            toggle_row(
+                "Drop Shadow",
+                &self.controls.shadow_enabled,
+                clone!([self => st], move |enabled| {
                     st.mutate_active(|c| {
                         if enabled {
                             if !c.shadows.iter().any(|s| !s.inset) {
@@ -2474,8 +2354,8 @@ impl MaterialsViewState {
                             c.shadows.retain(|s| s.inset);
                         }
                     });
-                }
-            }),
+                }),
+            ),
         ];
 
         if has_outer_shadow {
@@ -2486,16 +2366,13 @@ impl MaterialsViewState {
                 (0.0, 48.0),
                 NON_NEGATIVE,
                 1,
-                {
-                    let st = self.clone();
-                    move |v| {
-                        st.mutate_active(|c| {
-                            if let Some(s) = c.shadows.iter_mut().find(|s| !s.inset) {
-                                s.blur = v;
-                            }
-                        });
-                    }
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| {
+                        if let Some(s) = c.shadows.iter_mut().find(|s| !s.inset) {
+                            s.blur = v;
+                        }
+                    });
+                }),
             ));
             rows.push(slider_num_row(
                 "Shadow Offset Y",
@@ -2504,72 +2381,64 @@ impl MaterialsViewState {
                 (-24.0, 32.0),
                 NUMBER,
                 1,
-                {
-                    let st = self.clone();
-                    move |v| {
-                        st.mutate_active(|c| {
-                            if let Some(s) = c.shadows.iter_mut().find(|s| !s.inset) {
-                                s.offset[1] = v;
-                            }
-                        });
-                    }
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| {
+                        if let Some(s) = c.shadows.iter_mut().find(|s| !s.inset) {
+                            s.offset[1] = v;
+                        }
+                    });
+                }),
             ));
-            rows.push(swatch_row("Shadow Color", &self.controls.swatch_shadow, {
-                let st = self.clone();
-                move |color| {
+            rows.push(swatch_row(
+                "Shadow Color",
+                &self.controls.swatch_shadow,
+                clone!([self => st], move |color| {
                     st.mutate_active(|c| {
                         if let Some(s) = c.shadows.iter_mut().find(|s| !s.inset) {
                             s.color = color;
                         }
                     });
-                }
-            }));
+                }),
+            ));
             rows.push(select_row(
                 "Shadow Mode",
                 "mat-shadow-mode",
                 &["Solid", "Caustic (Glass)"],
                 &self.controls.shadow_mode,
-                {
-                    let st = self.clone();
-                    move |idx| {
-                        let mode = if idx == 1 {
-                            ShadowMode::Caustic {
-                                saturation_boost: 1.15,
-                                brightness_boost: 0.05,
-                            }
-                        } else {
-                            ShadowMode::Solid
-                        };
-                        st.mutate_active(|c| c.shadow_mode = mode);
-                    }
-                },
+                clone!([self => st], move |idx| {
+                    let mode = if idx == 1 {
+                        ShadowMode::Caustic {
+                            saturation_boost: 1.15,
+                            brightness_boost: 0.05,
+                        }
+                    } else {
+                        ShadowMode::Solid
+                    };
+                    st.mutate_active(|c| c.shadow_mode = mode);
+                }),
             ));
         }
 
         rows.push(toggle_row(
             "Inset Shadow",
             &self.controls.inset_shadow_enabled,
-            {
-                let st = self.clone();
-                move |enabled| {
-                    st.mutate_active(|c| {
-                        if enabled {
-                            if !c.shadows.iter().any(|s| s.inset) {
-                                c.shadows.push(Shadow {
-                                    offset: [0.0, 4.0],
-                                    blur: 14.0,
-                                    spread: 1.0,
-                                    color: Color::BLACK.with_alpha(0.65),
-                                    inset: true,
-                                });
-                            }
-                        } else {
-                            c.shadows.retain(|s| !s.inset);
+            clone!([self => st], move |enabled| {
+                st.mutate_active(|c| {
+                    if enabled {
+                        if !c.shadows.iter().any(|s| s.inset) {
+                            c.shadows.push(Shadow {
+                                offset: [0.0, 4.0],
+                                blur: 14.0,
+                                spread: 1.0,
+                                color: Color::BLACK.with_alpha(0.65),
+                                inset: true,
+                            });
                         }
-                    });
-                }
-            },
+                    } else {
+                        c.shadows.retain(|s| !s.inset);
+                    }
+                });
+            }),
         ));
 
         if has_inset_shadow {
@@ -2580,16 +2449,13 @@ impl MaterialsViewState {
                 (0.0, 48.0),
                 NON_NEGATIVE,
                 1,
-                {
-                    let st = self.clone();
-                    move |v| {
-                        st.mutate_active(|c| {
-                            if let Some(s) = c.shadows.iter_mut().find(|s| s.inset) {
-                                s.blur = v;
-                            }
-                        });
-                    }
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| {
+                        if let Some(s) = c.shadows.iter_mut().find(|s| s.inset) {
+                            s.blur = v;
+                        }
+                    });
+                }),
             ));
             rows.push(slider_num_row(
                 "Inset Offset Y",
@@ -2598,30 +2464,24 @@ impl MaterialsViewState {
                 (-24.0, 24.0),
                 NUMBER,
                 1,
-                {
-                    let st = self.clone();
-                    move |v| {
-                        st.mutate_active(|c| {
-                            if let Some(s) = c.shadows.iter_mut().find(|s| s.inset) {
-                                s.offset[1] = v;
-                            }
-                        });
-                    }
-                },
+                clone!([self => st], move |v| {
+                    st.mutate_active(|c| {
+                        if let Some(s) = c.shadows.iter_mut().find(|s| s.inset) {
+                            s.offset[1] = v;
+                        }
+                    });
+                }),
             ));
             rows.push(swatch_row(
                 "Inset Color",
                 &self.controls.swatch_inset_shadow,
-                {
-                    let st = self.clone();
-                    move |color| {
-                        st.mutate_active(|c| {
-                            if let Some(s) = c.shadows.iter_mut().find(|s| s.inset) {
-                                s.color = color;
-                            }
-                        });
-                    }
-                },
+                clone!([self => st], move |color| {
+                    st.mutate_active(|c| {
+                        if let Some(s) = c.shadows.iter_mut().find(|s| s.inset) {
+                            s.color = color;
+                        }
+                    });
+                }),
             ));
         }
 
@@ -2804,29 +2664,19 @@ fn install_card_move(
     card_y: &Signal<f32>,
     drag: &Rc<RefCell<Option<CardDrag>>>,
 ) -> View {
-    let drag_down = Rc::clone(drag);
-    let x_down = card_x.clone();
-    let y_down = card_y.clone();
-
-    let drag_move = Rc::clone(drag);
-    let x_move = card_x.clone();
-    let y_move = card_y.clone();
-
-    let drag_up = Rc::clone(drag);
-
-    view.on_pointer_down(move |e: &PointerEvent| {
+    view.on_pointer_down(clone!([drag, card_x, card_y], move |e: &PointerEvent| {
         if e.modifiers.alt {
             return EventResult::Propagate;
         }
-        *drag_down.borrow_mut() = Some(CardDrag {
+        *drag.borrow_mut() = Some(CardDrag {
             start_pointer: [e.x, e.y],
-            start_pos: [x_down.get_untracked(), y_down.get_untracked()],
+            start_pos: [card_x.get_untracked(), card_y.get_untracked()],
             active: false,
         });
         EventResult::ConsumeAndCapture
-    })
-    .on_pointer_move(move |e: &PointerEvent| {
-        let mut slot = drag_move.borrow_mut();
+    }))
+    .on_pointer_move(clone!([drag, card_x, card_y], move |e: &PointerEvent| {
+        let mut slot = drag.borrow_mut();
         let Some(state) = slot.as_mut() else {
             return EventResult::Propagate;
         };
@@ -2836,19 +2686,19 @@ fn install_card_move(
             state.active = true;
         }
         if state.active {
-            x_move.set((state.start_pos[0] + dx).round().clamp(16.0, 960.0));
-            y_move.set((state.start_pos[1] + dy).round().clamp(16.0, 640.0));
+            card_x.set((state.start_pos[0] + dx).round().clamp(16.0, 960.0));
+            card_y.set((state.start_pos[1] + dy).round().clamp(16.0, 640.0));
             return EventResult::Consume;
         }
         EventResult::Propagate
-    })
-    .on_pointer_up(move |_e: &PointerEvent| {
-        if drag_up.borrow_mut().take().is_some() {
+    }))
+    .on_pointer_up(clone!([drag], move |_e: &PointerEvent| {
+        if drag.borrow_mut().take().is_some() {
             EventResult::Release
         } else {
             EventResult::Propagate
         }
-    })
+    }))
 }
 
 // =============================================================================
@@ -3014,14 +2864,10 @@ fn border_edge_row(
     let s = slider(&sig)
         .key(slider_key)
         .range(0.0, 8.0)
-        .on_change({
-            let cb = Rc::clone(&on_width);
-            let st = width_state.clone();
-            move |v| {
-                st.set(v);
-                cb(v);
-            }
-        })
+        .on_change(clone!([on_width => cb, width_state => st], move |v| {
+            st.set(v);
+            cb(v);
+        }))
         .build()
         .flex_fill();
 
@@ -3029,10 +2875,9 @@ fn border_edge_row(
         .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
         .step(0.5)
         .precision(1)
-        .on_change({
-            let cb = Rc::clone(&on_width);
-            move |v| cb(v.clamp(NON_NEGATIVE.min, NON_NEGATIVE.max))
-        })
+        .on_change(clone!([on_width => cb], move |v| {
+            cb(v.clamp(NON_NEGATIVE.min, NON_NEGATIVE.max))
+        }))
         .build()
         .with_style(|s| s.width(84.0).flex_shrink(0.0));
 

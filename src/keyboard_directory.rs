@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use lumina::{
     AlignItems, CursorStyle, EventResult, FontWeight, Key, KeyEvent, Modifiers, PointerEvent, Role,
-    Shortcut, Signal, Style, StyleOverride, View,
+    Shortcut, Signal, Style, StyleOverride, View, clone,
 };
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
@@ -315,26 +315,26 @@ fn directory_categories(actions: &ActionRegistry) -> Vec<DirectoryCategory> {
 /// Builds the keyboard shortcut directory modal.
 pub fn build_keyboard_directory(state: &KeyboardDirectoryState) -> View {
     let capturing = state.capturing.get().is_some();
-    let state_content = state.clone();
-    let state_cancel = state.clone();
     crate::editor_ui::builder_modal(&state.visible, "keyboard-directory-modal")
-        .content(move || build_dialog(&state_content))
+        .content(clone!([state], move || build_dialog(&state)))
         // While capturing a shortcut, Escape cancels capture instead of closing the modal.
         .dismiss_on_escape(!capturing)
         .dismiss_on_outside(true)
-        .on_dismiss(move |_| {
-            state_cancel.ctx_visible.set(false);
-            state_cancel.cancel_capture();
-        })
+        .on_dismiss(clone!([state], move |_| {
+            state.ctx_visible.set(false);
+            state.cancel_capture();
+        }))
         .build()
 }
 
 fn build_badge_context_menu_registration(state: &KeyboardDirectoryState) -> OverlayRegistration {
-    let state = state.clone();
     OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
         state.ctx_visible.clone(),
         state.ctx_position.clone(),
-        Rc::new(move || build_badge_context_menu_content(&state)),
+        clone!(
+            [state],
+            Rc::new(move || build_badge_context_menu_content(&state))
+        ),
     ))
 }
 
@@ -347,18 +347,16 @@ fn build_badge_context_menu_content(state: &KeyboardDirectoryState) -> View {
     };
     let mut entries = Vec::new();
     if binding.is_customized() {
-        let st = state.clone();
         entries.push(
             menu_item("Reset to Default")
-                .action(move || st.reset_action(target))
+                .action(clone!([state => st], move || st.reset_action(target)))
                 .into(),
         );
     }
     if binding.current_shortcut.is_some() {
-        let st = state.clone();
         entries.push(
             menu_item("Unbind")
-                .action(move || st.unbind_action(target))
+                .action(clone!([state => st], move || st.unbind_action(target)))
                 .into(),
         );
     }
@@ -449,11 +447,10 @@ fn build_dialog_inner(state: &KeyboardDirectoryState) -> View {
 
     // Clicking empty dialog background cancels active capture.
     let body_view = if capturing.is_some() {
-        let st = state.clone();
-        body_view.on_click_event(move |_| {
+        body_view.on_click_event(clone!([state => st], move |_| {
             st.cancel_capture();
             EventResult::Consume
-        })
+        }))
     } else {
         body_view
     };
@@ -473,22 +470,17 @@ fn build_dialog_inner(state: &KeyboardDirectoryState) -> View {
         .variant(ButtonVariant::Ghost)
         .disabled(!has_overrides)
         .theme(&*theme)
-        .on_click({
-            let st = state.clone();
-            move || st.reset_all()
-        })
+        .on_click(clone!([state => st], move || st.reset_all()))
         .build();
 
-    let st_close = state.clone();
-    let st_key = state.clone();
     dialog_shell("Keyboard Shortcuts", body_view)
         .subtitle("Click any shortcut to remap it. Right-click a customized binding to reset.")
         .size(base_w, base_h)
         .footer_leading(reset_all_btn)
         .cancel_label("Close")
-        .on_cancel(move || st_close.close())
+        .on_cancel(clone!([state => st], move || st.close()))
         .build()
-        .on_key_down(move |ev: &KeyEvent| match ev {
+        .on_key_down(clone!([state => st_key], move |ev: &KeyEvent| match ev {
             // While a collision prompt is showing, let Enter/Space activate
             // the focused [Swap] or [Cancel] button instead of capturing them.
             KeyEvent::Down { key, modifiers, .. }
@@ -506,7 +498,7 @@ fn build_dialog_inner(state: &KeyboardDirectoryState) -> View {
                 EventResult::Consume
             }
             _ => EventResult::Propagate,
-        })
+        }))
 }
 
 fn build_feedback_banner(
@@ -523,18 +515,12 @@ fn build_feedback_banner(
             let swap_btn = button("Swap")
                 .variant(ButtonVariant::Primary)
                 .theme(theme)
-                .on_click({
-                    let st = state.clone();
-                    move || st.confirm_swap()
-                })
+                .on_click(clone!([state => st], move || st.confirm_swap()))
                 .build();
             let cancel_btn = button("Cancel")
                 .variant(ButtonVariant::Secondary)
                 .theme(theme)
-                .on_click({
-                    let st = state.clone();
-                    move || st.cancel_capture()
-                })
+                .on_click(clone!([state => st], move || st.cancel_capture()))
                 .build();
             alert(format!(
                 "{} is already assigned to {colliding_name}. Reassign?",
@@ -669,10 +655,6 @@ fn shortcut_row(
             };
 
             let action_id = binding.id;
-            let st_click = state.clone();
-            let ctx_visible = state.ctx_visible.clone();
-            let ctx_position = state.ctx_position.clone();
-            let ctx_target = state.ctx_target.clone();
             let can_context = is_custom || binding.current_shortcut.is_some();
 
             let current_theme = ThemeContext::current_theme();
@@ -708,22 +690,29 @@ fn shortcut_row(
                         .weight(FontWeight::Medium)
                         .build(),
                 )
-                .on_click_event(move |_| {
+                .on_click_event(clone!([state => st], move |_| {
                     if is_capturing {
-                        st_click.cancel_capture();
+                        st.cancel_capture();
                     } else {
-                        st_click.start_capture(action_id);
+                        st.start_capture(action_id);
                     }
                     EventResult::Consume
-                });
+                }));
 
             if can_context {
-                badge = badge.on_context_menu(move |e: &PointerEvent| {
-                    ctx_target.set(Some(action_id));
-                    ctx_position.set((e.x, e.y));
-                    ctx_visible.set(true);
-                    EventResult::Consume
-                });
+                badge = badge.on_context_menu(clone!(
+                    [
+                        state.ctx_target => ctx_target,
+                        state.ctx_position => ctx_position,
+                        state.ctx_visible => ctx_visible,
+                    ],
+                    move |e: &PointerEvent| {
+                        ctx_target.set(Some(action_id));
+                        ctx_position.set((e.x, e.y));
+                        ctx_visible.set(true);
+                        EventResult::Consume
+                    }
+                ));
             }
 
             hstack(vec![desc, badge]).build().with_style(|s| {

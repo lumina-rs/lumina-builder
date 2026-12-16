@@ -59,7 +59,7 @@ mod workspace;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use lumina::{Color, Key, Signal};
+use lumina::{Color, Key, Signal, clone};
 use lumina_ui::CustomTheme;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::theme::ThemeContext;
@@ -484,11 +484,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(theme_path) = cli_theme_override() {
         appearance.set_builder_theme(BuilderTheme::File(theme_path));
     }
-    let builder_theme = appearance.builder_theme.clone();
-    let custom_chrome_theme = appearance.custom_chrome_theme.clone();
-    let scheme = appearance.scheme.clone();
-    let size_preset = appearance.size_preset.clone();
-    let accent_color = appearance.accent_color.clone();
     let widget_icons: Rc<Cell<Option<WidgetIcons>>> = Rc::new(Cell::new(None));
 
     // ── Shared Settings & Preferences ───────────────────────────────────
@@ -577,9 +572,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let app = app
-        .on_key_event({
-            let space_held = ws.canvas.space_held.clone();
-            let pan_dragging = ws.canvas.pan_dragging.clone();
+        .on_key_event(clone!(
+            [ws.canvas.space_held => space_held, ws.canvas.pan_dragging => pan_dragging],
             move |key, pressed, _mods| {
                 // Only clear pan-hold on release here; press activation lives in
                 // `on_shortcut_key` so typing Space in text inputs or pressing
@@ -593,89 +587,80 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
-        })
-        .on_shortcut_key({
-            let ws = ws.clone();
-            let actions = actions.clone();
-            move |key, mods| {
-                if ws.keyboard_directory.handle_key_capture(key, mods) {
-                    return true;
-                }
-                if ws.inspector.commit_recorded_shortcut(key, mods) {
-                    return true;
-                }
-                if ws.has_open_modal() {
+        ))
+        .on_shortcut_key(clone!([ws, actions], move |key, mods| {
+            if ws.keyboard_directory.handle_key_capture(key, mods) {
+                return true;
+            }
+            if ws.inspector.commit_recorded_shortcut(key, mods) {
+                return true;
+            }
+            if ws.has_open_modal() {
+                return false;
+            }
+            if ws.preview.active.get_untracked() {
+                if actions.matches_action(
+                    keybindings::CANVAS_PREVIEW,
+                    key,
+                    mods.ctrl,
+                    mods.shift,
+                    mods.alt,
+                    mods.meta,
+                ) || actions.matches_action(
+                    keybindings::APP_QUIT,
+                    key,
+                    mods.ctrl,
+                    mods.shift,
+                    mods.alt,
+                    mods.meta,
+                ) {
                     return false;
                 }
-                if ws.preview.active.get_untracked() {
-                    if actions.matches_action(
-                        keybindings::CANVAS_PREVIEW,
-                        key,
-                        mods.ctrl,
-                        mods.shift,
-                        mods.alt,
-                        mods.meta,
-                    ) || actions.matches_action(
-                        keybindings::APP_QUIT,
-                        key,
-                        mods.ctrl,
-                        mods.shift,
-                        mods.alt,
-                        mods.meta,
-                    ) {
-                        return false;
-                    }
-                    ws.preview.handle_shortcut_key(key, mods);
-                    return true;
-                }
-                if key == Key::Space
-                    && mods.is_empty()
-                    && ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens
-                {
-                    if !ws.canvas.space_held.get_untracked() {
-                        ws.canvas.space_held.set(true);
-                    }
-                    return true;
-                }
-                if ws.canvas.focus_overlay.get_untracked()
-                    && ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens
-                    && mods.is_empty()
-                {
-                    match key {
-                        Key::BracketLeft => {
-                            ws.canvas.step_focus_stop(true);
-                            return true;
-                        }
-                        Key::BracketRight => {
-                            ws.canvas.step_focus_stop(false);
-                            return true;
-                        }
-                        _ => {}
-                    }
-                }
-                false
+                ws.preview.handle_shortcut_key(key, mods);
+                return true;
             }
-        })
-        .on_setup({
-            let builder_theme = builder_theme.clone();
-            let custom_chrome_theme = custom_chrome_theme.clone();
-            let scheme = scheme.clone();
-            let size_preset = size_preset.clone();
-            let accent_color = accent_color.clone();
-            let widget_icons = widget_icons.clone();
-            let canvas = ws.canvas.clone();
+            if key == Key::Space
+                && mods.is_empty()
+                && ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens
+            {
+                if !ws.canvas.space_held.get_untracked() {
+                    ws.canvas.space_held.set(true);
+                }
+                return true;
+            }
+            if ws.canvas.focus_overlay.get_untracked()
+                && ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens
+                && mods.is_empty()
+            {
+                match key {
+                    Key::BracketLeft => {
+                        ws.canvas.step_focus_stop(true);
+                        return true;
+                    }
+                    Key::BracketRight => {
+                        ws.canvas.step_focus_stop(false);
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            false
+        }))
+        .on_setup(clone!(
+            [appearance, widget_icons, ws.canvas => canvas],
             move |cx| {
                 let icons = WidgetIcons::current();
                 widget_icons.set(icons);
                 apply_builder_theme(
-                    &builder_theme.get_untracked(),
-                    custom_chrome_theme
+                    &appearance.builder_theme.get_untracked(),
+                    appearance
+                        .custom_chrome_theme
                         .get_untracked()
                         .as_ref()
                         .map(|loaded| &loaded.theme),
-                    scheme.get_untracked(),
-                    size_preset.get_untracked(),
-                    accent_color.get_untracked(),
+                    appearance.scheme.get_untracked(),
+                    appearance.size_preset.get_untracked(),
+                    appearance.accent_color.get_untracked(),
                     icons,
                 );
 
@@ -687,14 +672,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let est_viewport_h = window_h - 60.0;
                 canvas.center_in_viewport(est_viewport_w, est_viewport_h);
             }
-        })
+        ))
         // ── Theme actions ──────────────────────────────────────────────
-        .action(keybindings::spec_for(keybindings::VIEW_CYCLE_THEME), {
-            let appearance = appearance.clone();
-            let shared_settings = shared_settings.clone();
-            let widget_icons = widget_icons.clone();
-            let ws = ws.clone();
-            move || {
+        .action(
+            keybindings::spec_for(keybindings::VIEW_CYCLE_THEME),
+            clone!([appearance, shared_settings, widget_icons, ws], move || {
                 if ws.has_open_modal() {
                     return;
                 }
@@ -715,40 +697,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     widget_icons.get(),
                 );
                 save_preferences(&appearance, &shared_settings);
-            }
-        })
+            }),
+        )
         .action(
             keybindings::spec_for(keybindings::VIEW_CYCLE_ARTBOARD_PRESET),
-            {
-                let ws = ws.clone();
-                move || {
-                    if !ws.has_open_modal()
-                        && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                    {
-                        ws.canvas.cycle_preset();
-                    }
+            clone!([ws], move || {
+                if !ws.has_open_modal()
+                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
+                {
+                    ws.canvas.cycle_preset();
                 }
-            },
+            }),
         )
         .action(
             keybindings::spec_for(keybindings::VIEW_FLIP_ARTBOARD_ORIENTATION),
-            {
-                let ws = ws.clone();
-                move || {
-                    if !ws.has_open_modal()
-                        && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                    {
-                        ws.canvas.flip_active_artboard_orientation();
-                    }
+            clone!([ws], move || {
+                if !ws.has_open_modal()
+                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
+                {
+                    ws.canvas.flip_active_artboard_orientation();
                 }
-            },
+            }),
         )
-        .action(keybindings::spec_for(keybindings::VIEW_UI_SCALE_UP), {
-            let appearance = appearance.clone();
-            let shared_settings = shared_settings.clone();
-            let widget_icons = widget_icons.clone();
-            let ws = ws.clone();
-            move || {
+        .action(
+            keybindings::spec_for(keybindings::VIEW_UI_SCALE_UP),
+            clone!([appearance, shared_settings, widget_icons, ws], move || {
                 if ws.has_open_modal() {
                     return;
                 }
@@ -770,14 +743,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     );
                     save_preferences(&appearance, &shared_settings);
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::VIEW_UI_SCALE_DOWN), {
-            let appearance = appearance.clone();
-            let shared_settings = shared_settings.clone();
-            let widget_icons = widget_icons.clone();
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::VIEW_UI_SCALE_DOWN),
+            clone!([appearance, shared_settings, widget_icons, ws], move || {
                 if ws.has_open_modal() {
                     return;
                 }
@@ -799,265 +769,264 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     );
                     save_preferences(&appearance, &shared_settings);
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::APP_QUIT), {
-            let kbd = kbd_state.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::APP_QUIT),
+            clone!([kbd_state => kbd], move || {
                 if !kbd.is_capturing() {
                     #[cfg(not(target_arch = "wasm32"))]
                     lumina_ui::request_close();
                 }
-            }
-        })
+            }),
+        )
         // ── File actions ───────────────────────────────────────────────
-        .action(keybindings::spec_for(keybindings::FILE_NEW), {
-            let ws = ws.clone();
-            move || {
+        .action(
+            keybindings::spec_for(keybindings::FILE_NEW),
+            clone!([ws], move || {
                 if !ws.has_open_modal() {
                     ws.new_project();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::FILE_OPEN), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::FILE_OPEN),
+            clone!([ws], move || {
                 if !ws.has_open_modal() {
                     ws.open_project();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::FILE_SAVE), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::FILE_SAVE),
+            clone!([ws], move || {
                 if !ws.has_open_modal() {
                     ws.save();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::FILE_SAVE_AS), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::FILE_SAVE_AS),
+            clone!([ws], move || {
                 if !ws.has_open_modal() {
                     ws.save_as();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::FILE_EXPORT), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::FILE_EXPORT),
+            clone!([ws], move || {
                 if !ws.has_open_modal() {
                     ws.open_export();
                 }
-            }
-        })
+            }),
+        )
         // ── Preferences action ─────────────────────────────────────────
-        .action(keybindings::spec_for(keybindings::APP_PREFERENCES), {
-            let ws = ws.clone();
-            let prefs = prefs_state.clone();
-            move || {
+        .action(
+            keybindings::spec_for(keybindings::APP_PREFERENCES),
+            clone!([ws, prefs_state => prefs], move || {
                 if prefs.visible.get_untracked() {
                     // Closing via shortcut acts like Cancel — revert to snapshot.
                     prefs.cancel();
                 } else if !ws.has_open_modal() {
                     prefs.visible.set(true);
                 }
-            }
-        })
+            }),
+        )
         // ── Undo/Redo actions ──────────────────────────────────────────
-        .action(keybindings::spec_for(keybindings::EDIT_UNDO), {
-            let ws = ws.clone();
-            move || {
+        .action(
+            keybindings::spec_for(keybindings::EDIT_UNDO),
+            clone!([ws], move || {
                 if !ws.has_open_modal() {
                     ws.undo();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::EDIT_REDO), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::EDIT_REDO),
+            clone!([ws], move || {
                 if !ws.has_open_modal() {
                     ws.redo();
                 }
-            }
-        })
+            }),
+        )
         // ── Canvas editing actions ─────────────────────────────────────
-        .action(keybindings::spec_for(keybindings::EDIT_DELETE), {
-            let ws = ws.clone();
-            move || {
+        .action(
+            keybindings::spec_for(keybindings::EDIT_DELETE),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.delete_selected();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::EDIT_CUT), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::EDIT_CUT),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.cut_selected();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::EDIT_COPY), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::EDIT_COPY),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.copy_selected();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::EDIT_PASTE), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::EDIT_PASTE),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.paste();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::EDIT_DUPLICATE), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::EDIT_DUPLICATE),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.duplicate_selected();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::CANVAS_WRAP), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::CANVAS_WRAP),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.wrap_selected();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::CANVAS_UNWRAP), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::CANVAS_UNWRAP),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.unwrap_selected();
                 }
-            }
-        })
+            }),
+        )
         // ── Canvas zoom actions ────────────────────────────────────────
-        .action(keybindings::spec_for(keybindings::VIEW_ZOOM_IN), {
-            let ws = ws.clone();
-            move || {
+        .action(
+            keybindings::spec_for(keybindings::VIEW_ZOOM_IN),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.zoom_in();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::VIEW_ZOOM_OUT), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::VIEW_ZOOM_OUT),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.zoom_out();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::VIEW_ZOOM_FIT), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::VIEW_ZOOM_FIT),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.zoom_to_fit();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::VIEW_ZOOM_SELECTION), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::VIEW_ZOOM_SELECTION),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.zoom_to_selection();
                 }
-            }
-        })
+            }),
+        )
         // ── Search & Preview ───────────────────────────────────────────
-        .action(keybindings::spec_for(keybindings::CANVAS_SEARCH), {
-            let ws = ws.clone();
-            move || {
+        .action(
+            keybindings::spec_for(keybindings::CANVAS_SEARCH),
+            clone!([ws], move || {
                 if ws.search_visible.get_untracked() || !ws.has_open_modal() {
                     ws.toggle_search();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::CANVAS_PREVIEW), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::CANVAS_PREVIEW),
+            clone!([ws], move || {
                 if !ws.has_open_modal() {
                     ws.toggle_preview();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::VIEW_FOCUS_OVERLAY), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::VIEW_FOCUS_OVERLAY),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens
                     && !ws.preview.active.get_untracked()
                 {
                     ws.canvas.toggle_focus_overlay();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::VIEW_CYCLE_COLOR_VISION), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::VIEW_CYCLE_COLOR_VISION),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && (ws.preview.active.get_untracked()
                         || ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens)
                 {
                     ws.cycle_color_vision();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::VIEW_DESIGN_LINT), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::VIEW_DESIGN_LINT),
+            clone!([ws], move || {
                 if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
                     ws.lint_panel.toggle();
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::VIEW_LINT_BADGES), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::VIEW_LINT_BADGES),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens
                     && !ws.preview.active.get_untracked()
                 {
                     ws.toggle_lint_badges();
                 }
-            }
-        })
+            }),
+        )
         // ── Escape (global — fires even when a text input has focus) ──
         // Priority: keybinding capture > inspector shortcut record > search palette >
         // live preview > screen rename > tree panel rename > focus overlay >
         // canvas pan tool / selection clear.
-        .action(keybindings::spec_for(keybindings::CANVAS_DISMISS), {
-            let ws = ws.clone();
-            move || {
+        .action(
+            keybindings::spec_for(keybindings::CANVAS_DISMISS),
+            clone!([ws], move || {
                 if ws.keyboard_directory.is_capturing() {
                     ws.keyboard_directory.cancel_capture();
                 } else if ws.inspector.recording_shortcut.get_untracked().is_some() {
@@ -1083,179 +1052,160 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ws.canvas.selection.update(|s| s.clear());
                     }
                 }
-            }
-        })
+            }),
+        )
         // ── Tool mode actions ──────────────────────────────────────────
-        .action(keybindings::spec_for(keybindings::TOOLS_SELECT), {
-            let ws = ws.clone();
-            move || {
+        .action(
+            keybindings::spec_for(keybindings::TOOLS_SELECT),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.tool_mode.set(canvas::ToolMode::Select);
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::TOOLS_HAND), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::TOOLS_HAND),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.tool_mode.set(canvas::ToolMode::Pan);
                 }
-            }
-        })
+            }),
+        )
         // ── Alignment actions ──────────────────────────────────────────
-        .action(keybindings::spec_for(keybindings::ALIGN_LEFT), {
-            let ws = ws.clone();
-            move || {
+        .action(
+            keybindings::spec_for(keybindings::ALIGN_LEFT),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.align_selected(canvas::AlignAction::Left);
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::ALIGN_RIGHT), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::ALIGN_RIGHT),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.align_selected(canvas::AlignAction::Right);
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::ALIGN_TOP), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::ALIGN_TOP),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.align_selected(canvas::AlignAction::Top);
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::ALIGN_BOTTOM), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::ALIGN_BOTTOM),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.align_selected(canvas::AlignAction::Bottom);
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::ALIGN_CENTER_H), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::ALIGN_CENTER_H),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.align_selected(canvas::AlignAction::CenterH);
                 }
-            }
-        })
-        .action(keybindings::spec_for(keybindings::ALIGN_CENTER_V), {
-            let ws = ws.clone();
-            move || {
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::ALIGN_CENTER_V),
+            clone!([ws], move || {
                 if !ws.has_open_modal()
                     && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
                 {
                     ws.canvas.align_selected(canvas::AlignAction::CenterV);
                 }
-            }
-        })
+            }),
+        )
         // ── Keyboard shortcut directory & View Guide ────────────────────
-        .action(keybindings::spec_for(keybindings::APP_VIEW_GUIDE), {
-            let ws = ws.clone();
-            let kbd = kbd_state.clone();
-            move || {
+        .action(
+            keybindings::spec_for(keybindings::APP_VIEW_GUIDE),
+            clone!([ws, kbd_state => kbd], move || {
                 if kbd.is_capturing() || ws.has_open_modal() {
                     return;
                 }
                 ws.toggle_active_view_guide();
-            }
-        })
+            }),
+        )
         .action(
             keybindings::spec_for(keybindings::APP_KEYBOARD_DIRECTORY),
-            {
-                let ws = ws.clone();
-                let kbd = kbd_state.clone();
-                move || {
-                    if kbd.is_capturing() {
-                        return;
-                    }
-                    let is_open = kbd.visible.get_untracked();
-                    if is_open {
-                        kbd.close();
-                    } else if !ws.has_open_modal() {
-                        kbd.open();
-                    }
+            clone!([ws, kbd_state => kbd], move || {
+                if kbd.is_capturing() {
+                    return;
                 }
-            },
+                let is_open = kbd.visible.get_untracked();
+                if is_open {
+                    kbd.close();
+                } else if !ws.has_open_modal() {
+                    kbd.open();
+                }
+            }),
         )
         // ── Build UI ────────────────────────────────────────────────────
-        .build({
-            let builder_theme = builder_theme.clone();
-            let custom_chrome_theme = custom_chrome_theme.clone();
-            let preview_chrome_theme = appearance.preview_chrome_theme.clone();
-            let scheme = scheme.clone();
-            let size_preset = size_preset.clone();
-            let accent_color = accent_color.clone();
-            let widget_icons = widget_icons.clone();
-            let ws = ws.clone();
-
-            move |cx| {
-                let bt = builder_theme.get();
-                let custom = custom_chrome_theme.get();
-                let preview = preview_chrome_theme.get();
-                let s = scheme.get();
-                let sp = size_preset.get();
-                let accent = accent_color.get();
-                let icons = widget_icons.get();
-                if let Some(ref preview_loaded) = preview {
-                    apply_builder_theme(
-                        &BuilderTheme::File(String::new()),
-                        Some(&preview_loaded.theme),
-                        s,
-                        sp,
-                        accent,
-                        icons,
-                    );
-                } else {
-                    apply_builder_theme(
-                        &bt,
-                        custom.as_ref().map(|loaded| &loaded.theme),
-                        s,
-                        sp,
-                        accent,
-                        icons,
-                    );
-                }
-
-                // Subscribe to file_revision so the title updates on save, open,
-                // new, and dirty-state transitions. Project is read untracked —
-                // per-edit rebuilds are handled by individual panel components.
-                let _ = ws.file_revision.get();
-                cx.set_title(&ws.window_title());
-
-                #[cfg(not(target_arch = "wasm32"))]
-                ws.live_connect
-                    .install_main_thread_sender(cx.main_thread_sender());
-
-                ws.build()
+        .build(clone!([appearance, widget_icons, ws], move |cx| {
+            let bt = appearance.builder_theme.get();
+            let custom = appearance.custom_chrome_theme.get();
+            let preview = appearance.preview_chrome_theme.get();
+            let s = appearance.scheme.get();
+            let sp = appearance.size_preset.get();
+            let accent = appearance.accent_color.get();
+            let icons = widget_icons.get();
+            if let Some(ref preview_loaded) = preview {
+                apply_builder_theme(
+                    &BuilderTheme::File(String::new()),
+                    Some(&preview_loaded.theme),
+                    s,
+                    sp,
+                    accent,
+                    icons,
+                );
+            } else {
+                apply_builder_theme(
+                    &bt,
+                    custom.as_ref().map(|loaded| &loaded.theme),
+                    s,
+                    sp,
+                    accent,
+                    icons,
+                );
             }
-        })
-        .after_layout({
-            let canvas = ws.canvas.clone();
-            move |tree| {
-                canvas.sync_selection_overlay(tree);
-                canvas.sync_lint_overlay(tree);
-                canvas.sync_focus_overlay(tree);
-            }
-        });
+
+            // Subscribe to file_revision so the title updates on save, open,
+            // new, and dirty-state transitions. Project is read untracked —
+            // per-edit rebuilds are handled by individual panel components.
+            let _ = ws.file_revision.get();
+            cx.set_title(&ws.window_title());
+
+            #[cfg(not(target_arch = "wasm32"))]
+            ws.live_connect
+                .install_main_thread_sender(cx.main_thread_sender());
+
+            ws.build()
+        }))
+        .after_layout(clone!([ws.canvas => canvas], move |tree| {
+            canvas.sync_selection_overlay(tree);
+            canvas.sync_lint_overlay(tree);
+            canvas.sync_focus_overlay(tree);
+        }));
 
     // Live-reload external `.theme.toml` / `.theme.json` files for both the
     // builder chrome and any imported app theme when edited on disk.
@@ -1314,26 +1264,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Drain background `cargo-ship` build events into the reactive Distribute UI
     // and status bar at 10 Hz (no-ops immediately when no build is running).
     #[cfg(not(target_arch = "wasm32"))]
-    let app = app.on_interval(std::time::Duration::from_millis(100), {
-        let ws = ws.clone();
-        move || ws.drain_build_runner()
-    });
+    let app = app.on_interval(
+        std::time::Duration::from_millis(100),
+        clone!([ws], move || ws.drain_build_runner()),
+    );
 
     // Advance the autosave debounce/interval scheduler at 1 Hz on both desktop
     // and web. Changes to Preferences > Projects apply immediately.
-    let app = app.on_interval(std::time::Duration::from_secs(1), {
-        let ws = ws.clone();
-        move || ws.tick_autosave()
-    });
+    let app = app.on_interval(
+        std::time::Duration::from_secs(1),
+        clone!([ws], move || ws.tick_autosave()),
+    );
 
     // Quit (including macOS ⌘Q and App Menu → Quit) asks for the same close the
     // window's close button does, so this one handler stands between any of
     // them and unsaved work.
     #[cfg(not(target_arch = "wasm32"))]
-    let app = app.on_close({
-        let ws = ws.clone();
-        move || ws.confirm_quit()
-    });
+    let app = app.on_close(clone!([ws], move || ws.confirm_quit()));
 
     // On web, guard tab close / navigation with the browser's native
     // `beforeunload` prompt whenever unsaved edits exist (no-op on native).

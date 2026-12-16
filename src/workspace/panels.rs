@@ -2,7 +2,9 @@
 
 use std::rc::Rc;
 
-use lumina::{CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Style, StyleOverride, View};
+use lumina::{
+    CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Style, StyleOverride, View, clone,
+};
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, label, vstack};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
@@ -61,26 +63,20 @@ impl Workspace {
                     .variant(widgets::ButtonVariant::Ghost)
                     .size(widgets::ControlSize::Small)
                     .build()
-                    .on_click_event({
-                        let ws = self.clone();
-                        move |_| {
-                            ws.add_screen();
-                            EventResult::Consume
-                        }
-                    })
+                    .on_click_event(clone!([self => ws], move |_| {
+                        ws.add_screen();
+                        EventResult::Consume
+                    }))
                     .with_style(|s| s.flex_grow(1.0)),
                 widgets::button("+ Overlay")
                     .variant(widgets::ButtonVariant::Ghost)
                     .size(widgets::ControlSize::Small)
                     .build()
                     .key("add-overlay-screen-btn")
-                    .on_click_event({
-                        let ws = self.clone();
-                        move |_| {
-                            ws.add_overlay_screen(crate::description::ScreenPresentation::modal());
-                            EventResult::Consume
-                        }
-                    })
+                    .on_click_event(clone!([self => ws], move |_| {
+                        ws.add_overlay_screen(crate::description::ScreenPresentation::modal());
+                        EventResult::Consume
+                    }))
                     .with_style(|s| s.flex_grow(1.0)),
             ])
             .gap(Space::Xs)
@@ -105,9 +101,8 @@ impl Workspace {
             .controller(&self.screen_list_scroll)
             .build()
             .fill_pane()
-            .on_key_down({
-                let active = self.active_screen.clone();
-                let selection = self.canvas.selection.clone();
+            .on_key_down(clone!(
+                [self.active_screen => active, self.canvas.selection => selection],
                 move |e: &KeyEvent| {
                     let Some(key) = e.key() else {
                         return EventResult::Propagate;
@@ -131,7 +126,7 @@ impl Workspace {
                         _ => EventResult::Propagate,
                     }
                 }
-            });
+            ));
 
         let ctx_registration = self.build_screen_context_menu_registration();
 
@@ -181,17 +176,10 @@ impl Workspace {
         // Body content: either an inline text_input (rename mode) or a
         // label (optionally prefixed with the start-screen indicator dot).
         let content: View = if is_renaming {
-            let ws = self.clone();
             text_input(&self.screen_rename_buffer)
                 .request_focus()
-                .on_submit({
-                    let ws = ws.clone();
-                    move |_| ws.commit_screen_rename()
-                })
-                .on_blur({
-                    let ws = ws.clone();
-                    move || ws.commit_screen_rename()
-                })
+                .on_submit(clone!([self => ws], move |_| ws.commit_screen_rename()))
+                .on_blur(clone!([self => ws], move || ws.commit_screen_rename()))
                 .build()
                 .with_style(|s| s.width_percent(100.0).flex_grow(1.0))
         } else if screen.is_start {
@@ -315,24 +303,25 @@ impl Workspace {
         // Click to activate (not applicable in rename mode — the text_input
         // captures its own clicks).
         if !is_renaming {
-            row = row.on_click_event({
-                let active = self.active_screen.clone();
-                let selection = self.canvas.selection.clone();
+            row = row.on_click_event(clone!(
+                [self.active_screen => active, self.canvas.selection => selection],
                 move |_| {
                     active.set(i);
                     selection.update(|s| s.clear());
                     EventResult::Consume
                 }
-            });
+            ));
 
             // Right-click: open the shared context menu anchored at the
             // click position with this row's index as the target.
-            row = row.on_context_menu({
-                let ctx_visible = self.screen_ctx_visible.clone();
-                let ctx_pos = self.screen_ctx_position.clone();
-                let ctx_target = self.screen_ctx_target.clone();
-                let active = self.active_screen.clone();
-                let selection = self.canvas.selection.clone();
+            row = row.on_context_menu(clone!(
+                [
+                    self.screen_ctx_visible => ctx_visible,
+                    self.screen_ctx_position => ctx_pos,
+                    self.screen_ctx_target => ctx_target,
+                    self.active_screen => active,
+                    self.canvas.selection => selection,
+                ],
                 move |e| {
                     // Mirror Finder/VS Code: right-click selects the row.
                     active.set(i);
@@ -342,7 +331,7 @@ impl Workspace {
                     ctx_visible.set(true);
                     EventResult::Consume
                 }
-            });
+            ));
         }
 
         // Draggable + drop zone for reorder. Wrap before draggable so the
@@ -352,16 +341,13 @@ impl Workspace {
             .background(tc.primary.with_alpha(0.08));
         let mut row = drop_zone(row)
             .accepts_fn(|data| data.get::<ScreenDragPayload>().is_some())
-            .on_drop({
-                let ws = self.clone();
-                move |data, _x, _y| {
-                    if let Some(payload) = data.get::<ScreenDragPayload>() {
-                        ws.move_screen(payload.from_index, i);
-                        return EventResult::Consume;
-                    }
-                    EventResult::Propagate
+            .on_drop(clone!([self => ws], move |data, _x, _y| {
+                if let Some(payload) = data.get::<ScreenDragPayload>() {
+                    ws.move_screen(payload.from_index, i);
+                    return EventResult::Consume;
                 }
-            })
+                EventResult::Propagate
+            }))
             .highlight_style(drop_highlight)
             .build();
 
@@ -377,10 +363,9 @@ impl Workspace {
     /// Builds the ContextMenuRegistration for the screen list — shared
     /// across all rows so there's only one overlay to position and dismiss.
     fn build_screen_context_menu_registration(&self) -> OverlayRegistration {
-        let content: Rc<dyn Fn() -> View> = {
-            let ws = self.clone();
-            Rc::new(move || ws.build_screen_context_menu_content())
-        };
+        let content: Rc<dyn Fn() -> View> = Rc::new(clone!([self => ws], move || {
+            ws.build_screen_context_menu_content()
+        }));
         OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
             self.screen_ctx_visible.clone(),
             self.screen_ctx_position.clone(),
@@ -402,77 +387,66 @@ impl Workspace {
             let is_first = idx == 0;
             let is_last = idx + 1 >= screen_count;
 
-            let rename_ws = self.clone();
-            let dup_ws = self.clone();
-            let start_ws = self.clone();
-            let shell_ws = self.clone();
-            let add_shell_ws = self.clone();
-            let up_ws = self.clone();
-            let down_ws = self.clone();
-            let del_ws = self.clone();
-
             let shell_item = if is_shell {
                 menu_item("Remove Shared Shell Role")
-                    .action(move || shell_ws.unset_shell_screen(idx))
+                    .action(clone!([self => ws], move || ws.unset_shell_screen(idx)))
                     .into()
             } else {
                 menu_item("Set as Shared Shell")
                     .disabled(is_overlay || is_only)
-                    .action(move || shell_ws.set_shell_screen(idx))
+                    .action(clone!([self => ws], move || ws.set_shell_screen(idx)))
                     .into()
             };
 
             vec![
                 menu_item("Rename\u{2026}")
-                    .action(move || rename_ws.begin_screen_rename(idx))
+                    .action(clone!([self => ws], move || ws.begin_screen_rename(idx)))
                     .into(),
                 menu_item("Duplicate")
-                    .action(move || dup_ws.duplicate_screen(idx))
+                    .action(clone!([self => ws], move || ws.duplicate_screen(idx)))
                     .into(),
                 menu_separator(),
                 menu_item("Set as Start Screen")
                     .disabled(is_start || is_overlay || is_shell)
-                    .action(move || start_ws.set_start_screen(idx))
+                    .action(clone!([self => ws], move || ws.set_start_screen(idx)))
                     .into(),
                 shell_item,
                 menu_item("Add Shared Shell Screen")
                     .disabled(proj.shell_screen().is_some())
-                    .action(move || add_shell_ws.add_shell_screen())
+                    .action(clone!([self => ws], move || ws.add_shell_screen()))
                     .into(),
                 menu_separator(),
                 menu_item("Move Up")
                     .disabled(is_first)
-                    .action(move || up_ws.move_screen(idx, idx.saturating_sub(1)))
+                    .action(clone!([self => ws], move || {
+                        ws.move_screen(idx, idx.saturating_sub(1))
+                    }))
                     .into(),
                 menu_item("Move Down")
                     .disabled(is_last)
-                    .action(move || down_ws.move_screen(idx, idx + 1))
+                    .action(clone!([self => ws], move || ws.move_screen(idx, idx + 1)))
                     .into(),
                 menu_separator(),
                 menu_item("Delete")
                     .disabled(is_only)
-                    .action(move || del_ws.delete_screen(idx))
+                    .action(clone!([self => ws], move || ws.delete_screen(idx)))
                     .into(),
             ]
         } else {
             // Nothing targeted — fall back to Add Screen / Overlay / Shell.
-            let add_ws = self.clone();
-            let add_overlay_ws = self.clone();
-            let add_shell_ws = self.clone();
             let has_shell = self.project.get_untracked().shell_screen().is_some();
             vec![
                 menu_item("Add Screen")
-                    .action(move || add_ws.add_screen())
+                    .action(clone!([self => ws], move || ws.add_screen()))
                     .into(),
                 menu_item("Add Overlay Screen")
-                    .action(move || {
-                        add_overlay_ws
-                            .add_overlay_screen(crate::description::ScreenPresentation::modal())
-                    })
+                    .action(clone!([self => ws], move || {
+                        ws.add_overlay_screen(crate::description::ScreenPresentation::modal())
+                    }))
                     .into(),
                 menu_item("Add Shared Shell Screen")
                     .disabled(has_shell)
-                    .action(move || add_shell_ws.add_shell_screen())
+                    .action(clone!([self => ws], move || ws.add_shell_screen()))
                     .into(),
             ]
         };
@@ -583,26 +557,22 @@ impl Workspace {
 
         // Query input — autofocuses on open so the user can start typing
         // immediately. Up/Down moves selection; Enter picks the highlighted hit.
-        let ws_submit = self.clone();
         let input = text_input(&self.search_query)
             .placeholder("Search widgets by name, type, or text\u{2026}")
             .request_focus()
             .consume_vertical_arrows(false)
-            .on_change({
-                let sel = self.search_selected_idx.clone();
-                move |_| sel.set(0)
-            })
-            .on_submit(move |_| {
-                let proj = ws_submit.project.get_untracked();
-                let hits = proj.search(&ws_submit.search_query.get());
-                let idx = ws_submit
+            .on_change(clone!([self.search_selected_idx => sel], move |_| sel.set(0)))
+            .on_submit(clone!([self => ws], move |_| {
+                let proj = ws.project.get_untracked();
+                let hits = proj.search(&ws.search_query.get());
+                let idx = ws
                     .search_selected_idx
                     .get_untracked()
                     .min(hits.len().saturating_sub(1));
                 if let Some(hit) = hits.get(idx) {
-                    ws_submit.pick_search_hit(hit);
+                    ws.pick_search_hit(hit);
                 }
-            })
+            }))
             .build()
             .fill_width();
 
@@ -664,8 +634,8 @@ impl Workspace {
             .role(Role::Dialog)
             .label("Search project")
             .on_click_event(|_| EventResult::Consume)
-            .on_key_down({
-                let sel = self.search_selected_idx.clone();
+            .on_key_down(clone!(
+                [self.search_selected_idx => sel],
                 move |e: &KeyEvent| {
                     let Some(key) = e.key() else {
                         return EventResult::Propagate;
@@ -686,7 +656,7 @@ impl Workspace {
                         _ => EventResult::Propagate,
                     }
                 }
-            });
+            ));
 
         // Full-window transparent click-outside backdrop hosting the card.
         View::new()
@@ -702,13 +672,10 @@ impl Workspace {
                     .justify(lumina::JustifyContent::Center)
                     .align(lumina::AlignItems::Start),
             )
-            .on_click_event({
-                let ws = self.clone();
-                move |_| {
-                    ws.close_search();
-                    EventResult::Consume
-                }
-            })
+            .on_click_event(clone!([self => ws], move |_| {
+                ws.close_search();
+                EventResult::Consume
+            }))
             .child(card)
     }
 
@@ -767,14 +734,10 @@ impl Workspace {
             .style(row_style)
             .child(content)
             .hover_style(StyleOverride::new().background(hover_bg))
-            .on_click_event({
-                let ws = self.clone();
-                let hit = hit.clone();
-                move |_| {
-                    ws.pick_search_hit(&hit);
-                    EventResult::Consume
-                }
-            })
+            .on_click_event(clone!([self => ws, hit], move |_| {
+                ws.pick_search_hit(&hit);
+                EventResult::Consume
+            }))
             .role(Role::ListItem)
             .label(&hit.display_name)
     }

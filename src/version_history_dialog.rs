@@ -11,7 +11,9 @@
 
 use std::rc::Rc;
 
-use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
+use lumina::{
+    Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View, clone,
+};
 use lumina_ui::layout::{columns, hstack, label, vstack};
 use lumina_ui::theme::{Space, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
@@ -81,13 +83,11 @@ pub struct VersionHistoryActions {
 /// Builds the version history modal. Reads the current snapshot list
 /// dynamically on open via `actions.list_snapshots`.
 pub fn build_version_history(state: &VersionHistoryState, actions: &VersionHistoryActions) -> View {
-    let state = state.clone();
-    let actions = actions.clone();
     crate::editor_ui::builder_modal(&state.visible, "version-history-modal")
-        .content(move || {
+        .content(clone!([state, actions], move || {
             let snapshots = (actions.list_snapshots)();
             build_dialog(&state, &actions, &snapshots)
-        })
+        }))
         .dismiss_on_escape(true)
         .dismiss_on_outside(true)
         .build()
@@ -176,11 +176,7 @@ fn build_dialog(
 
     let restore_enabled = matches!(selected_loaded, Some(Ok(_)));
 
-    let visible_cancel = state.visible.clone();
-    let visible_restore = state.visible.clone();
-    let selected = state.selected.clone();
     let snaps = snapshots.to_vec();
-    let restore = actions.restore.clone();
     let density = theme.density().scale;
     let dlg_w = 640.0_f32.min(820.0 / density);
     let dlg_h = 480.0_f32.min(580.0 / density);
@@ -189,31 +185,38 @@ fn build_dialog(
         .subtitle(subtitle_text)
         .size(dlg_w, dlg_h)
         .cancel_label("Cancel")
-        .on_cancel(move || visible_cancel.set(false))
+        .on_cancel(clone!([state.visible => visible], move || visible.set(false)))
         .confirm_label("Restore Selected")
         .confirm_disabled(!restore_enabled)
-        .on_confirm(move || {
-            let idx = selected
-                .get_untracked()
-                .filter(|&i| i < snaps.len())
-                .or_else(|| (!snaps.is_empty()).then_some(0));
-            let Some(idx) = idx else {
-                return;
-            };
-            let Some(snap) = snaps.get(idx) else {
-                return;
-            };
-            match snap.load() {
-                Ok(project) => {
-                    if restore(project) {
-                        visible_restore.set(false);
+        .on_confirm(clone!(
+            [
+                state.visible => visible,
+                state.selected => selected,
+                actions.restore => restore,
+            ],
+            move || {
+                let idx = selected
+                    .get_untracked()
+                    .filter(|&i| i < snaps.len())
+                    .or_else(|| (!snaps.is_empty()).then_some(0));
+                let Some(idx) = idx else {
+                    return;
+                };
+                let Some(snap) = snaps.get(idx) else {
+                    return;
+                };
+                match snap.load() {
+                    Ok(project) => {
+                        if restore(project) {
+                            visible.set(false);
+                        }
+                    }
+                    Err(e) => {
+                        lumina::FileDialog::error("Failed to Restore Snapshot", &e.to_string());
                     }
                 }
-                Err(e) => {
-                    lumina::FileDialog::error("Failed to Restore Snapshot", &e.to_string());
-                }
             }
-        })
+        ))
         .build()
 }
 

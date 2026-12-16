@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use lumina::{
     AlignItems, Color, Dimension, EventResult, FontWeight, Overflow, Signal, StrokePattern, Style,
-    View,
+    View, clone,
 };
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, vstack};
@@ -161,12 +161,10 @@ pub(super) fn preview_copy_view(
             s
         });
     if let Some(sel) = selection {
-        let sel = sel.clone();
-        let template_id = child.id.0.clone();
-        view = view.on_click_event(move |_| {
+        view = view.on_click_event(clone!([sel, child.id.0 => template_id], move |_| {
             sel.set(HashSet::from([template_id.clone()]));
             EventResult::Consume
-        });
+        }));
     }
     view
 }

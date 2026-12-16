@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use lumina::{
     AlignItems, Color, CursorStyle, EventResult, FontWeight, JustifyContent, Overflow, Position,
-    Role, Style, StyleOverride, View,
+    Role, Style, StyleOverride, View, clone,
 };
 use lumina_devtools::WidgetSnapshot;
 use lumina_ui::icons::WidgetIcons;
@@ -43,20 +43,20 @@ impl LiveConnectState {
     }
 
     fn build_workspace_view_inner(&self) -> View {
-        let left_pane = component("live_tree_pane", {
-            let state = self.clone();
-            move || build_live_tree_pane(&state)
-        });
+        let left_pane = component(
+            "live_tree_pane",
+            clone!([self => state], move || build_live_tree_pane(&state)),
+        );
 
-        let center_pane = component("live_wireframe_pane", {
-            let state = self.clone();
-            move || build_live_wireframe_pane(&state)
-        });
+        let center_pane = component(
+            "live_wireframe_pane",
+            clone!([self => state], move || build_live_wireframe_pane(&state)),
+        );
 
-        let right_pane = component("live_inspector_pane", {
-            let state = self.clone();
-            move || build_live_inspector_pane(&state)
-        });
+        let right_pane = component(
+            "live_inspector_pane",
+            clone!([self => state], move || build_live_inspector_pane(&state)),
+        );
 
         let center_and_right = split_view(center_pane, right_pane)
             .second_size(&self.right_width)
@@ -129,10 +129,7 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
 
     let disconnect_btn = widgets::button("Disconnect")
         .variant(ButtonVariant::Ghost)
-        .on_click({
-            let state = state.clone();
-            move || state.disconnect()
-        })
+        .on_click(clone!([state], move || state.disconnect()))
         .build();
 
     let header = hstack([dot, addr_text, disconnect_btn])
@@ -215,10 +212,9 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
                     12.0,
                 );
                 let hash_to_id = Rc::new(hash_to_id);
-                let state_hover = state.clone();
                 let mut tv = tree_view(
                     &tree_nodes,
-                    move |data: &LiveRowData, _depth, is_selected| {
+                    clone!([state => state_hover], move |data: &LiveRowData, _depth, is_selected| {
                         let is_hovered = hovered_id == Some(data.view_id);
                         let name_color = if is_selected {
                             tc.text
@@ -264,29 +260,24 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
                                 .no_shrink(),
                         );
 
-                        let hover_state = state_hover.clone();
                         let vid = data.view_id;
                         hstack(row_children)
                             .gap(Space::Xs)
                             .build()
-                            .on_mouse_enter(move |_| {
+                            .on_mouse_enter(clone!([state_hover => hover_state], move |_| {
                                 hover_state.hover_node(Some(vid));
                                 EventResult::Propagate
-                            })
-                    },
+                            }))
+                    }),
                 )
                 .indent_width(12.0)
                 .horizontal_overflow(true)
                 .expanded_signal(state.expanded_paths.clone())
-                .on_select({
-                    let state = state.clone();
-                    let hash_to_id = Rc::clone(&hash_to_id);
-                    move |path_hash: u64| {
-                        if let Some(&view_id) = hash_to_id.get(&path_hash) {
-                            state.select_node(Some(view_id));
-                        }
+                .on_select(clone!([state, hash_to_id], move |path_hash: u64| {
+                    if let Some(&view_id) = hash_to_id.get(&path_hash) {
+                        state.select_node(Some(view_id));
                     }
-                })
+                }))
                 .a11y_label(|data: &LiveRowData| format!("{} #{}", data.type_name, data.view_id));
 
                 if let Some(sel_hash) = selected_hash {
@@ -430,10 +421,7 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
 
     let refresh_btn = widgets::button("Refresh")
         .variant(ButtonVariant::Ghost)
-        .on_click({
-            let state = state.clone();
-            move || state.request_snapshot()
-        })
+        .on_click(clone!([state], move || state.request_snapshot()))
         .build();
 
     let mut header_items = vec![
@@ -460,10 +448,7 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
         header_items.push(
             widgets::button("Clear")
                 .variant(ButtonVariant::Ghost)
-                .on_click({
-                    let state = state.clone();
-                    move || state.select_node(None)
-                })
+                .on_click(clone!([state], move || state.select_node(None)))
                 .build(),
         );
     }
@@ -559,8 +544,6 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
                     (Color::TRANSPARENT, tc.border.with_alpha(alpha), 1.0)
                 };
 
-                let select_state = state.clone();
-                let hover_state = state.clone();
                 let node_id = node.id;
 
                 let mut box_view = View::new()
@@ -587,14 +570,14 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
                             tc.primary
                         },
                     ))
-                    .on_mouse_enter(move |_| {
-                        hover_state.hover_node(Some(node_id));
+                    .on_mouse_enter(clone!([state], move |_| {
+                        state.hover_node(Some(node_id));
                         EventResult::Propagate
-                    })
-                    .on_click_event(move |_| {
-                        select_state.select_node(Some(node_id));
+                    }))
+                    .on_click_event(clone!([state], move |_| {
+                        state.select_node(Some(node_id));
                         EventResult::Consume
-                    });
+                    }));
 
                 // Show compact top-left label on selected/hovered nodes and
                 // non-container semantic controls (skipping full-screen wrappers
@@ -639,7 +622,6 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
                 push_wireframe_box_model(&mut boxes, sel, root.bounds, scale);
             }
 
-            let clear_state = state.clone();
             let artboard = View::new()
                 .key("live-wireframe-artboard")
                 .style(
@@ -665,10 +647,10 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
                         .overflow(Overflow::Hidden)
                         .padding(Space::Md),
                 )
-                .on_click_event(move |_| {
-                    clear_state.select_node(None);
+                .on_click_event(clone!([state], move |_| {
+                    state.select_node(None);
                     EventResult::Consume
-                })
+                }))
                 .child(artboard)
         }
     };

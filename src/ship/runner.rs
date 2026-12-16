@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use cargo_ship::config::{Platform, ShipConfig};
 use cargo_ship::error::ShipError;
 use cargo_ship::pipeline::{CancelToken, PackageOutput, PipelineEvent, ShipPipeline, Stage};
-use lumina::Signal;
+use lumina::{Signal, clone};
 
 /// Bounded capacity of the build log ring buffer (in lines).
 ///
@@ -196,22 +196,23 @@ impl BuildRunner {
         });
         self.log_revision.update(|r| *r += 1);
 
-        let events_cb = Arc::clone(&events);
-        let result_slot = Arc::clone(&result);
-        thread::spawn(move || {
-            let outcome = ShipPipeline::new(config)
-                .project_dir(project_dir)
-                .cancel_token(cancel)
-                .on_progress(move |ev| {
-                    if let Ok(mut q) = events_cb.lock() {
-                        q.push_back(ev);
-                    }
-                })
-                .run(platform);
-            if let Ok(mut slot) = result_slot.lock() {
-                *slot = Some(outcome);
+        thread::spawn(clone!(
+            [events => events_cb, result => result_slot],
+            move || {
+                let outcome = ShipPipeline::new(config)
+                    .project_dir(project_dir)
+                    .cancel_token(cancel)
+                    .on_progress(move |ev| {
+                        if let Ok(mut q) = events_cb.lock() {
+                            q.push_back(ev);
+                        }
+                    })
+                    .run(platform);
+                if let Ok(mut slot) = result_slot.lock() {
+                    *slot = Some(outcome);
+                }
             }
-        });
+        ));
 
         Ok(())
     }

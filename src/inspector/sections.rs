@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use lumina::{
     AlignItems as LuminaAlignItems, Color, CursorStyle, EventResult, FontWeight, Key, KeyEvent,
-    Role, Signal, Style, StyleOverride, View,
+    Role, Signal, Style, StyleOverride, View, clone,
 };
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, TextTier};
@@ -182,54 +182,54 @@ pub(super) fn build_repeater_editors(
             button("Apply JSON")
                 .variant(UiButtonVariant::Secondary)
                 .theme(theme)
-                .on_click({
-                    let handle = ctx.handle();
-                    let state = sample_state.clone();
-                    let err_sig = sample_err.clone();
-                    move || {
-                        let raw = state.get_untracked();
-                        let trimmed = raw.trim();
-                        if trimmed.is_empty() {
-                            err_sig.set(None);
-                            handle.update_node(|node| {
-                                if let Some(r) = &mut node.repeater {
-                                    r.sample_data = None;
-                                }
-                            });
-                            return;
-                        }
-                        match serde_json::from_str::<Vec<serde_json::Value>>(trimmed) {
-                            Ok(arr) => {
+                .on_click(clone!(
+                    [sample_state => state, sample_err => err_sig],
+                    {
+                        let handle = ctx.handle();
+                        move || {
+                            let raw = state.get_untracked();
+                            let trimmed = raw.trim();
+                            if trimmed.is_empty() {
                                 err_sig.set(None);
-                                handle.update_node(move |node| {
+                                handle.update_node(|node| {
                                     if let Some(r) = &mut node.repeater {
-                                        if arr.is_empty() {
-                                            r.sample_data = None;
-                                        } else {
-                                            r.sample_count =
-                                                arr.len().clamp(1, PREVIEW_COUNT.max as usize);
-                                            r.sample_data = Some(arr.clone());
-                                        }
+                                        r.sample_data = None;
                                     }
                                 });
+                                return;
                             }
-                            Err(e) => {
-                                err_sig.set(Some(format!("Expected JSON array: {e}")));
+                            match serde_json::from_str::<Vec<serde_json::Value>>(trimmed) {
+                                Ok(arr) => {
+                                    err_sig.set(None);
+                                    handle.update_node(move |node| {
+                                        if let Some(r) = &mut node.repeater {
+                                            if arr.is_empty() {
+                                                r.sample_data = None;
+                                            } else {
+                                                r.sample_count =
+                                                    arr.len().clamp(1, PREVIEW_COUNT.max as usize);
+                                                r.sample_data = Some(arr);
+                                            }
+                                        }
+                                    });
+                                }
+                                Err(e) => {
+                                    err_sig.set(Some(format!("Expected JSON array: {e}")));
+                                }
                             }
                         }
                     }
-                })
+                ))
                 .build(),
         ];
         if binding.sample_data.is_some() {
+            let handle = ctx.handle();
             btn_row.push(
                 button("Clear")
                     .variant(UiButtonVariant::Ghost)
                     .theme(theme)
-                    .on_click({
-                        let handle = ctx.handle();
-                        let state = sample_state.clone();
-                        let err_sig = sample_err.clone();
+                    .on_click(clone!(
+                        [sample_state => state, sample_err => err_sig],
                         move || {
                             state.set("");
                             err_sig.set(None);
@@ -239,7 +239,7 @@ pub(super) fn build_repeater_editors(
                                 }
                             });
                         }
-                    })
+                    ))
                     .build(),
             );
         }
@@ -278,19 +278,18 @@ pub(super) fn build_tooltip_editors(
     let current_placement = tooltip.map(|t| t.placement).unwrap_or_default();
 
     // Tooltip text
+    let handle = ctx.handle();
     let text_state = ctx.text_state("__tooltip_text__", current_text);
     items.push(
         vstack(vec![
             label("Message").body().secondary().build(),
             text_input(&text_state)
                 .placeholder("Hover tooltip text\u{2026}")
-                .on_change({
-                    let handle = ctx.handle();
-                    let auto_sc = auto_shortcut.clone();
+                .on_change(clone!(
+                    [handle, auto_shortcut => auto_sc],
                     move |new_text: &str| {
                         let text = new_text.to_string();
-                        let auto_sc = auto_sc.clone();
-                        handle.update_node(move |node| {
+                        handle.update_node(clone!([auto_sc], move |node| {
                             if text.is_empty()
                                 && node
                                     .tooltip
@@ -303,14 +302,14 @@ pub(super) fn build_tooltip_editors(
                             } else {
                                 let was_none = node.tooltip.is_none();
                                 let cfg = node.tooltip.get_or_insert_with(TooltipConfig::default);
-                                cfg.text = text.clone();
+                                cfg.text = text;
                                 if was_none && cfg.shortcut.is_none() {
                                     cfg.shortcut = auto_sc;
                                 }
                             }
-                        });
+                        }));
                     }
-                })
+                ))
                 .build(),
         ])
         .gap(Space::Xs)
@@ -326,20 +325,15 @@ pub(super) fn build_tooltip_editors(
     if current_shortcut.is_empty()
         && let Some(ref hint_sc) = auto_shortcut
     {
-        let hint_clone = hint_sc.clone();
         sc_header_items.push(
             button(format!("Use {hint_sc}"))
                 .variant(UiButtonVariant::Ghost)
-                .on_click({
-                    let handle = ctx.handle();
-                    move || {
-                        let sc = hint_clone.clone();
-                        handle.update_node(move |node| {
-                            let cfg = node.tooltip.get_or_insert_with(TooltipConfig::default);
-                            cfg.shortcut = Some(sc);
-                        });
-                    }
-                })
+                .on_click(clone!([handle, hint_sc => hint_clone], move || {
+                    handle.update_node(clone!([hint_clone => sc], move |node| {
+                        let cfg = node.tooltip.get_or_insert_with(TooltipConfig::default);
+                        cfg.shortcut = Some(sc);
+                    }));
+                }))
                 .build(),
         );
     }
@@ -606,38 +600,32 @@ pub(super) fn build_accessibility_editors(
 
     // Decorative / Hide from Screen Readers
     let hidden_sig = Signal::new(node.accessibility.hidden);
+    let handle_hidden = ctx.handle();
     items.push(
         widgets::toggle(&hidden_sig, "Hide from Screen Readers")
             .theme(theme)
-            .on_change({
-                let handle = ctx.handle();
-                let sig = hidden_sig.clone();
-                move |checked: bool| {
-                    sig.set(checked);
-                    handle.update_node(move |n| {
-                        n.accessibility.hidden = checked;
-                    });
-                }
-            })
+            .on_change(clone!([hidden_sig => sig], move |checked: bool| {
+                sig.set(checked);
+                handle_hidden.update_node(move |n| {
+                    n.accessibility.hidden = checked;
+                });
+            }))
             .build(),
     );
 
     // Keyboard Focusable toggle (for non-natively-focusable widgets like clickable Panels)
     if !widget_is_natively_focusable(&node.widget) {
         let focus_sig = Signal::new(node.accessibility.focusable);
+        let handle_focus = ctx.handle();
         items.push(
             widgets::toggle(&focus_sig, "Keyboard Focusable")
                 .theme(theme)
-                .on_change({
-                    let handle = ctx.handle();
-                    let sig = focus_sig.clone();
-                    move |checked: bool| {
-                        sig.set(checked);
-                        handle.update_node(move |n| {
-                            n.accessibility.focusable = checked;
-                        });
-                    }
-                })
+                .on_change(clone!([focus_sig => sig], move |checked: bool| {
+                    sig.set(checked);
+                    handle_focus.update_node(move |n| {
+                        n.accessibility.focusable = checked;
+                    });
+                }))
                 .build(),
         );
     }
@@ -663,22 +651,19 @@ pub(super) fn build_validation_editors(
     // Design-time error state preview toggle on canvas
     if !rules.is_empty() {
         let preview_on = error_preview_nodes.get().contains(ctx.node_id);
+        let id = ctx.node_id.to_string();
         items.push(
             widgets::checkbox(preview_on, "Preview error state")
                 .build()
                 .key("inspector-validation-error-preview")
-                .on_click_event({
-                    let sig = error_preview_nodes.clone();
-                    let id = ctx.node_id.to_string();
-                    move |_| {
-                        sig.update(|set| {
-                            if !set.remove(&id) {
-                                set.insert(id.clone());
-                            }
-                        });
-                        EventResult::Consume
-                    }
-                }),
+                .on_click_event(clone!([error_preview_nodes => sig], move |_| {
+                    sig.update(|set| {
+                        if !set.remove(&id) {
+                            set.insert(id.clone());
+                        }
+                    });
+                    EventResult::Consume
+                })),
         );
     }
 
@@ -715,15 +700,13 @@ pub(super) fn build_validation_editors(
             .build()
             .flex_fill();
 
+        let handle_rm = ctx.handle();
+        let target_id_base = ctx.node_id.to_string();
         let remove_btn = close_icon_btn("Remove rule", theme)
-            .on_click({
-                let handle = ctx.handle();
-                let preview_sig = error_preview_nodes.clone();
-                let target_id_base = ctx.node_id.to_string();
-                move || {
-                    let preview_sig = preview_sig.clone();
-                    let target_id = target_id_base.clone();
-                    handle.update_node(move |node| {
+            .on_click(clone!([error_preview_nodes => preview_sig], move || {
+                handle_rm.update_node(clone!(
+                    [preview_sig, target_id_base => target_id],
+                    move |node| {
                         if idx < node.validation.len() {
                             node.validation.remove(idx);
                         }
@@ -732,9 +715,9 @@ pub(super) fn build_validation_editors(
                                 set.remove(&target_id);
                             });
                         }
-                    });
-                }
-            })
+                    }
+                ));
+            }))
             .label("Remove validation rule");
 
         card_items.push(
@@ -1062,8 +1045,6 @@ pub(super) fn build_states_editors(
     let state_active_border = state_active_fg.with_alpha(0.55);
     {
         let is_active = active_state.is_none();
-        let insp = inspector.clone();
-        let oid = owner_id.clone();
         let row_bg = if is_active {
             state_active_bg
         } else {
@@ -1122,7 +1103,9 @@ pub(super) fn build_states_editors(
                     spacer().into(),
                     label("base").caption().build(),
                 ])
-                .on_click(move || insp.select_node_state(&oid, None)),
+                .on_click(clone!([inspector => insp, owner_id => oid], move || {
+                    insp.select_node_state(&oid, None)
+                })),
         );
     }
 
@@ -1135,16 +1118,6 @@ pub(super) fn build_states_editors(
             .is_some_and(|(oid, old)| oid == &owner_id && old == state_name);
 
         if is_renaming {
-            let insp_submit = inspector.clone();
-            let insp_save = inspector.clone();
-            let insp_cancel = inspector.clone();
-            let insp_esc = inspector.clone();
-            let oid_sub = owner_id.clone();
-            let old_sub = state_name.clone();
-            let oid_save = owner_id.clone();
-            let old_save = state_name.clone();
-            let rename_buf = inspector.rename_state_buf.clone();
-            let rename_buf_save = inspector.rename_state_buf.clone();
             let rename_err = inspector.rename_state_error.get();
 
             let mut form: Vec<View> = vec![
@@ -1152,33 +1125,36 @@ pub(super) fn build_states_editors(
                     .style(Style::new().width_percent(100.0))
                     .focusable(false)
                     .child(
-                        text_input(&rename_buf)
+                        text_input(&inspector.rename_state_buf)
                             .key("inspector-rename-state-input")
                             .placeholder("state_name")
                             .request_focus()
-                            .on_submit(move |text: &str| {
-                                match insp_submit.rename_node_state(&oid_sub, &old_sub, text) {
-                                    Ok(()) => {
-                                        insp_submit.renaming_state.set(None);
-                                        insp_submit.rename_state_error.set(None);
+                            .on_submit(clone!(
+                                [inspector => insp, owner_id => oid, state_name => old],
+                                move |text: &str| {
+                                    match insp.rename_node_state(&oid, &old, text) {
+                                        Ok(()) => {
+                                            insp.renaming_state.set(None);
+                                            insp.rename_state_error.set(None);
+                                        }
+                                        Err(err) => insp.rename_state_error.set(Some(err)),
                                     }
-                                    Err(err) => insp_submit.rename_state_error.set(Some(err)),
                                 }
-                            })
+                            ))
                             .theme(theme)
                             .build()
                             .fill_width(),
                     )
-                    .on_key_down(move |e: &KeyEvent| match e {
+                    .on_key_down(clone!([inspector => insp], move |e: &KeyEvent| match e {
                         KeyEvent::Down {
                             key: Key::Escape, ..
                         } => {
-                            insp_esc.renaming_state.set(None);
-                            insp_esc.rename_state_error.set(None);
+                            insp.renaming_state.set(None);
+                            insp.rename_state_error.set(None);
                             EventResult::Consume
                         }
                         _ => EventResult::Propagate,
-                    }),
+                    })),
             ];
             if let Some(err) = rename_err {
                 form.push(label(&err).caption().color(tc.error).build());
@@ -1188,24 +1164,27 @@ pub(super) fn build_states_editors(
                     button("Save")
                         .variant(UiButtonVariant::Primary)
                         .theme(theme)
-                        .on_click(move || {
-                            let next = rename_buf_save.get();
-                            match insp_save.rename_node_state(&oid_save, &old_save, &next) {
-                                Ok(()) => {
-                                    insp_save.renaming_state.set(None);
-                                    insp_save.rename_state_error.set(None);
+                        .on_click(clone!(
+                            [inspector => insp, owner_id => oid, state_name => old],
+                            move || {
+                                let next = insp.rename_state_buf.get();
+                                match insp.rename_node_state(&oid, &old, &next) {
+                                    Ok(()) => {
+                                        insp.renaming_state.set(None);
+                                        insp.rename_state_error.set(None);
+                                    }
+                                    Err(err) => insp.rename_state_error.set(Some(err)),
                                 }
-                                Err(err) => insp_save.rename_state_error.set(Some(err)),
                             }
-                        })
+                        ))
                         .build(),
                     button("Cancel")
                         .variant(UiButtonVariant::Ghost)
                         .theme(theme)
-                        .on_click(move || {
-                            insp_cancel.renaming_state.set(None);
-                            insp_cancel.rename_state_error.set(None);
-                        })
+                        .on_click(clone!([inspector => insp], move || {
+                            insp.renaming_state.set(None);
+                            insp.rename_state_error.set(None);
+                        }))
                         .build(),
                 ])
                 .gap(Space::Xs)
@@ -1237,18 +1216,6 @@ pub(super) fn build_states_editors(
             tc.text_tertiary
         };
         let is_modified = owner.is_state_modified(state_name);
-
-        let insp_sel = inspector.clone();
-        let oid_sel = owner_id.clone();
-        let sname_sel = state_name.clone();
-
-        let insp_ren = inspector.clone();
-        let oid_ren = owner_id.clone();
-        let sname_ren = state_name.clone();
-
-        let insp_del = inspector.clone();
-        let oid_del = owner_id.clone();
-        let sname_del = state_name.clone();
 
         let select_hit = View::new()
             .key(format!("inspector-state-row-{state_name}"))
@@ -1282,34 +1249,40 @@ pub(super) fn build_states_editors(
                     })
                     .build(),
             ])
-            .on_click(move || insp_sel.select_node_state(&oid_sel, Some(&sname_sel)));
+            .on_click(clone!(
+                [inspector => insp, owner_id => oid, state_name => sname],
+                move || insp.select_node_state(&oid, Some(&sname))
+            ));
 
         let rename_btn = button("Rename")
             .variant(UiButtonVariant::Ghost)
             .theme(theme)
             .build()
             .key(format!("inspector-state-rename-{state_name}"))
-            .on_click(move || {
-                insp_ren.adding_state.set(false);
-                insp_ren.rename_state_buf.set(&sname_ren);
-                insp_ren.rename_state_error.set(None);
-                insp_ren
-                    .renaming_state
-                    .set(Some((oid_ren.clone(), sname_ren.clone())));
-            });
+            .on_click(clone!(
+                [inspector => insp, owner_id => oid, state_name => sname],
+                move || {
+                    insp.adding_state.set(false);
+                    insp.rename_state_buf.set(&sname);
+                    insp.rename_state_error.set(None);
+                    insp.renaming_state.set(Some((oid.clone(), sname.clone())));
+                }
+            ));
 
         let remove_btn = close_icon_btn(format!("Remove state {state_name}"), theme)
             .key(format!("inspector-state-remove-{state_name}"))
-            .on_click(move || {
-                if is_modified {
-                    insp_del
-                        .pending_delete_state
-                        .set(Some((oid_del.clone(), sname_del.clone())));
-                    insp_del.delete_state_modal_visible.set(true);
-                } else {
-                    insp_del.remove_node_state(&oid_del, &sname_del);
+            .on_click(clone!(
+                [inspector => insp, owner_id => oid, state_name => sname],
+                move || {
+                    if is_modified {
+                        insp.pending_delete_state
+                            .set(Some((oid.clone(), sname.clone())));
+                        insp.delete_state_modal_visible.set(true);
+                    } else {
+                        insp.remove_node_state(&oid, &sname);
+                    }
                 }
-            });
+            ));
 
         items.push(
             View::new()
@@ -1336,14 +1309,6 @@ pub(super) fn build_states_editors(
 
     // Add State inline form or button.
     if inspector.adding_state.get() {
-        let insp_sub = inspector.clone();
-        let insp_add = inspector.clone();
-        let insp_cancel = inspector.clone();
-        let insp_esc = inspector.clone();
-        let oid_sub = owner_id.clone();
-        let oid_add = owner_id.clone();
-        let buf = inspector.new_state_name.clone();
-        let buf_add = inspector.new_state_name.clone();
         let err = inspector.new_state_error.get();
 
         let mut form: Vec<View> = vec![
@@ -1351,34 +1316,37 @@ pub(super) fn build_states_editors(
                 .style(Style::new().width_percent(100.0))
                 .focusable(false)
                 .child(
-                    text_input(&buf)
+                    text_input(&inspector.new_state_name)
                         .key("inspector-new-state-input")
                         .placeholder("e.g. loading, error, empty")
                         .request_focus()
-                        .on_submit(move |text: &str| {
-                            match insp_sub.add_node_state(&oid_sub, text) {
-                                Ok(()) => {
-                                    insp_sub.adding_state.set(false);
-                                    insp_sub.new_state_error.set(None);
-                                    insp_sub.new_state_name.set("");
+                        .on_submit(clone!(
+                            [inspector => insp, owner_id => oid],
+                            move |text: &str| {
+                                match insp.add_node_state(&oid, text) {
+                                    Ok(()) => {
+                                        insp.adding_state.set(false);
+                                        insp.new_state_error.set(None);
+                                        insp.new_state_name.set("");
+                                    }
+                                    Err(msg) => insp.new_state_error.set(Some(msg)),
                                 }
-                                Err(msg) => insp_sub.new_state_error.set(Some(msg)),
                             }
-                        })
+                        ))
                         .theme(theme)
                         .build()
                         .fill_width(),
                 )
-                .on_key_down(move |e: &KeyEvent| match e {
+                .on_key_down(clone!([inspector => insp], move |e: &KeyEvent| match e {
                     KeyEvent::Down {
                         key: Key::Escape, ..
                     } => {
-                        insp_esc.adding_state.set(false);
-                        insp_esc.new_state_error.set(None);
+                        insp.adding_state.set(false);
+                        insp.new_state_error.set(None);
                         EventResult::Consume
                     }
                     _ => EventResult::Propagate,
-                }),
+                })),
         ];
         if let Some(msg) = err {
             form.push(label(&msg).caption().color(tc.error).build());
@@ -1396,24 +1364,24 @@ pub(super) fn build_states_editors(
                     .theme(theme)
                     .build()
                     .key("inspector-confirm-add-state-btn")
-                    .on_click(move || {
-                        let text = buf_add.get();
-                        match insp_add.add_node_state(&oid_add, &text) {
+                    .on_click(clone!([inspector => insp, owner_id => oid], move || {
+                        let text = insp.new_state_name.get();
+                        match insp.add_node_state(&oid, &text) {
                             Ok(()) => {
-                                insp_add.adding_state.set(false);
-                                insp_add.new_state_error.set(None);
-                                insp_add.new_state_name.set("");
+                                insp.adding_state.set(false);
+                                insp.new_state_error.set(None);
+                                insp.new_state_name.set("");
                             }
-                            Err(msg) => insp_add.new_state_error.set(Some(msg)),
+                            Err(msg) => insp.new_state_error.set(Some(msg)),
                         }
-                    }),
+                    })),
                 button("Cancel")
                     .variant(UiButtonVariant::Ghost)
                     .theme(theme)
-                    .on_click(move || {
-                        insp_cancel.adding_state.set(false);
-                        insp_cancel.new_state_error.set(None);
-                    })
+                    .on_click(clone!([inspector => insp], move || {
+                        insp.adding_state.set(false);
+                        insp.new_state_error.set(None);
+                    }))
                     .build(),
             ])
             .gap(Space::Xs)
@@ -1427,7 +1395,6 @@ pub(super) fn build_states_editors(
                 .corner_radius(Radius::Md)
         }));
     } else {
-        let insp = inspector.clone();
         items.push(
             button("+ Add State")
                 .variant(UiButtonVariant::Secondary)
@@ -1435,12 +1402,12 @@ pub(super) fn build_states_editors(
                 .build()
                 .key("inspector-add-state-btn")
                 .fill_width()
-                .on_click(move || {
+                .on_click(clone!([inspector => insp], move || {
                     insp.renaming_state.set(None);
                     insp.new_state_name.set("");
                     insp.new_state_error.set(None);
                     insp.adding_state.set(true);
-                }),
+                })),
         );
     }
 

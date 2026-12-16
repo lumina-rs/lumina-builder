@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use lumina::{
     AlignItems, CursorStyle, DragData, EventResult, JustifyContent, Overflow, Signal, Style, View,
+    clone,
 };
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::overlay::Modal;
@@ -173,12 +174,17 @@ impl AssetSidebarState {
             return false;
         }
         let updated_count = Rc::new(RefCell::new(0usize));
-        let count_slot = updated_count.clone();
-        let old_c = old_src.clone();
-        let new_c = new_src.clone();
-        let ok = edit::commit(&self.project, &self.undo, &self.toasts, move |proj| {
-            *count_slot.borrow_mut() = relink_image_source(proj, &old_c, &new_c);
-        });
+        let ok = edit::commit(
+            &self.project,
+            &self.undo,
+            &self.toasts,
+            clone!(
+                [updated_count => count_slot, old_src => old_c, new_src => new_c],
+                move |proj| {
+                    *count_slot.borrow_mut() = relink_image_source(proj, &old_c, &new_c);
+                }
+            ),
+        );
         if ok {
             self.assets.borrow_mut().clear_image_cache();
             self.assets_revision.update(|r| *r = r.wrapping_add(1));
@@ -234,12 +240,10 @@ impl AssetSidebarState {
             vec![label(summary_text).caption().truncate().build().flex_fill()];
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(ref import_cb) = self.on_import_images {
-            let cb = import_cb.clone();
-            let dir = proj_dir.clone();
             action_row_children.push(
                 button("+ Image")
                     .variant(ButtonVariant::Secondary)
-                    .on_click(move || {
+                    .on_click(clone!([import_cb => cb, proj_dir => dir], move || {
                         let mut cfg = lumina::FileDialogConfig::new()
                             .title("Import Image")
                             .filter(lumina::FileFilter::IMAGE);
@@ -249,7 +253,7 @@ impl AssetSidebarState {
                         if let Some(picked) = lumina::FileDialog::open_file(cfg) {
                             cb(vec![picked]);
                         }
-                    })
+                    }))
                     .build(),
             );
         }
@@ -264,14 +268,13 @@ impl AssetSidebarState {
         // ── Broken-reference banner ─────────────────────────────────────
         if broken_images > 0 {
             let first_broken = report.broken_images().into_iter().next().cloned();
-            let st_relink = self.clone();
             let relink_btn = button("Re-link\u{2026}")
                 .variant(ButtonVariant::Secondary)
-                .on_click(move || {
+                .on_click(clone!([self => st_relink], move || {
                     if let Some(ref entry) = first_broken {
                         st_relink.open_relink(entry.source.clone(), entry.usages.len());
                     }
-                })
+                }))
                 .build();
             let banner = alert(format!(
                 "{broken_images} broken image{}",
@@ -394,9 +397,6 @@ impl AssetSidebarState {
                 .children(icon_nodes),
             ];
 
-            let assets_rc = self.assets.clone();
-            let st_row = self.clone();
-            let reveal_cb = self.on_reveal_node.clone();
             let text_col = tc.text;
             let secondary_col = tc.text_secondary;
             let error_col = tc.error;
@@ -404,7 +404,11 @@ impl AssetSidebarState {
             #[cfg(not(target_arch = "wasm32"))]
             let dir_for_thumb = proj_dir.clone();
 
-            let tv = tree_view(&root_nodes, move |item, _depth, _selected| {
+            let tv = tree_view(
+                &root_nodes,
+                clone!(
+                    [self.assets => assets_rc, self => st_row, self.on_reveal_node => reveal_cb],
+                    move |item, _depth, _selected| {
                 let t = ThemeContext::current_theme();
                 match item {
                     AssetTreeItem::Category {
@@ -489,17 +493,18 @@ impl AssetSidebarState {
                         ];
 
                         if is_missing {
-                            let st_r = st_row.clone();
-                            let src_r = source.clone();
                             let uc = *usage_count;
                             row_parts.push(
                                 button("Fix")
                                     .variant(ButtonVariant::Secondary)
                                     .build()
-                                    .on_click_event(move |_| {
-                                        st_r.open_relink(src_r.clone(), uc);
-                                        EventResult::Consume
-                                    }),
+                                    .on_click_event(clone!(
+                                        [st_row => st_r, source => src_r],
+                                        move |_| {
+                                            st_r.open_relink(src_r.clone(), uc);
+                                            EventResult::Consume
+                                        }
+                                    )),
                             );
                         }
 
@@ -587,19 +592,20 @@ impl AssetSidebarState {
                                     .cursor(CursorStyle::Pointer)
                             });
                         if let Some(ref cb) = reveal_cb {
-                            let cb = cb.clone();
                             let screen_idx = usage.screen_idx;
-                            let nid = usage.node_id.clone();
-                            row.on_click_event(move |_| {
-                                cb(screen_idx, nid.clone());
-                                EventResult::Consume
-                            })
+                            row.on_click_event(clone!(
+                                [cb, usage.node_id => nid],
+                                move |_| {
+                                    cb(screen_idx, nid.clone());
+                                    EventResult::Consume
+                                }
+                            ))
                         } else {
                             row
                         }
                     }
                 }
-            })
+            }))
             .a11y_label(|item| match item {
                 AssetTreeItem::Category { title, count, .. } => format!("{title} ({count})"),
                 AssetTreeItem::Image { source, .. } => source.clone(),
@@ -644,11 +650,9 @@ impl AssetSidebarState {
         if !visible {
             return View::new();
         }
-        let st_content = self.clone();
-        let st_cancel = self.clone();
         Modal::new(&self.relink_visible)
-            .content(move || st_content.build_relink_dialog_content())
-            .on_dismiss(move |_| st_cancel.close_relink())
+            .content(clone!([self => st], move || st.build_relink_dialog_content()))
+            .on_dismiss(clone!([self => st], move |_| st.close_relink()))
             .build()
     }
 
@@ -680,11 +684,10 @@ impl AssetSidebarState {
         ];
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let st_browse = self.clone();
             input_row_children.push(
                 button("Browse\u{2026}")
                     .variant(ButtonVariant::Secondary)
-                    .on_click(move || {
+                    .on_click(clone!([self => st_browse], move || {
                         let dir = st_browse.project_dir();
                         let mut cfg = lumina::FileDialogConfig::new()
                             .title("Select Replacement Image")
@@ -704,7 +707,7 @@ impl AssetSidebarState {
                                 }
                             }
                         }
-                    })
+                    }))
                     .build(),
             );
         }
@@ -751,16 +754,14 @@ impl AssetSidebarState {
         .build()
         .with_style(|s| s.width_percent(100.0).padding(Space::Md));
 
-        let st_cancel = self.clone();
-        let st_confirm = self.clone();
         dialog_shell("Re-link Broken Asset", body)
             .size(460.0, 360.0)
             .cancel_label("Cancel")
             .confirm_label(format!("Re-link ({usage_count})"))
-            .on_cancel(move || st_cancel.close_relink())
-            .on_confirm(move || {
-                st_confirm.commit_relink();
-            })
+            .on_cancel(clone!([self => st], move || st.close_relink()))
+            .on_confirm(clone!([self => st], move || {
+                st.commit_relink();
+            }))
             .build()
     }
 }

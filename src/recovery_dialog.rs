@@ -9,7 +9,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
+use lumina::{
+    Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View, clone,
+};
 use lumina_ui::layout::{columns, hstack, label, vstack};
 use lumina_ui::theme::{Space, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
@@ -115,19 +117,15 @@ pub struct RecoveryDialogActions {
 
 /// Builds the crash recovery modal overlay.
 pub fn build_recovery_dialog(state: &RecoveryDialogState, actions: &RecoveryDialogActions) -> View {
-    let state = state.clone();
-    let actions = actions.clone();
-    let cancel_state = state.clone();
-    let cancel_actions = actions.clone();
     crate::editor_ui::builder_modal(&state.visible, "recovery-modal")
-        .on_cancel(move || {
-            cancel_state.visible.set(false);
-            (cancel_actions.on_dismiss)();
-        })
-        .content(move || {
+        .on_cancel(clone!([state, actions], move || {
+            state.visible.set(false);
+            (actions.on_dismiss)();
+        }))
+        .content(clone!([state, actions], move || {
             let entries = state.entries.get();
             build_dialog(&state, &actions, &entries)
-        })
+        }))
         .dismiss_on_escape(true)
         // Avoid accidental dismissal on launch from a stray click.
         .dismiss_on_outside(false)
@@ -209,44 +207,43 @@ fn build_dialog(
     let discard_all_btn = widgets::button("Discard All")
         .variant(widgets::ButtonVariant::Ghost)
         .disabled(entries.is_empty())
-        .on_click({
-            let discard_all = actions.discard_all.clone();
+        .on_click(clone!(
+            [actions.discard_all => discard_all],
             move || discard_all()
-        })
+        ))
         .build();
-
-    let visible_cancel = state.visible.clone();
-    let on_dismiss = actions.on_dismiss.clone();
-
-    let visible_recover = state.visible.clone();
-    let recover_entry = selected_entry.clone();
-    let recover_fn = actions.recover.clone();
-    let recover_state = state.clone();
 
     let density = theme.density().scale;
     let dlg_w = 680.0_f32.min(820.0 / density);
     let dlg_h = 460.0_f32.min(580.0 / density);
 
+    let confirm_disabled = selected_entry.is_none();
     dialog_shell("Recover Unsaved Work", body_view)
         .subtitle(subtitle_text)
         .size(dlg_w, dlg_h)
         .footer_leading(discard_all_btn)
         .cancel_label("Later")
-        .on_cancel(move || {
-            visible_cancel.set(false);
-            on_dismiss();
-        })
-        .confirm_label("Recover")
-        .confirm_disabled(selected_entry.is_none())
-        .on_confirm(move || {
-            let Some(entry) = recover_entry.clone() else {
-                return;
-            };
-            if recover_fn(entry) {
-                let _ = recover_state.take_open_welcome_on_close();
-                visible_recover.set(false);
+        .on_cancel(clone!(
+            [state.visible => visible, actions.on_dismiss => on_dismiss],
+            move || {
+                visible.set(false);
+                on_dismiss();
             }
-        })
+        ))
+        .confirm_label("Recover")
+        .confirm_disabled(confirm_disabled)
+        .on_confirm(clone!(
+            [state, actions.recover => recover_fn],
+            move || {
+                let Some(entry) = selected_entry.clone() else {
+                    return;
+                };
+                if recover_fn(entry) {
+                    let _ = state.take_open_welcome_on_close();
+                    state.visible.set(false);
+                }
+            }
+        ))
         .build()
 }
 
@@ -409,11 +406,10 @@ fn build_details(
         let discard_one = widgets::button("Discard Draft")
             .variant(widgets::ButtonVariant::Danger)
             .size(widgets::ControlSize::Small)
-            .on_click({
-                let discard = actions.discard_entry.clone();
-                let entry_clone = entry.clone();
+            .on_click(clone!(
+                [actions.discard_entry => discard, entry => entry_clone],
                 move || discard(entry_clone.clone())
-            })
+            ))
             .build();
         children.push(discard_one);
     } else {

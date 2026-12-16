@@ -4,7 +4,9 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{AlignItems as LuminaAlignItems, EventResult, FontWeight, Role, Signal, Style, View};
+use lumina::{
+    AlignItems as LuminaAlignItems, EventResult, FontWeight, Role, Signal, Style, View, clone,
+};
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
@@ -140,49 +142,42 @@ pub(super) fn build_screen_inspector(
     let name_state = cache
         .borrow_mut()
         .text_state("__screen_name__", &screen.name);
-    let commit_name = {
-        let doc = doc.clone();
-        let state = name_state.clone();
-        move || {
-            let trimmed = state.get_untracked().trim().to_string();
-            let (old_name, taken) = {
-                let proj = doc.project.get_untracked();
-                let old = proj.screens.get(screen_idx).map(|s| s.name.clone());
-                let dup = proj
-                    .screens
-                    .iter()
-                    .enumerate()
-                    .any(|(i, s)| i != screen_idx && s.name == trimmed);
-                (old, dup)
-            };
-            let Some(old_name) = old_name else { return };
-            if trimmed.is_empty() {
-                state.set(&old_name);
-                doc.toasts.warning("Screen name cannot be empty.");
-                return;
-            }
-            if old_name == trimmed {
-                return;
-            }
-            if taken {
-                state.set(&old_name);
-                doc.toasts
-                    .warning(format!("A screen named \"{trimmed}\" already exists."));
-                return;
-            }
-            doc.update_project(move |proj| {
-                proj.rename_screen(&old_name, &trimmed);
-            });
+    let commit_name = clone!([doc, name_state => state], move || {
+        let trimmed = state.get_untracked().trim().to_string();
+        let (old_name, taken) = {
+            let proj = doc.project.get_untracked();
+            let old = proj.screens.get(screen_idx).map(|s| s.name.clone());
+            let dup = proj
+                .screens
+                .iter()
+                .enumerate()
+                .any(|(i, s)| i != screen_idx && s.name == trimmed);
+            (old, dup)
+        };
+        let Some(old_name) = old_name else { return };
+        if trimmed.is_empty() {
+            state.set(&old_name);
+            doc.toasts.warning("Screen name cannot be empty.");
+            return;
         }
-    };
+        if old_name == trimmed {
+            return;
+        }
+        if taken {
+            state.set(&old_name);
+            doc.toasts
+                .warning(format!("A screen named \"{trimmed}\" already exists."));
+            return;
+        }
+        doc.update_project(move |proj| {
+            proj.rename_screen(&old_name, &trimmed);
+        });
+    });
     let name_field = vstack(vec![
         label("Name").caption().build(),
         text_input(&name_state)
             .placeholder("Screen name")
-            .on_submit({
-                let commit = commit_name.clone();
-                move |_: &str| commit()
-            })
+            .on_submit(clone!([commit_name => commit], move |_: &str| commit()))
             .on_blur(commit_name)
             .build(),
     ])
@@ -234,27 +229,24 @@ pub(super) fn build_screen_inspector(
         widgets::number_input(&w_num)
             .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
             .step(10.0)
-            .on_change({
-                let doc = doc.clone();
-                move |val: f32| {
-                    doc.update_project(move |proj| {
-                        if proj.artboards.is_empty() {
-                            if let Some(s) = proj.screens.get_mut(screen_idx) {
-                                s.width = val;
-                            }
-                        } else {
-                            if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
-                                a.width = val;
-                            }
-                            if active_ab_idx == 0
-                                && let Some(s) = proj.screens.get_mut(screen_idx)
-                            {
-                                s.width = val;
-                            }
+            .on_change(clone!([doc], move |val: f32| {
+                doc.update_project(move |proj| {
+                    if proj.artboards.is_empty() {
+                        if let Some(s) = proj.screens.get_mut(screen_idx) {
+                            s.width = val;
                         }
-                    });
-                }
-            })
+                    } else {
+                        if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                            a.width = val;
+                        }
+                        if active_ab_idx == 0
+                            && let Some(s) = proj.screens.get_mut(screen_idx)
+                        {
+                            s.width = val;
+                        }
+                    }
+                });
+            }))
             .build()
             .fill_width(),
     ])
@@ -267,27 +259,24 @@ pub(super) fn build_screen_inspector(
         widgets::number_input(&h_num)
             .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
             .step(10.0)
-            .on_change({
-                let doc = doc.clone();
-                move |val: f32| {
-                    doc.update_project(move |proj| {
-                        if proj.artboards.is_empty() {
-                            if let Some(s) = proj.screens.get_mut(screen_idx) {
-                                s.height = val;
-                            }
-                        } else {
-                            if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
-                                a.height = val;
-                            }
-                            if active_ab_idx == 0
-                                && let Some(s) = proj.screens.get_mut(screen_idx)
-                            {
-                                s.height = val;
-                            }
+            .on_change(clone!([doc], move |val: f32| {
+                doc.update_project(move |proj| {
+                    if proj.artboards.is_empty() {
+                        if let Some(s) = proj.screens.get_mut(screen_idx) {
+                            s.height = val;
                         }
-                    });
-                }
-            })
+                    } else {
+                        if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                            a.height = val;
+                        }
+                        if active_ab_idx == 0
+                            && let Some(s) = proj.screens.get_mut(screen_idx)
+                        {
+                            s.height = val;
+                        }
+                    }
+                });
+            }))
             .build()
             .fill_width(),
     ])
@@ -306,63 +295,60 @@ pub(super) fn build_screen_inspector(
         (active_ab.width - preset.width).abs() < 1.0
             && (active_ab.height - preset.height).abs() < 1.0
     });
-    let quick_presets_control =
-        widgets::segmented_control_controlled(&quick_preset_names, active_quick_preset, {
-            let doc = doc.clone();
-            let on_fit = inspector.on_fit_canvas.clone();
-            move |preset_idx: usize| {
-                let Some(preset) = QUICK_SCREEN_PRESETS.get(preset_idx) else {
-                    return;
-                };
-                let pw = preset.width;
-                let ph = preset.height;
-                let preset_name = preset.name;
-                let needs_resize = {
-                    let proj = doc.project.get_untracked();
+    let quick_presets_control = widgets::segmented_control_controlled(
+        &quick_preset_names,
+        active_quick_preset,
+        clone!([doc, inspector.on_fit_canvas => on_fit], move |preset_idx: usize| {
+            let Some(preset) = QUICK_SCREEN_PRESETS.get(preset_idx) else {
+                return;
+            };
+            let pw = preset.width;
+            let ph = preset.height;
+            let preset_name = preset.name;
+            let needs_resize = {
+                let proj = doc.project.get_untracked();
+                if proj.artboards.is_empty() {
+                    proj.screens.get(screen_idx).is_some_and(|s| {
+                        (s.width - pw).abs() > f32::EPSILON || (s.height - ph).abs() > f32::EPSILON
+                    })
+                } else {
+                    proj.artboards.get(active_ab_idx).is_some_and(|a| {
+                        (a.width - pw).abs() > f32::EPSILON || (a.height - ph).abs() > f32::EPSILON
+                    })
+                }
+            };
+            if needs_resize {
+                doc.update_project(move |proj| {
                     if proj.artboards.is_empty() {
-                        proj.screens.get(screen_idx).is_some_and(|s| {
-                            (s.width - pw).abs() > f32::EPSILON
-                                || (s.height - ph).abs() > f32::EPSILON
-                        })
-                    } else {
-                        proj.artboards.get(active_ab_idx).is_some_and(|a| {
-                            (a.width - pw).abs() > f32::EPSILON
-                                || (a.height - ph).abs() > f32::EPSILON
-                        })
-                    }
-                };
-                if needs_resize {
-                    doc.update_project(move |proj| {
-                        if proj.artboards.is_empty() {
-                            if let Some(s) = proj.screens.get_mut(screen_idx) {
-                                s.width = pw;
-                                s.height = ph;
-                            }
-                        } else {
-                            if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
-                                a.width = pw;
-                                a.height = ph;
-                                a.name = preset_name.to_string();
-                            }
-                            if active_ab_idx == 0
-                                && let Some(s) = proj.screens.get_mut(screen_idx)
-                            {
-                                s.width = pw;
-                                s.height = ph;
-                            }
+                        if let Some(s) = proj.screens.get_mut(screen_idx) {
+                            s.width = pw;
+                            s.height = ph;
                         }
-                    });
-                }
-                if let Some(fit) = &on_fit {
-                    fit();
-                }
+                    } else {
+                        if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                            a.width = pw;
+                            a.height = ph;
+                            a.name = preset_name.to_string();
+                        }
+                        if active_ab_idx == 0
+                            && let Some(s) = proj.screens.get_mut(screen_idx)
+                        {
+                            s.width = pw;
+                            s.height = ph;
+                        }
+                    }
+                });
             }
-        })
-        .key("inspector-quick-presets")
-        .label("Quick artboard size presets")
-        .full_width(true)
-        .theme(theme)
-        .build();
+            if let Some(fit) = &on_fit {
+                fit();
+            }
+        }),
+    )
+    .key("inspector-quick-presets")
+    .label("Quick artboard size presets")
+    .full_width(true)
+    .theme(theme)
+    .build();
 
     // Categorized Device Preset picker (Phone / Tablet / Desktop + Custom presets)
     let mut device_opts: Vec<SelectOption> = Vec::new();
@@ -387,34 +373,35 @@ pub(super) fn build_screen_inspector(
             let ph = preset.height;
             let pname = preset.name;
             let is_phone = preset.category == DeviceCategory::Phone;
-            let doc_c = doc.clone();
-            let on_fit = inspector.on_fit_canvas.clone();
-            device_opts.push(select_option(lbl).on_select(move || {
-                doc_c.update_project(move |proj| {
-                    if proj.artboards.is_empty() {
-                        if let Some(s) = proj.screens.get_mut(screen_idx) {
-                            s.width = pw;
-                            s.height = ph;
+            device_opts.push(select_option(lbl).on_select(clone!(
+                [doc => doc_c, inspector.on_fit_canvas => on_fit],
+                move || {
+                    doc_c.update_project(move |proj| {
+                        if proj.artboards.is_empty() {
+                            if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                s.width = pw;
+                                s.height = ph;
+                            }
+                        } else {
+                            if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                                a.width = pw;
+                                a.height = ph;
+                                a.name = pname.to_string();
+                                a.show_bezel = is_phone;
+                            }
+                            if active_ab_idx == 0
+                                && let Some(s) = proj.screens.get_mut(screen_idx)
+                            {
+                                s.width = pw;
+                                s.height = ph;
+                            }
                         }
-                    } else {
-                        if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
-                            a.width = pw;
-                            a.height = ph;
-                            a.name = pname.to_string();
-                            a.show_bezel = is_phone;
-                        }
-                        if active_ab_idx == 0
-                            && let Some(s) = proj.screens.get_mut(screen_idx)
-                        {
-                            s.width = pw;
-                            s.height = ph;
-                        }
+                    });
+                    if let Some(fit) = &on_fit {
+                        fit();
                     }
-                });
-                if let Some(fit) = &on_fit {
-                    fit();
                 }
-            }));
+            )));
         }
     }
     for cp in &proj.custom_presets {
@@ -428,35 +415,34 @@ pub(super) fn build_screen_inspector(
         );
         let pw = cp.width;
         let ph = cp.height;
-        let pname = cp.name.clone();
-        let doc_c = doc.clone();
-        let on_fit = inspector.on_fit_canvas.clone();
-        device_opts.push(select_option(lbl).on_select(move || {
-            let pname = pname.clone();
-            doc_c.update_project(move |proj| {
-                if proj.artboards.is_empty() {
-                    if let Some(s) = proj.screens.get_mut(screen_idx) {
-                        s.width = pw;
-                        s.height = ph;
+        device_opts.push(select_option(lbl).on_select(clone!(
+            [cp.name => pname, doc => doc_c, inspector.on_fit_canvas => on_fit],
+            move || {
+                doc_c.update_project(clone!([pname], move |proj| {
+                    if proj.artboards.is_empty() {
+                        if let Some(s) = proj.screens.get_mut(screen_idx) {
+                            s.width = pw;
+                            s.height = ph;
+                        }
+                    } else {
+                        if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                            a.width = pw;
+                            a.height = ph;
+                            a.name = pname;
+                        }
+                        if active_ab_idx == 0
+                            && let Some(s) = proj.screens.get_mut(screen_idx)
+                        {
+                            s.width = pw;
+                            s.height = ph;
+                        }
                     }
-                } else {
-                    if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
-                        a.width = pw;
-                        a.height = ph;
-                        a.name = pname;
-                    }
-                    if active_ab_idx == 0
-                        && let Some(s) = proj.screens.get_mut(screen_idx)
-                    {
-                        s.width = pw;
-                        s.height = ph;
-                    }
+                }));
+                if let Some(fit) = &on_fit {
+                    fit();
                 }
-            });
-            if let Some(fit) = &on_fit {
-                fit();
             }
-        }));
+        )));
     }
     let dev_state = cache
         .borrow_mut()
@@ -483,32 +469,28 @@ pub(super) fn build_screen_inspector(
             .variant(widgets::ButtonVariant::Secondary)
             .build()
             .flex_fill()
-            .on_click_event({
-                let doc = doc.clone();
-                let on_fit = inspector.on_fit_canvas.clone();
-                move |_| {
-                    doc.update_project(move |proj| {
-                        if proj.artboards.is_empty() {
-                            if let Some(s) = proj.screens.get_mut(screen_idx) {
-                                std::mem::swap(&mut s.width, &mut s.height);
-                            }
-                        } else {
-                            if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
-                                a.flip_orientation();
-                            }
-                            if active_ab_idx == 0
-                                && let Some(s) = proj.screens.get_mut(screen_idx)
-                            {
-                                std::mem::swap(&mut s.width, &mut s.height);
-                            }
+            .on_click_event(clone!([doc, inspector.on_fit_canvas => on_fit], move |_| {
+                doc.update_project(move |proj| {
+                    if proj.artboards.is_empty() {
+                        if let Some(s) = proj.screens.get_mut(screen_idx) {
+                            std::mem::swap(&mut s.width, &mut s.height);
                         }
-                    });
-                    if let Some(fit) = &on_fit {
-                        fit();
+                    } else {
+                        if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                            a.flip_orientation();
+                        }
+                        if active_ab_idx == 0
+                            && let Some(s) = proj.screens.get_mut(screen_idx)
+                        {
+                            std::mem::swap(&mut s.width, &mut s.height);
+                        }
                     }
-                    EventResult::Consume
+                });
+                if let Some(fit) = &on_fit {
+                    fit();
                 }
-            }),
+                EventResult::Consume
+            })),
     ];
     if let Some(on_fit_content) = inspector.on_fit_content.clone() {
         artboard_actions.push(
@@ -531,64 +513,51 @@ pub(super) fn build_screen_inspector(
         .synced_bool("__screen_bezel__", show_bezel);
     let bezel_toggle = widgets::toggle(&bezel_sig, "Device bezel frame")
         .theme(theme)
-        .on_change({
-            let doc = doc.clone();
-            move |next: bool| {
-                doc.update_project(move |proj| {
-                    proj.materialize_artboards(screen_idx);
-                    if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
-                        a.show_bezel = next;
-                    }
-                });
-            }
-        })
+        .on_change(clone!([doc], move |next: bool| {
+            doc.update_project(move |proj| {
+                proj.materialize_artboards(screen_idx);
+                if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                    a.show_bezel = next;
+                }
+            });
+        }))
         .build();
 
     // Save current dimensions as a project custom preset
     let cp_name_state = cache
         .borrow_mut()
         .draft_text_state("__custom_preset_name__", "");
-    let save_custom_preset = {
-        let doc = doc.clone();
-        let cp_state = cp_name_state.clone();
-        let cw = active_ab.width;
-        let ch = active_ab.height;
-        move || {
-            let trimmed = cp_state.get_untracked().trim().to_string();
-            let name = if trimmed.is_empty() {
-                format!("{}\u{00D7}{}", cw.round() as i32, ch.round() as i32)
-            } else {
-                trimmed
-            };
-            cp_state.set("");
-            doc.update_project(move |proj| {
-                proj.custom_presets.retain(|p| p.name != name);
-                proj.custom_presets.push(CustomPreset {
-                    name,
-                    width: cw,
-                    height: ch,
-                });
+    let cw = active_ab.width;
+    let ch = active_ab.height;
+    let save_custom_preset = clone!([doc, cp_name_state => cp_state], move || {
+        let trimmed = cp_state.get_untracked().trim().to_string();
+        let name = if trimmed.is_empty() {
+            format!("{}\u{00D7}{}", cw.round() as i32, ch.round() as i32)
+        } else {
+            trimmed
+        };
+        cp_state.set("");
+        doc.update_project(move |proj| {
+            proj.custom_presets.retain(|p| p.name != name);
+            proj.custom_presets.push(CustomPreset {
+                name,
+                width: cw,
+                height: ch,
             });
-        }
-    };
+        });
+    });
     let save_custom_row = hstack(vec![
         text_input(&cp_name_state)
             .placeholder("Save preset name\u{2026}")
-            .on_submit({
-                let save = save_custom_preset.clone();
-                move |_: &str| save()
-            })
+            .on_submit(clone!([save_custom_preset => save], move |_: &str| save()))
             .build()
             .flex_fill(),
         widgets::button("Save")
             .variant(widgets::ButtonVariant::Secondary)
             .build()
-            .on_click_event({
-                let save = save_custom_preset;
-                move |_| {
-                    save();
-                    EventResult::Consume
-                }
+            .on_click_event(move |_| {
+                save_custom_preset();
+                EventResult::Consume
             }),
     ])
     .gap(Space::Xs)
@@ -625,18 +594,15 @@ pub(super) fn build_screen_inspector(
                 .build()
                 .key("inspector-apply-size-all-screens")
                 .fill_width()
-                .on_click_event({
-                    let doc = doc.clone();
-                    move |_| {
-                        doc.update_project(move |proj| {
-                            for s in &mut proj.screens {
-                                s.width = target_w;
-                                s.height = target_h;
-                            }
-                        });
-                        EventResult::Consume
-                    }
-                }),
+                .on_click_event(clone!([doc], move |_| {
+                    doc.update_project(move |proj| {
+                        for s in &mut proj.screens {
+                            s.width = target_w;
+                            s.height = target_h;
+                        }
+                    });
+                    EventResult::Consume
+                })),
         );
     }
 
@@ -650,22 +616,18 @@ pub(super) fn build_screen_inspector(
     let start_toggle = widgets::toggle(&start_sig, "Start screen")
         .theme(theme)
         .disabled(is_overlay || is_shell)
-        .on_change({
-            let doc = doc.clone();
-            let sig = start_sig.clone();
-            move |checked: bool| {
-                if checked && !is_start && !is_overlay && !is_shell {
-                    doc.update_project(move |proj| {
-                        for (i, s) in proj.screens.iter_mut().enumerate() {
-                            s.is_start = i == screen_idx;
-                        }
-                    });
-                } else if !checked && is_start {
-                    // A project always needs a start screen; keep active until another screen is promoted.
-                    sig.set(true);
-                }
+        .on_change(clone!([doc, start_sig => sig], move |checked: bool| {
+            if checked && !is_start && !is_overlay && !is_shell {
+                doc.update_project(move |proj| {
+                    for (i, s) in proj.screens.iter_mut().enumerate() {
+                        s.is_start = i == screen_idx;
+                    }
+                });
+            } else if !checked && is_start {
+                // A project always needs a start screen; keep active until another screen is promoted.
+                sig.set(true);
             }
-        })
+        }))
         .build();
 
     let mut identity_items = vec![title_row, name_field, start_toggle];
@@ -676,16 +638,13 @@ pub(super) fn build_screen_inspector(
         identity_items.push(
             widgets::toggle(&shell_sig, "Shared layout shell")
                 .theme(theme)
-                .on_change({
-                    let doc = doc.clone();
-                    move |checked: bool| {
-                        if !checked {
-                            doc.update_project(move |proj| {
-                                proj.unset_shell_screen(screen_idx);
-                            });
-                        }
+                .on_change(clone!([doc], move |checked: bool| {
+                    if !checked {
+                        doc.update_project(move |proj| {
+                            proj.unset_shell_screen(screen_idx);
+                        });
                     }
-                })
+                }))
                 .build(),
         );
         if !screen.has_route_outlet() {
@@ -702,30 +661,25 @@ pub(super) fn build_screen_inspector(
                     .build()
                     .key("inspector-insert-route-outlet")
                     .fill_width()
-                    .on_click_event({
-                        let doc = doc.clone();
-                        move |_| {
-                            doc.update_project(move |proj| {
-                                if let Some(s) = proj.screens.get_mut(screen_idx) {
-                                    let outlet = crate::description::WidgetNode::new(
-                                        crate::description::Widget::RouteOutlet,
-                                    )
-                                    .with_name("Route Content")
-                                    .with_style(
-                                        crate::description::NodeStyle {
-                                            width: Some(crate::description::Dimension::Percent(
-                                                100.0,
-                                            )),
-                                            flex_grow: Some(1.0),
-                                            ..Default::default()
-                                        },
-                                    );
-                                    s.root.children.push(outlet);
-                                }
-                            });
-                            EventResult::Consume
-                        }
-                    }),
+                    .on_click_event(clone!([doc], move |_| {
+                        doc.update_project(move |proj| {
+                            if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                let outlet = crate::description::WidgetNode::new(
+                                    crate::description::Widget::RouteOutlet,
+                                )
+                                .with_name("Route Content")
+                                .with_style(
+                                    crate::description::NodeStyle {
+                                        width: Some(crate::description::Dimension::Percent(100.0)),
+                                        flex_grow: Some(1.0),
+                                        ..Default::default()
+                                    },
+                                );
+                                s.root.children.push(outlet);
+                            }
+                        });
+                        EventResult::Consume
+                    })),
             );
         }
     } else if !is_overlay {
@@ -735,32 +689,30 @@ pub(super) fn build_screen_inspector(
             let use_shell_sig = cache
                 .borrow_mut()
                 .synced_bool("__screen_use_shell__", screen.use_shell);
-            let active_screen_sig = inspector.active_screen.clone();
-            let sel_sig = inspector.selection.clone();
             let edit_shell_btn = widgets::button("Edit")
                 .key("inspector-edit-shell-screen")
                 .variant(widgets::ButtonVariant::Ghost)
                 .build()
                 .label(format!("Edit shell screen {}", shell.name))
-                .on_click_event(move |_| {
-                    active_screen_sig.set(shell_idx);
-                    sel_sig.set(std::collections::HashSet::new());
-                    EventResult::Consume
-                });
+                .on_click_event(clone!(
+                    [inspector.active_screen => active_screen_sig, inspector.selection => sel_sig],
+                    move |_| {
+                        active_screen_sig.set(shell_idx);
+                        sel_sig.set(std::collections::HashSet::new());
+                        EventResult::Consume
+                    }
+                ));
             identity_items.push(
                 hstack(vec![
                     widgets::toggle(&use_shell_sig, format!("Wrap in shell ({})", shell.name))
                         .theme(theme)
-                        .on_change({
-                            let doc = doc.clone();
-                            move |checked: bool| {
-                                doc.update_project(move |proj| {
-                                    if let Some(s) = proj.screens.get_mut(screen_idx) {
-                                        s.use_shell = checked;
-                                    }
-                                });
-                            }
-                        })
+                        .on_change(clone!([doc], move |checked: bool| {
+                            doc.update_project(move |proj| {
+                                if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                    s.use_shell = checked;
+                                }
+                            });
+                        }))
                         .build(),
                     spacer().into(),
                     edit_shell_btn,
@@ -774,16 +726,13 @@ pub(super) fn build_screen_inspector(
             identity_items.push(
                 widgets::toggle(&shell_sig, "Use as shared layout shell")
                     .theme(theme)
-                    .on_change({
-                        let doc = doc.clone();
-                        move |checked: bool| {
-                            if checked {
-                                doc.update_project(move |proj| {
-                                    proj.set_shell_screen(screen_idx);
-                                });
-                            }
+                    .on_change(clone!([doc], move |checked: bool| {
+                        if checked {
+                            doc.update_project(move |proj| {
+                                proj.set_shell_screen(screen_idx);
+                            });
                         }
-                    })
+                    }))
                     .build(),
             );
         }
@@ -832,12 +781,11 @@ pub(super) fn build_screen_inspector(
         .iter()
         .copied()
         .map(|kind| {
-            let doc = doc.clone();
-            select_option(kind.label()).on_select(move || {
+            select_option(kind.label()).on_select(clone!([doc], move || {
                 doc.update_project(move |p| {
                     p.default_transition = kind;
                 });
-            })
+            }))
         })
         .collect();
     let default_transition_field = vstack(vec![
@@ -999,50 +947,49 @@ pub(super) fn build_multi_selection_inspector(
 
     // Wrap buttons (VStack / HStack / Panel)
     let make_wrap_btn = |btn_label: &str, make_container: fn() -> Widget| {
-        let doc = doc.clone();
-        let selection = selection.clone();
-        let ids = ids_vec.clone();
         widgets::button(btn_label)
             .variant(widgets::ButtonVariant::Secondary)
             .build()
             .flex_fill()
-            .on_click_event(move |_| {
-                let ids_for_edit = ids.clone();
+            .on_click_event(clone!([doc, selection, ids_vec => ids], move |_| {
                 let new_wrapper_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-                let cap = new_wrapper_id.clone();
-                doc.update_active_root(move |root| {
-                    let Some(first_id) = ids_for_edit.first() else {
-                        return;
-                    };
-                    let Some((parent_children, first_idx)) = root.find_parent_of_mut(first_id)
-                    else {
-                        return;
-                    };
-                    let mut indices: Vec<usize> = parent_children
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, c)| ids_for_edit.contains(&c.id.0))
-                        .map(|(i, _)| i)
-                        .collect();
-                    if indices.is_empty() {
-                        return;
+                doc.update_active_root(clone!(
+                    [ids => ids_for_edit, new_wrapper_id => cap],
+                    move |root| {
+                        let Some(first_id) = ids_for_edit.first() else {
+                            return;
+                        };
+                        let Some((parent_children, first_idx)) =
+                            root.find_parent_of_mut(first_id)
+                        else {
+                            return;
+                        };
+                        let mut indices: Vec<usize> = parent_children
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, c)| ids_for_edit.contains(&c.id.0))
+                            .map(|(i, _)| i)
+                            .collect();
+                        if indices.is_empty() {
+                            return;
+                        }
+                        indices.sort_unstable();
+                        let mut removed: Vec<WidgetNode> = Vec::with_capacity(indices.len());
+                        for &i in indices.iter().rev() {
+                            removed.push(parent_children.remove(i));
+                        }
+                        removed.reverse();
+                        let wrapper = WidgetNode::new(make_container()).with_children(removed);
+                        *cap.borrow_mut() = Some(wrapper.id.0.clone());
+                        let insert_pos = first_idx.min(parent_children.len());
+                        parent_children.insert(insert_pos, wrapper);
                     }
-                    indices.sort_unstable();
-                    let mut removed: Vec<WidgetNode> = Vec::with_capacity(indices.len());
-                    for &i in indices.iter().rev() {
-                        removed.push(parent_children.remove(i));
-                    }
-                    removed.reverse();
-                    let wrapper = WidgetNode::new(make_container()).with_children(removed);
-                    *cap.borrow_mut() = Some(wrapper.id.0.clone());
-                    let insert_pos = first_idx.min(parent_children.len());
-                    parent_children.insert(insert_pos, wrapper);
-                });
+                ));
                 if let Some(wid) = new_wrapper_id.borrow_mut().take() {
                     selection.set(HashSet::from([wid]));
                 }
                 EventResult::Consume
-            })
+            }))
     };
 
     let wrap_row = hstack(vec![
@@ -1055,49 +1002,39 @@ pub(super) fn build_multi_selection_inspector(
     .fill_width();
 
     // Bulk state actions: Hide/Show, Lock/Unlock, Clear Styles, Delete
+    let target_hidden = !all_hidden;
     let hide_btn = widgets::button(if all_hidden { "Show All" } else { "Hide All" })
         .key("inspector-bulk-hide")
         .variant(widgets::ButtonVariant::Secondary)
         .build()
         .flex_fill()
-        .on_click_event({
-            let doc = doc.clone();
-            let ids = ids_vec.clone();
-            let target_hidden = !all_hidden;
-            move |_| {
-                let ids = ids.clone();
-                doc.update_active_root(move |root| {
-                    for id in &ids {
-                        if let Some(node) = root.find_node_mut(id) {
-                            node.hidden = target_hidden;
-                        }
+        .on_click_event(clone!([doc, ids_vec => ids], move |_| {
+            doc.update_active_root(clone!([ids], move |root| {
+                for id in &ids {
+                    if let Some(node) = root.find_node_mut(id) {
+                        node.hidden = target_hidden;
                     }
-                });
-                EventResult::Consume
-            }
-        });
+                }
+            }));
+            EventResult::Consume
+        }));
 
+    let target_locked = !all_locked;
     let lock_btn = widgets::button(if all_locked { "Unlock All" } else { "Lock All" })
         .key("inspector-bulk-lock")
         .variant(widgets::ButtonVariant::Secondary)
         .build()
         .flex_fill()
-        .on_click_event({
-            let doc = doc.clone();
-            let ids = ids_vec.clone();
-            let target_locked = !all_locked;
-            move |_| {
-                let ids = ids.clone();
-                doc.update_active_root(move |root| {
-                    for id in &ids {
-                        if let Some(node) = root.find_node_mut(id) {
-                            node.locked = target_locked;
-                        }
+        .on_click_event(clone!([doc, ids_vec => ids], move |_| {
+            doc.update_active_root(clone!([ids], move |root| {
+                for id in &ids {
+                    if let Some(node) = root.find_node_mut(id) {
+                        node.locked = target_locked;
                     }
-                });
-                EventResult::Consume
-            }
-        });
+                }
+            }));
+            EventResult::Consume
+        }));
 
     let visibility_row = hstack(vec![hide_btn, lock_btn])
         .gap(Space::Xs)
@@ -1109,50 +1046,39 @@ pub(super) fn build_multi_selection_inspector(
         .disabled(!any_styled)
         .build()
         .fill_width()
-        .on_click_event({
-            let doc = doc.clone();
-            let ids = ids_vec.clone();
-            move |_| {
-                if !any_styled {
-                    return EventResult::Consume;
-                }
-                let ids = ids.clone();
-                doc.update_active_root(move |root| {
-                    for id in &ids {
-                        if let Some(node) = root.find_node_mut(id) {
-                            node.style = NodeStyle::default();
-                        }
-                    }
-                });
-                EventResult::Consume
+        .on_click_event(clone!([doc, ids_vec => ids], move |_| {
+            if !any_styled {
+                return EventResult::Consume;
             }
-        });
+            doc.update_active_root(clone!([ids], move |root| {
+                for id in &ids {
+                    if let Some(node) = root.find_node_mut(id) {
+                        node.style = NodeStyle::default();
+                    }
+                }
+            }));
+            EventResult::Consume
+        }));
 
     let delete_btn = widgets::button("Delete Selected")
         .variant(widgets::ButtonVariant::Danger)
         .disabled(deletable_count == 0)
         .build()
         .fill_width()
-        .on_click_event({
-            let doc = doc.clone();
-            let selection = selection.clone();
-            let ids = ids_vec;
-            move |_| {
-                if deletable_count == 0 {
-                    return EventResult::Consume;
-                }
-                let ids = ids.clone();
-                doc.update_active_root(move |root| {
-                    for id in &ids {
-                        if root.id.0 != *id {
-                            root.remove_node(id);
-                        }
-                    }
-                });
-                selection.update(|s| s.clear());
-                EventResult::Consume
+        .on_click_event(clone!([doc, selection], move |_| {
+            if deletable_count == 0 {
+                return EventResult::Consume;
             }
-        });
+            doc.update_active_root(clone!([ids_vec => ids], move |root| {
+                for id in &ids {
+                    if root.id.0 != *id {
+                        root.remove_node(id);
+                    }
+                }
+            }));
+            selection.update(|s| s.clear());
+            EventResult::Consume
+        }));
 
     vec![
         identity,

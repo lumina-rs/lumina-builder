@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use lumina::{
     Color, CursorStyle, EventResult, FontWeight, PointerEvent, Radius, Role, Space, Style,
-    StyleOverride, View,
+    StyleOverride, View, clone,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::Tooltip;
@@ -86,10 +86,7 @@ impl ThemeViewState {
         let copy_btn = widgets::button(copy_label)
             .key("theme-copy-source")
             .variant(ButtonVariant::Primary)
-            .on_click({
-                let st = self.clone();
-                move || st.copy_source()
-            })
+            .on_click(clone!([self => st], move || st.copy_source()))
             .build()
             .with_style(|s| s.flex_grow(1.0));
         #[cfg(not(target_arch = "wasm32"))]
@@ -97,10 +94,7 @@ impl ThemeViewState {
             copy_btn,
             widgets::button("Export\u{2026}")
                 .variant(ButtonVariant::Secondary)
-                .on_click({
-                    let st = self.clone();
-                    move || st.export_file()
-                })
+                .on_click(clone!([self => st], move || st.export_file()))
                 .build(),
         ];
         #[cfg(target_arch = "wasm32")]
@@ -146,13 +140,6 @@ impl ThemeViewState {
         let tc = chrome.colors();
         let consumers = ThemeConfig::role_consumers(role).len();
 
-        let tab_tok = self.right_tab.clone();
-        let hl_tok = self.highlighted_role.clone();
-        let tab_w = self.right_tab.clone();
-        let sel_w = self.selected_widget.clone();
-        let dismiss = self.inspected_target.clone();
-        let hl_clear = self.highlighted_role.clone();
-
         Some(
             vstack([
                 hstack([
@@ -172,27 +159,36 @@ impl ThemeViewState {
                     )
                     .size(12.0)
                     .color(tc.text_secondary)
-                    .on_click(move || {
-                        dismiss.set(None);
-                        hl_clear.set(None);
-                    })
+                    .on_click(clone!(
+                        [self.inspected_target => dismiss, self.highlighted_role => hl_clear],
+                        move || {
+                            dismiss.set(None);
+                            hl_clear.set(None);
+                        }
+                    ))
                     .build(),
                 ])
                 .build(),
                 hstack([
                     widgets::button("Edit Token")
                         .variant(ButtonVariant::Secondary)
-                        .on_click(move || {
-                            tab_tok.set(1);
-                            hl_tok.set(Some(role));
-                        })
+                        .on_click(clone!(
+                            [self.right_tab => tab, self.highlighted_role => hl],
+                            move || {
+                                tab.set(1);
+                                hl.set(Some(role));
+                            }
+                        ))
                         .build(),
                     widgets::button(format!("Override {}", widget.label()))
                         .variant(ButtonVariant::Secondary)
-                        .on_click(move || {
-                            sel_w.set(widget);
-                            tab_w.set(2);
-                        })
+                        .on_click(clone!(
+                            [self.selected_widget => sel_w, self.right_tab => tab],
+                            move || {
+                                sel_w.set(widget);
+                                tab.set(2);
+                            }
+                        ))
                         .build(),
                 ])
                 .gap(Space::Sm)
@@ -261,10 +257,9 @@ impl ThemeViewState {
         .role(Role::Button)
         .label("Toggle contrast health report")
         .a11y_expanded(expanded)
-        .on_click({
-            let sig = self.contrast_expanded.clone();
-            move || sig.set(!sig.get_untracked())
-        });
+        .on_click(clone!([self.contrast_expanded => sig], move || {
+            sig.set(!sig.get_untracked())
+        }));
 
         let mut audit_rows: Vec<View> = Vec::with_capacity(audit.checks.len());
         for (idx, check) in audit.checks.iter().enumerate() {
@@ -296,18 +291,16 @@ impl ThemeViewState {
             ];
 
             if !check.passes {
-                let st_fix = self.clone();
-                let audit_clone = audit.clone();
                 let fix_tip = check.fix_summary();
                 let fix_btn = widgets::button("Fix")
                     .variant(ButtonVariant::Secondary)
                     .build()
                     .label(&fix_tip)
-                    .on_click(move || {
-                        st_fix.edit_doc(|doc, _| {
-                            audit_clone.auto_fix(doc, idx);
+                    .on_click(clone!([self => st, audit], move || {
+                        st.edit_doc(|doc, _| {
+                            audit.auto_fix(doc, idx);
                         });
-                    });
+                    }));
                 row_items.push(Tooltip::new(fix_tip).trigger(fix_btn).build());
             }
 
@@ -347,48 +340,55 @@ impl ThemeViewState {
         let mut sections: Vec<View> = Vec::new();
 
         // 1. Polarity & Neutrals
-        let st_pol = self.clone();
         let accent_hue = Oklch::from_color(resolved.colors.primary).h;
         sections.push(
-            disclosure_group("Polarity & Neutrals", &self.sec_polarity, move || {
-                st_pol.build_polarity_controls(accent_hue, is_adaptive, active_pole)
-            })
+            disclosure_group(
+                "Polarity & Neutrals",
+                &self.sec_polarity,
+                clone!([self => st], move || {
+                    st.build_polarity_controls(accent_hue, is_adaptive, active_pole)
+                }),
+            )
             .build(),
         );
 
         // 2. Accent & Semantics
-        let st_acc = self.clone();
         sections.push(
-            disclosure_group("Accent & Semantics", &self.sec_accent, move || {
-                st_acc.build_accent_controls()
-            })
+            disclosure_group(
+                "Accent & Semantics",
+                &self.sec_accent,
+                clone!([self => st], move || st.build_accent_controls()),
+            )
             .build(),
         );
 
         // 3. Geometry
-        let st_geo = self.clone();
         sections.push(
-            disclosure_group("Geometry", &self.sec_geometry, move || {
-                st_geo.build_geometry_controls()
-            })
+            disclosure_group(
+                "Geometry",
+                &self.sec_geometry,
+                clone!([self => st], move || st.build_geometry_controls()),
+            )
             .build(),
         );
 
         // 4. Rhythm & Typography
-        let st_rhy = self.clone();
         sections.push(
-            disclosure_group("Rhythm & Typography", &self.sec_rhythm, move || {
-                st_rhy.build_rhythm_controls()
-            })
+            disclosure_group(
+                "Rhythm & Typography",
+                &self.sec_rhythm,
+                clone!([self => st], move || st.build_rhythm_controls()),
+            )
             .build(),
         );
 
         // 5. Tactile & Motion
-        let st_tac = self.clone();
         sections.push(
-            disclosure_group("Tactile & Motion", &self.sec_tactile, move || {
-                st_tac.build_tactile_controls()
-            })
+            disclosure_group(
+                "Tactile & Motion",
+                &self.sec_tactile,
+                clone!([self => st], move || st.build_tactile_controls()),
+            )
             .build(),
         );
 
@@ -427,9 +427,10 @@ impl ThemeViewState {
             .gap(Space::Px(2.0))
             .build()
         } else {
-            toggle_row("Dark surface", &self.controls.is_dark, {
-                let st = self.clone();
-                move |dark| {
+            toggle_row(
+                "Dark surface",
+                &self.controls.is_dark,
+                clone!([self => st], move |dark| {
                     st.edit_doc(|doc, res| {
                         let seed = doc.ensure_seed(res);
                         seed.polarity = if dark {
@@ -438,21 +439,20 @@ impl ThemeViewState {
                             ThemePolarity::Light
                         };
                     });
-                }
-            })
+                }),
+            )
         };
 
         let preset_btn = |lbl: &str, hue: f32, chroma: f32| -> View {
-            let st = self.clone();
             widgets::button(lbl)
                 .variant(ButtonVariant::Secondary)
-                .on_click(move || {
+                .on_click(clone!([self => st], move || {
                     st.edit_doc(|doc, res| {
                         let seed = doc.ensure_seed(res);
                         seed.neutral_hue = hue;
                         seed.neutral_chroma = chroma;
                     });
-                })
+                }))
                 .build()
         };
 
@@ -477,14 +477,11 @@ impl ThemeViewState {
             Bounds::new(0.0, 360.0),
             5.0,
             0,
-            {
-                let st = self.clone();
-                move |v| {
-                    st.edit_doc(|doc, res| {
-                        doc.ensure_seed(res).neutral_hue = v;
-                    });
-                }
-            },
+            clone!([self => st], move |v| {
+                st.edit_doc(|doc, res| {
+                    doc.ensure_seed(res).neutral_hue = v;
+                });
+            }),
         );
 
         let chroma_row = slider_num_row(
@@ -494,14 +491,11 @@ impl ThemeViewState {
             Bounds::new(0.0, 0.04),
             0.001,
             3,
-            {
-                let st = self.clone();
-                move |v| {
-                    st.edit_doc(|doc, res| {
-                        doc.ensure_seed(res).neutral_chroma = v;
-                    });
-                }
-            },
+            clone!([self => st], move |v| {
+                st.edit_doc(|doc, res| {
+                    doc.ensure_seed(res).neutral_chroma = v;
+                });
+            }),
         );
 
         let depth_row = slider_num_row(
@@ -511,14 +505,11 @@ impl ThemeViewState {
             Bounds::new(0.5, 2.0),
             0.05,
             2,
-            {
-                let st = self.clone();
-                move |v| {
-                    st.edit_doc(|doc, res| {
-                        doc.ensure_seed(res).surface_contrast = v;
-                    });
-                }
-            },
+            clone!([self => st], move |v| {
+                st.edit_doc(|doc, res| {
+                    doc.ensure_seed(res).surface_contrast = v;
+                });
+            }),
         );
 
         vstack([dark_toggle, presets, hue_row, chroma_row, depth_row])
@@ -530,15 +521,16 @@ impl ThemeViewState {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
 
-        let accent_row = swatch_row("Primary Accent", &self.controls.swatch_accent, {
-            let st = self.clone();
-            move |c| {
+        let accent_row = swatch_row(
+            "Primary Accent",
+            &self.controls.swatch_accent,
+            clone!([self => st], move |c| {
                 st.edit_doc(|doc, res| {
                     doc.ensure_seed(res).accent = c;
                     doc.clear_color_override(ThemeColorRole::Primary);
                 });
-            }
-        });
+            }),
+        );
 
         let quick_accents: [(&str, Color); 7] = [
             ("Blue", Color::hex(0x0070E8)),
@@ -553,7 +545,6 @@ impl ThemeViewState {
             .iter()
             .map(|(name, color)| {
                 let c = *color;
-                let st = self.clone();
                 View::new()
                     .style(
                         Style::new()
@@ -565,18 +556,19 @@ impl ThemeViewState {
                     )
                     .role(Role::Button)
                     .label(format!("Set accent to {name}"))
-                    .on_click(move || {
+                    .on_click(clone!([self => st], move || {
                         st.edit_doc(|doc, res| {
                             doc.ensure_seed(res).accent = c;
                             doc.clear_color_override(ThemeColorRole::Primary);
                         });
-                    })
+                    }))
             })
             .collect();
 
-        let auto_harm = toggle_row("Auto-harmonize semantics", &self.controls.auto_harmonize, {
-            let st = self.clone();
-            move |auto_on| {
+        let auto_harm = toggle_row(
+            "Auto-harmonize semantics",
+            &self.controls.auto_harmonize,
+            clone!([self => st], move |auto_on| {
                 st.edit_doc(|doc, res| {
                     let seed = doc.ensure_seed(res);
                     if auto_on {
@@ -592,38 +584,41 @@ impl ThemeViewState {
                         seed.error = Some(res.colors.error);
                     }
                 });
-            }
-        });
+            }),
+        );
 
-        let succ_row = swatch_row("Success", &self.controls.swatch_success, {
-            let st = self.clone();
-            move |c| {
+        let succ_row = swatch_row(
+            "Success",
+            &self.controls.swatch_success,
+            clone!([self => st], move |c| {
                 st.edit_doc(|doc, res| {
                     doc.ensure_seed(res).success = Some(c);
                     doc.clear_color_override(ThemeColorRole::Success);
                 });
-            }
-        });
+            }),
+        );
 
-        let warn_row = swatch_row("Warning", &self.controls.swatch_warning, {
-            let st = self.clone();
-            move |c| {
+        let warn_row = swatch_row(
+            "Warning",
+            &self.controls.swatch_warning,
+            clone!([self => st], move |c| {
                 st.edit_doc(|doc, res| {
                     doc.ensure_seed(res).warning = Some(c);
                     doc.clear_color_override(ThemeColorRole::Warning);
                 });
-            }
-        });
+            }),
+        );
 
-        let err_row = swatch_row("Error", &self.controls.swatch_error, {
-            let st = self.clone();
-            move |c| {
+        let err_row = swatch_row(
+            "Error",
+            &self.controls.swatch_error,
+            clone!([self => st], move |c| {
                 st.edit_doc(|doc, res| {
                     doc.ensure_seed(res).error = Some(c);
                     doc.clear_color_override(ThemeColorRole::Error);
                 });
-            }
-        });
+            }),
+        );
 
         vstack([
             accent_row,
@@ -647,15 +642,12 @@ impl ThemeViewState {
             "Control Shape",
             &["Rounded", "Pill", "Sharp", "Squircle"],
             &self.controls.control_shape,
-            {
-                let st = self.clone();
-                move |idx| {
-                    let shape = idx_to_control_shape(idx);
-                    if let Ok(val) = serde_json::to_value(shape) {
-                        st.edit_doc(|doc, _| doc.set_top_field("control_shape", val));
-                    }
+            clone!([self => st], move |idx| {
+                let shape = idx_to_control_shape(idx);
+                if let Ok(val) = serde_json::to_value(shape) {
+                    st.edit_doc(|doc, _| doc.set_top_field("control_shape", val));
                 }
-            },
+            }),
         );
 
         let radius_row = slider_num_row(
@@ -665,14 +657,11 @@ impl ThemeViewState {
             Bounds::new(0.0, 2.5),
             0.05,
             2,
-            {
-                let st = self.clone();
-                move |v| {
-                    st.edit_doc(|doc, res| {
-                        doc.ensure_seed(res).radius_scale = v;
-                    });
-                }
-            },
+            clone!([self => st], move |v| {
+                st.edit_doc(|doc, res| {
+                    doc.ensure_seed(res).radius_scale = v;
+                });
+            }),
         );
 
         vstack([shape_row, radius_row]).gap(Space::Sm).build()
@@ -683,19 +672,16 @@ impl ThemeViewState {
             label("Font Family (empty = Inter)").caption().build(),
             text_input(&self.controls.font_family)
                 .placeholder("System (Inter)")
-                .on_change({
-                    let st = self.clone();
-                    move |text| {
-                        let trimmed = text.trim().to_string();
-                        st.edit_doc(|doc, _| {
-                            doc.font_family = if trimmed.is_empty() {
-                                None
-                            } else {
-                                Some(trimmed)
-                            };
-                        });
-                    }
-                })
+                .on_change(clone!([self => st], move |text| {
+                    let trimmed = text.trim().to_string();
+                    st.edit_doc(|doc, _| {
+                        doc.font_family = if trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(trimmed)
+                        };
+                    });
+                }))
                 .build()
                 .fill_width(),
         ])
@@ -706,15 +692,12 @@ impl ThemeViewState {
             "Density",
             &["Compact", "Standard", "Comfortable"],
             &self.controls.density,
-            {
-                let st = self.clone();
-                move |idx| {
-                    let density = idx_to_density(idx);
-                    if let Ok(val) = serde_json::to_value(density) {
-                        st.edit_doc(|doc, _| doc.set_top_field("density", val));
-                    }
+            clone!([self => st], move |idx| {
+                let density = idx_to_density(idx);
+                if let Ok(val) = serde_json::to_value(density) {
+                    st.edit_doc(|doc, _| doc.set_top_field("density", val));
                 }
-            },
+            }),
         );
 
         let spacing_row = slider_num_row(
@@ -724,14 +707,11 @@ impl ThemeViewState {
             Bounds::new(0.75, 1.5),
             0.02,
             2,
-            {
-                let st = self.clone();
-                move |v| {
-                    st.edit_doc(|doc, res| {
-                        doc.ensure_seed(res).spacing_scale = v;
-                    });
-                }
-            },
+            clone!([self => st], move |v| {
+                st.edit_doc(|doc, res| {
+                    doc.ensure_seed(res).spacing_scale = v;
+                });
+            }),
         );
 
         let type_row = slider_num_row(
@@ -741,14 +721,11 @@ impl ThemeViewState {
             Bounds::new(0.8, 1.35),
             0.02,
             2,
-            {
-                let st = self.clone();
-                move |v| {
-                    st.edit_doc(|doc, res| {
-                        doc.ensure_seed(res).type_scale_factor = v;
-                    });
-                }
-            },
+            clone!([self => st], move |v| {
+                st.edit_doc(|doc, res| {
+                    doc.ensure_seed(res).type_scale_factor = v;
+                });
+            }),
         );
 
         vstack([font_block, density_row, spacing_row, type_row])
@@ -761,70 +738,55 @@ impl ThemeViewState {
             "Elevation",
             &["Shadow", "Tonal", "Blur", "Flat"],
             &self.controls.elevation,
-            {
-                let st = self.clone();
-                move |idx| {
-                    if let Ok(val) = serde_json::to_value(idx_to_elevation(idx)) {
-                        st.edit_doc(|doc, _| doc.set_top_field("elevation_style", val));
-                    }
+            clone!([self => st], move |idx| {
+                if let Ok(val) = serde_json::to_value(idx_to_elevation(idx)) {
+                    st.edit_doc(|doc, _| doc.set_top_field("elevation_style", val));
                 }
-            },
+            }),
         );
 
         let feedback_row = select_row(
             "Interaction Feedback",
             &["Tint", "Scale", "None"],
             &self.controls.feedback,
-            {
-                let st = self.clone();
-                move |idx| {
-                    if let Ok(val) = serde_json::to_value(idx_to_feedback(idx)) {
-                        st.edit_doc(|doc, _| doc.set_top_field("interaction_feedback", val));
-                    }
+            clone!([self => st], move |idx| {
+                if let Ok(val) = serde_json::to_value(idx_to_feedback(idx)) {
+                    st.edit_doc(|doc, _| doc.set_top_field("interaction_feedback", val));
                 }
-            },
+            }),
         );
 
         let sep_row = select_row(
             "Separator Style",
             &["Full", "Inset", "None"],
             &self.controls.separator,
-            {
-                let st = self.clone();
-                move |idx| {
-                    if let Ok(val) = serde_json::to_value(idx_to_separator(idx)) {
-                        st.edit_doc(|doc, _| doc.set_top_field("separator_style", val));
-                    }
+            clone!([self => st], move |idx| {
+                if let Ok(val) = serde_json::to_value(idx_to_separator(idx)) {
+                    st.edit_doc(|doc, _| doc.set_top_field("separator_style", val));
                 }
-            },
+            }),
         );
 
         let field_row = select_row(
             "Text Field",
             &["Outlined", "Filled", "Underlined"],
             &self.controls.text_field,
-            {
-                let st = self.clone();
-                move |idx| {
-                    if let Ok(val) = serde_json::to_value(idx_to_text_field(idx)) {
-                        st.edit_doc(|doc, _| doc.set_top_field("text_field_variant", val));
-                    }
+            clone!([self => st], move |idx| {
+                if let Ok(val) = serde_json::to_value(idx_to_text_field(idx)) {
+                    st.edit_doc(|doc, _| doc.set_top_field("text_field_variant", val));
                 }
-            },
+            }),
         );
 
         let order_row = select_row(
             "Dialog Button Order",
             &["Primary Trailing", "Primary Leading"],
             &self.controls.button_order,
-            {
-                let st = self.clone();
-                move |idx| {
-                    if let Ok(val) = serde_json::to_value(idx_to_button_order(idx)) {
-                        st.edit_doc(|doc, _| doc.set_top_field("button_order", val));
-                    }
+            clone!([self => st], move |idx| {
+                if let Ok(val) = serde_json::to_value(idx_to_button_order(idx)) {
+                    st.edit_doc(|doc, _| doc.set_top_field("button_order", val));
                 }
-            },
+            }),
         );
 
         let dur_row = slider_num_row(
@@ -834,18 +796,15 @@ impl ThemeViewState {
             NON_NEGATIVE,
             10.0,
             0,
-            {
-                let st = self.clone();
-                move |ms| {
-                    st.edit_doc(|doc, _| {
-                        doc.set_nested_field(
-                            "motion_profile",
-                            "spring_duration",
-                            serde_json::json!(ms.round() as u64),
-                        );
-                    });
-                }
-            },
+            clone!([self => st], move |ms| {
+                st.edit_doc(|doc, _| {
+                    doc.set_nested_field(
+                        "motion_profile",
+                        "spring_duration",
+                        serde_json::json!(ms.round() as u64),
+                    );
+                });
+            }),
         );
 
         let bounce_row = slider_num_row(
@@ -855,25 +814,21 @@ impl ThemeViewState {
             SPRING_BOUNCE,
             0.02,
             2,
-            {
-                let st = self.clone();
-                move |b| {
-                    st.edit_doc(|doc, _| {
-                        doc.set_nested_field(
-                            "motion_profile",
-                            "spring_bounce",
-                            serde_json::json!(b),
-                        );
-                    });
-                }
-            },
+            clone!([self => st], move |b| {
+                st.edit_doc(|doc, _| {
+                    doc.set_nested_field(
+                        "motion_profile",
+                        "spring_bounce",
+                        serde_json::json!(b),
+                    );
+                });
+            }),
         );
 
         let motion_preset = |lbl: &str, profile: MotionProfile| -> View {
-            let st = self.clone();
             widgets::button(lbl)
                 .variant(ButtonVariant::Secondary)
-                .on_click(move || {
+                .on_click(clone!([self => st], move || {
                     st.edit_doc(|doc, _| {
                         doc.set_nested_field(
                             "motion_profile",
@@ -886,7 +841,7 @@ impl ThemeViewState {
                             serde_json::json!(profile.spring_bounce),
                         );
                     });
-                })
+                }))
                 .build()
         };
 
@@ -927,35 +882,34 @@ impl ThemeViewState {
     // ── Right Pane Tab 2: Semantic Tokens & Scales ──────────────────────────
 
     fn build_tokens_tab(&self, doc: &ThemeDocument, resolved: &ThemeConfig) -> View {
-        let doc_surf = doc.clone();
-        let res_surf = resolved.clone();
-        let st_surf = self.clone();
-
-        let doc_int = doc.clone();
-        let res_int = resolved.clone();
-        let st_int = self.clone();
-
-        let st_sc = self.clone();
-        let st_ft = self.clone();
-
         vstack([
             disclosure_group(
                 "Surface & Ink Matrix",
                 &self.sec_surface_matrix,
-                move || st_surf.build_surface_matrix(&doc_surf, &res_surf),
+                clone!([self => st, doc, resolved], move || {
+                    st.build_surface_matrix(&doc, &resolved)
+                }),
             )
             .build(),
-            disclosure_group("Interactive & Semantic", &self.sec_interactive, move || {
-                st_int.build_interactive_tokens(&doc_int, &res_int)
-            })
+            disclosure_group(
+                "Interactive & Semantic",
+                &self.sec_interactive,
+                clone!([self => st, doc, resolved], move || {
+                    st.build_interactive_tokens(&doc, &resolved)
+                }),
+            )
             .build(),
-            disclosure_group("Radii & Spacing Scales", &self.sec_scales, move || {
-                st_sc.build_scale_tokens()
-            })
+            disclosure_group(
+                "Radii & Spacing Scales",
+                &self.sec_scales,
+                clone!([self => st], move || st.build_scale_tokens()),
+            )
             .build(),
-            disclosure_group("Focus Ring & Timing", &self.sec_focus_timing, move || {
-                st_ft.build_focus_timing_tokens()
-            })
+            disclosure_group(
+                "Focus Ring & Timing",
+                &self.sec_focus_timing,
+                clone!([self => st], move || st.build_focus_timing_tokens()),
+            )
             .build(),
         ])
         .gap(Space::Sm)
@@ -1122,24 +1076,19 @@ impl ThemeViewState {
 
         let swatch = color_swatch(&self.controls.role_swatches[role_idx])
             .label(role.label())
-            .on_change({
-                let st = self.clone();
-                move |color| {
-                    st.edit_doc(|d, _| d.set_color_override(role, color));
-                }
-            })
+            .on_change(clone!([self => st], move |color| {
+                st.edit_doc(|d, _| d.set_color_override(role, color));
+            }))
             .build();
 
         let mut items = vec![label_col];
         if !doc.palette.is_empty() {
             let pal_keys: Vec<String> = doc.palette.keys().cloned().collect();
-            let cur_ref = pal_ref.clone();
-            let st_pal = self.clone();
             items.push(
-                widgets::button(if cur_ref.is_some() { "$*" } else { "$" })
+                widgets::button(if pal_ref.is_some() { "$*" } else { "$" })
                     .key(format!("theme-palette-ref-{role_idx}"))
                     .variant(ButtonVariant::Ghost)
-                    .on_click(move || {
+                    .on_click(clone!([self => st, pal_ref => cur_ref], move || {
                         let next_key = match cur_ref.as_deref() {
                             None => pal_keys.first().cloned(),
                             Some(cur) => {
@@ -1150,30 +1099,26 @@ impl ThemeViewState {
                                 }
                             }
                         };
-                        st_pal.edit_doc(|d, _| match next_key.as_deref() {
+                        st.edit_doc(|d, _| match next_key.as_deref() {
                             Some(k) => d.set_color_palette_ref(role, k),
                             None => d.clear_color_override(role),
                         });
-                    })
+                    }))
                     .build(),
             );
         }
         items.push(swatch);
         if overridden {
-            let st_rst = self.clone();
             items.push(
                 widgets::button("\u{21BA}")
                     .variant(ButtonVariant::Ghost)
-                    .on_click(move || {
-                        st_rst.edit_doc(|d, _| d.clear_color_override(role));
-                    })
+                    .on_click(clone!([self => st], move || {
+                        st.edit_doc(|d, _| d.clear_color_override(role));
+                    }))
                     .build(),
             );
         }
 
-        let hl_enter = self.highlighted_role.clone();
-        let hl_leave = self.highlighted_role.clone();
-        let st_ctx = self.clone();
         hstack(items)
             .gap(Space::Xs)
             .padding_edges(Space::Px(2.0), Space::Xs, Space::Px(2.0), Space::Xs)
@@ -1185,22 +1130,22 @@ impl ThemeViewState {
                     s
                 }
             })
-            .on_mouse_enter(move |_| {
-                hl_enter.set(Some(role));
+            .on_mouse_enter(clone!([self.highlighted_role => hl], move |_| {
+                hl.set(Some(role));
                 lumina::EventResult::Propagate
-            })
-            .on_mouse_leave(move |_| {
-                if hl_leave.get_untracked() == Some(role) {
-                    hl_leave.set(None);
+            }))
+            .on_mouse_leave(clone!([self.highlighted_role => hl], move |_| {
+                if hl.get_untracked() == Some(role) {
+                    hl.set(None);
                 }
                 lumina::EventResult::Propagate
-            })
-            .on_context_menu(move |e: &PointerEvent| {
-                st_ctx.ctx_target.set(Some(ThemeCtxTarget::RoleToken(role)));
-                st_ctx.ctx_position.set((e.x, e.y));
-                st_ctx.ctx_visible.set(true);
+            }))
+            .on_context_menu(clone!([self => st], move |e: &PointerEvent| {
+                st.ctx_target.set(Some(ThemeCtxTarget::RoleToken(role)));
+                st.ctx_position.set((e.x, e.y));
+                st.ctx_visible.set(true);
                 EventResult::Consume
-            })
+            }))
     }
 
     fn build_scale_tokens(&self) -> View {
@@ -1209,14 +1154,19 @@ impl ThemeViewState {
                          field: &'static str,
                          state: &NumberInputState,
                          max: f32| {
-            slider_num_row(title, state, (0.0, max), NON_NEGATIVE, 1.0, 0, {
-                let st = self.clone();
-                move |v| {
+            slider_num_row(
+                title,
+                state,
+                (0.0, max),
+                NON_NEGATIVE,
+                1.0,
+                0,
+                clone!([self => st], move |v| {
                     st.edit_doc(|doc, _| {
                         doc.set_nested_field(section, field, serde_json::json!(v));
                     });
-                }
-            })
+                }),
+            )
         };
 
         vstack([
@@ -1250,14 +1200,11 @@ impl ThemeViewState {
             NON_NEGATIVE,
             0.5,
             1,
-            {
-                let st = self.clone();
-                move |v| {
-                    st.edit_doc(|doc, _| {
-                        doc.set_nested_field("focus_ring", "width", serde_json::json!(v));
-                    });
-                }
-            },
+            clone!([self => st], move |v| {
+                st.edit_doc(|doc, _| {
+                    doc.set_nested_field("focus_ring", "width", serde_json::json!(v));
+                });
+            }),
         );
         let fo = slider_num_row(
             "Focus Ring Offset",
@@ -1266,14 +1213,11 @@ impl ThemeViewState {
             NON_NEGATIVE,
             0.5,
             1,
-            {
-                let st = self.clone();
-                move |v| {
-                    st.edit_doc(|doc, _| {
-                        doc.set_nested_field("focus_ring", "offset", serde_json::json!(v));
-                    });
-                }
-            },
+            clone!([self => st], move |v| {
+                st.edit_doc(|doc, _| {
+                    doc.set_nested_field("focus_ring", "offset", serde_json::json!(v));
+                });
+            }),
         );
         let tf = slider_num_row(
             "Fast Timing (ms)",
@@ -1282,14 +1226,11 @@ impl ThemeViewState {
             NON_NEGATIVE,
             10.0,
             0,
-            {
-                let st = self.clone();
-                move |v| {
-                    st.edit_doc(|doc, _| {
-                        doc.set_nested_field("timing", "fast", serde_json::json!(v.round() as u64));
-                    });
-                }
-            },
+            clone!([self => st], move |v| {
+                st.edit_doc(|doc, _| {
+                    doc.set_nested_field("timing", "fast", serde_json::json!(v.round() as u64));
+                });
+            }),
         );
         let tn = slider_num_row(
             "Normal Timing (ms)",
@@ -1298,18 +1239,15 @@ impl ThemeViewState {
             NON_NEGATIVE,
             10.0,
             0,
-            {
-                let st = self.clone();
-                move |v| {
-                    st.edit_doc(|doc, _| {
-                        doc.set_nested_field(
-                            "timing",
-                            "normal",
-                            serde_json::json!(v.round() as u64),
-                        );
-                    });
-                }
-            },
+            clone!([self => st], move |v| {
+                st.edit_doc(|doc, _| {
+                    doc.set_nested_field(
+                        "timing",
+                        "normal",
+                        serde_json::json!(v.round() as u64),
+                    );
+                });
+            }),
         );
         let tt = slider_num_row(
             "Tooltip Delay (ms)",
@@ -1318,18 +1256,15 @@ impl ThemeViewState {
             NON_NEGATIVE,
             50.0,
             0,
-            {
-                let st = self.clone();
-                move |v| {
-                    st.edit_doc(|doc, _| {
-                        doc.set_nested_field(
-                            "timing",
-                            "tooltip_delay",
-                            serde_json::json!(v.round() as u64),
-                        );
-                    });
-                }
-            },
+            clone!([self => st], move |v| {
+                st.edit_doc(|doc, _| {
+                    doc.set_nested_field(
+                        "timing",
+                        "tooltip_delay",
+                        serde_json::json!(v.round() as u64),
+                    );
+                });
+            }),
         );
 
         vstack([fw, fo, divider().build(), tf, tn, tt])
@@ -1357,10 +1292,9 @@ impl ThemeViewState {
             "Widget Sub-Theme",
             &section_labels,
             &self.controls.widget_section,
-            {
-                let sig = self.selected_widget.clone();
-                move |idx| sig.set(WidgetSection::from_index(idx))
-            },
+            clone!([self.selected_widget => sig], move |idx| {
+                sig.set(WidgetSection::from_index(idx))
+            }),
         );
 
         let mut header_items = vec![
@@ -1377,22 +1311,22 @@ impl ThemeViewState {
             spacer().into(),
         ];
         if section_overrides > 0 {
-            let st_rst = self.clone();
             header_items.push(
                 widgets::button("Reset Section")
                     .variant(ButtonVariant::Ghost)
-                    .on_click(move || {
-                        st_rst.edit_doc(|d, _| d.clear_section_overrides(section));
-                    })
+                    .on_click(clone!([self => st], move || {
+                        st.edit_doc(|d, _| d.clear_section_overrides(section));
+                    }))
                     .build(),
             );
         }
         let section_header = hstack(header_items).gap(Space::Xs).build();
 
-        let filter_toggle = toggle_row("Modified only", &self.widgets_modified_only, {
-            let sig = self.widgets_modified_only.clone();
-            move |v| sig.set(v)
-        });
+        let filter_toggle = toggle_row(
+            "Modified only",
+            &self.widgets_modified_only,
+            clone!([self.widgets_modified_only => sig], move |v| sig.set(v)),
+        );
 
         let mut rows: Vec<View> = vec![picker, section_header, filter_toggle, divider().build()];
 
@@ -1408,10 +1342,8 @@ impl ThemeViewState {
                 "Optical Material ($materials)",
                 &mat_opt_refs,
                 &self.controls.widget_material,
-                {
-                    let st = self.clone();
-                    let names = mat_names.clone();
-                    let proj_mats = project.materials.clone();
+                clone!(
+                    [self => st, mat_names => names, project.materials => proj_mats],
                     move |idx| {
                         let chosen = if idx == 0 {
                             None
@@ -1420,22 +1352,21 @@ impl ThemeViewState {
                         };
                         st.edit_doc(|d, _| d.bind_widget_material(section, chosen, &proj_mats));
                     }
-                },
+                ),
             );
             rows.push(mat_picker);
 
             if let Some(bound) = bound_name {
-                let on_edit = self.on_edit_material.clone();
                 rows.push(
                     widgets::button(format!(
                         "Edit \u{201C}{bound}\u{201D} in Materials \u{2197}"
                     ))
                     .variant(ButtonVariant::Secondary)
-                    .on_click(move || {
+                    .on_click(clone!([self.on_edit_material => on_edit], move || {
                         if let Some(ref cb) = on_edit {
                             cb(&bound);
                         }
-                    })
+                    }))
                     .build(),
                 );
             } else if mat_names.is_empty() {
@@ -1499,23 +1430,19 @@ impl ThemeViewState {
 
                     let sw = color_swatch(swatch_state)
                         .label(spec.label)
-                        .on_change({
-                            let st = self.clone();
-                            move |c| {
-                                st.edit_doc(|d, _| d.set_widget_color(section, field, c));
-                            }
-                        })
+                        .on_change(clone!([self => st], move |c| {
+                            st.edit_doc(|d, _| d.set_widget_color(section, field, c));
+                        }))
                         .build();
 
                     let mut row_items = vec![lbl_col, sw];
                     if overridden {
-                        let st_rst = self.clone();
                         row_items.push(
                             widgets::button("\u{21BA}")
                                 .variant(ButtonVariant::Ghost)
-                                .on_click(move || {
-                                    st_rst.edit_doc(|d, _| d.clear_widget_field(section, field));
-                                })
+                                .on_click(clone!([self => st], move || {
+                                    st.edit_doc(|d, _| d.clear_widget_field(section, field));
+                                }))
                                 .build(),
                         );
                     }
@@ -1545,24 +1472,19 @@ impl ThemeViewState {
                         bounds,
                         step,
                         precision,
-                        {
-                            let st = self.clone();
-                            move |v| {
-                                st.edit_doc(|d, _| d.set_widget_f32(section, field, v));
-                            }
-                        },
+                        clone!([self => st], move |v| {
+                            st.edit_doc(|d, _| d.set_widget_f32(section, field, v));
+                        }),
                     );
                     if overridden {
-                        let st_rst = self.clone();
                         rows.push(
                             hstack([
                                 control.flex_fill(),
                                 widgets::button("\u{21BA}")
                                     .variant(ButtonVariant::Ghost)
-                                    .on_click(move || {
-                                        st_rst
-                                            .edit_doc(|d, _| d.clear_widget_field(section, field));
-                                    })
+                                    .on_click(clone!([self => st], move || {
+                                        st.edit_doc(|d, _| d.clear_widget_field(section, field));
+                                    }))
                                     .build(),
                             ])
                             .gap(Space::Xs)

@@ -11,7 +11,7 @@ use web_time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::FileDialog;
-use lumina::{Signal, Style, View};
+use lumina::{Signal, Style, View, clone};
 use lumina_ui::ScrollController;
 use lumina_ui::component;
 use lumina_ui::overlay::ToastLayerExt;
@@ -427,10 +427,8 @@ impl Workspace {
             assets_revision.clone(),
             file.clone(),
         )
-        .with_reveal_node({
-            let active_screen = active_screen.clone();
-            let selection = canvas.selection.clone();
-            let mode = mode.clone();
+        .with_reveal_node(clone!(
+            [active_screen, canvas.selection => selection, mode],
             move |screen_idx, node_id| {
                 active_screen.set(screen_idx);
                 selection.update(|s| {
@@ -441,16 +439,18 @@ impl Workspace {
                     mode.set(WorkspaceMode::Screens);
                 }
             }
-        });
+        ));
         #[cfg(not(target_arch = "wasm32"))]
-        let asset_sidebar = asset_sidebar.with_import_images({
-            let project = project.clone();
-            let active_screen = active_screen.clone();
-            let selection = canvas.selection.clone();
-            let undo = undo.clone();
-            let toasts = toasts.clone();
-            let file = file.clone();
-            let assets_revision = assets_revision.clone();
+        let asset_sidebar = asset_sidebar.with_import_images(clone!(
+            [
+                project,
+                active_screen,
+                canvas.selection => selection,
+                undo,
+                toasts,
+                file,
+                assets_revision,
+            ],
             move |paths| {
                 import_images_into_screen(
                     &project,
@@ -463,7 +463,7 @@ impl Workspace {
                     paths,
                 );
             }
-        });
+        ));
         let inspector = InspectorState::new(
             project.clone(),
             active_screen.clone(),
@@ -475,35 +475,26 @@ impl Workspace {
         .with_active_states(canvas.active_states.clone())
         .with_assets(assets.clone(), assets_revision.clone(), file.clone())
         .with_custom_widgets(custom_widgets.clone(), custom_widgets_revision.clone())
-        .with_open_icon_browser({
-            let left_bottom_tab = left_bottom_tab.clone();
-            let mode = mode.clone();
-            move || {
-                if mode.get_untracked() != WorkspaceMode::Screens {
-                    mode.set(WorkspaceMode::Screens);
-                }
-                left_bottom_tab.set(LeftBottomTab::Icons);
+        .with_open_icon_browser(clone!([left_bottom_tab, mode], move || {
+            if mode.get_untracked() != WorkspaceMode::Screens {
+                mode.set(WorkspaceMode::Screens);
             }
-        })
-        .with_edit_material({
-            let mv = materials_view.clone();
+            left_bottom_tab.set(LeftBottomTab::Icons);
+        }))
+        .with_edit_material(clone!(
+            [materials_view => mv],
             move |mat_ref, screen_idx, node_id| {
                 mv.open_for_ref(mat_ref, screen_idx, node_id);
             }
-        })
+        ))
         .with_active_artboard(canvas.active_artboard.clone())
-        .with_fit_canvas({
-            let canvas = canvas.clone();
-            move || canvas.zoom_to_fit()
-        })
-        .with_fit_content({
-            let canvas = canvas.clone();
-            move || canvas.fit_active_artboard_to_content()
-        });
-        let tree_panel = TreePanelState::new(canvas.clone()).with_on_inspect_responsive({
-            let inspector = inspector.clone();
-            move |class| inspector.inspect_responsive_class(class)
-        });
+        .with_fit_canvas(clone!([canvas], move || canvas.zoom_to_fit()))
+        .with_fit_content(clone!([canvas], move || {
+            canvas.fit_active_artboard_to_content()
+        }));
+        let tree_panel = TreePanelState::new(canvas.clone())
+            .with_on_inspect_responsive(clone!([inspector], move |class| inspector
+                .inspect_responsive_class(class)));
         let app_theme = widgets::SelectState::new(Some(project.get_untracked().app_theme.index()));
         let app_theme_idx = app_theme.selected_signal();
         let theme_view = ThemeViewState::new(
@@ -516,16 +507,13 @@ impl Workspace {
             prefs.shared_settings(),
             prefs.settings_revision(),
         )
-        .with_edit_material({
-            let mv = materials_view.clone();
-            move |mat_name| {
-                mv.open_for_ref(
-                    &crate::description::MaterialRef::Named(mat_name.to_string()),
-                    0,
-                    "",
-                );
-            }
-        });
+        .with_edit_material(clone!([materials_view => mv], move |mat_name| {
+            mv.open_for_ref(
+                &crate::description::MaterialRef::Named(mat_name.to_string()),
+                0,
+                "",
+            );
+        }));
         let token_store = crate::tokens::ReactiveTokenStore::new(
             &project.get_untracked(),
             theme_view.active_pole.get_untracked(),
@@ -540,11 +528,8 @@ impl Workspace {
             toasts.clone(),
             token_store.clone(),
         )
-        .with_reveal_node({
-            let active_screen = active_screen.clone();
-            let selection = canvas.selection.clone();
-            let canvas_zoom = canvas.clone();
-            let mode = mode.clone();
+        .with_reveal_node(clone!(
+            [active_screen, canvas.selection => selection, canvas => canvas_zoom, mode],
             move |screen_idx, node_id| {
                 active_screen.set(screen_idx);
                 selection.update(|s| {
@@ -556,21 +541,15 @@ impl Workspace {
                 }
                 canvas_zoom.zoom_to_selection();
             }
-        })
-        .with_open_theme({
-            let mode = mode.clone();
-            move || mode.set(WorkspaceMode::Theme)
-        })
-        .with_open_material({
-            let mv = materials_view.clone();
-            move |mat_name| {
-                mv.open_for_ref(
-                    &crate::description::MaterialRef::Named(mat_name.to_string()),
-                    0,
-                    "",
-                );
-            }
-        });
+        ))
+        .with_open_theme(clone!([mode], move || mode.set(WorkspaceMode::Theme)))
+        .with_open_material(clone!([materials_view => mv], move |mat_name| {
+            mv.open_for_ref(
+                &crate::description::MaterialRef::Named(mat_name.to_string()),
+                0,
+                "",
+            );
+        }));
         let canvas = canvas
             .with_preview_pole(theme_view.active_pole.clone())
             .with_highlighted_token(token_store.highlighted_token.clone());
@@ -586,10 +565,12 @@ impl Workspace {
         .with_badges_toggle(
             canvas.lint_badges_visible.clone(),
             keyboard_directory.actions.clone(),
-            {
-                let badges_sig = canvas.lint_badges_visible.clone();
-                let shared_settings = prefs.shared_settings();
-                let settings_rev = prefs.settings_revision();
+            clone!(
+                [
+                    canvas.lint_badges_visible => badges_sig,
+                    prefs.shared_settings() => shared_settings,
+                    prefs.settings_revision() => settings_rev,
+                ],
                 move || {
                     let next = !badges_sig.get_untracked();
                     badges_sig.set(next);
@@ -602,14 +583,10 @@ impl Workspace {
                     }
                     settings_rev.update(|r| *r = r.wrapping_add(1));
                 }
-            },
+            ),
         )
-        .with_on_reveal({
-            let project = project.clone();
-            let active_screen = active_screen.clone();
-            let canvas = canvas.clone();
-            let mode = mode.clone();
-            let theme_view = theme_view.clone();
+        .with_on_reveal(clone!(
+            [project, active_screen, canvas, mode, theme_view],
             move |target| match target {
                 crate::design_lint::LintTarget::Node {
                     screen_idx,
@@ -658,21 +635,17 @@ impl Workspace {
                     }
                 }
             }
-        });
+        ));
         let a11y_report_dialog = crate::a11y_report_dialog::A11yReportDialogState::new();
-        let lint_panel = lint_panel.with_on_open_audit_report({
-            let dlg = a11y_report_dialog.clone();
+        let lint_panel = lint_panel.with_on_open_audit_report(clone!(
+            [a11y_report_dialog => dlg],
             move || dlg.open()
-        });
+        ));
         let canvas = canvas
-            .with_on_lint_badge_click({
-                let lp = lint_panel.clone();
-                move |node_id| lp.open_for_node(node_id)
-            })
-            .with_on_open_audit_report({
-                let dlg = a11y_report_dialog.clone();
-                move || dlg.open()
-            });
+            .with_on_lint_badge_click(clone!([lint_panel => lp], move |node_id| {
+                lp.open_for_node(node_id)
+            }))
+            .with_on_open_audit_report(clone!([a11y_report_dialog => dlg], move || dlg.open()));
         Self {
             project,
             active_screen,
@@ -1442,24 +1415,24 @@ impl Workspace {
         // interactive preview stage and minimal HUD; exiting restores the exact
         // prior workspace mode, selection, and canvas pan/zoom.
         if self.preview.active.get() {
-            return component("live_preview", {
-                let preview = self.preview.clone();
-                move || preview.build()
-            });
+            return component(
+                "live_preview",
+                clone!([self.preview => preview], move || preview.build()),
+            );
         }
 
         let mut children = Vec::with_capacity(10);
 
         // ── Menu bar (reactive component so Edit/View enabled states stay live)
-        children.push(component("menu_bar", {
-            let ws = self.clone();
-            move || ws.build_menu_bar()
-        }));
+        children.push(component(
+            "menu_bar",
+            clone!([self => ws], move || ws.build_menu_bar()),
+        ));
 
         // ── Toolbar ──────────────────────────────────────────────────────
-        children.push(component("toolbar", {
-            let ws = self.clone();
-            move || {
+        children.push(component(
+            "toolbar",
+            clone!([self => ws], move || {
                 // Track selection, project, workspace mode, and Live Connect
                 // state so toolbar items stay live across all modes.
                 let _ = ws.canvas.selection.get();
@@ -1471,8 +1444,8 @@ impl Workspace {
                     let _ = ws.live_connect.view_active.get();
                 }
                 ws.build_toolbar()
-            }
-        }));
+            }),
+        ));
 
         #[cfg(not(target_arch = "wasm32"))]
         let live_active = self.live_connect.view_active.get();
@@ -1497,124 +1470,101 @@ impl Workspace {
             match self.mode.get() {
                 WorkspaceMode::Screens => self.build_main_area(),
                 WorkspaceMode::Flow => {
-                    let actions =
-                        FlowActions {
-                            edit_screen: {
-                                let ws = self.clone();
-                                Rc::new(move |idx: usize| {
-                                    ws.active_screen.set(idx);
-                                    ws.canvas.selection.update(|s| s.clear());
-                                    ws.switch_mode(WorkspaceMode::Screens);
-                                })
-                            },
-                            jump_to_widget: {
-                                let ws = self.clone();
-                                Rc::new(move |idx: usize, node_id: String| {
-                                    ws.active_screen.set(idx);
-                                    ws.canvas.selection.update(|s| {
-                                        s.clear();
-                                        s.insert(node_id.clone());
-                                    });
-                                    ws.switch_mode(WorkspaceMode::Screens);
-                                })
-                            },
-                            add_screen: {
-                                let ws = self.clone();
-                                Rc::new(move || ws.add_screen())
-                            },
-                            add_screen_at: {
-                                let ws = self.clone();
-                                Rc::new(move |pos: [f32; 2]| ws.add_screen_at(Some(pos)))
-                            },
-                            duplicate_screen: {
-                                let ws = self.clone();
-                                Rc::new(move |idx: usize| ws.duplicate_screen(idx))
-                            },
-                            delete_screen: {
-                                let ws = self.clone();
-                                Rc::new(move |idx: usize| ws.delete_screen(idx))
-                            },
-                            set_start_screen: {
-                                let ws = self.clone();
-                                Rc::new(move |idx: usize| ws.set_start_screen(idx))
-                            },
-                            preview_screen: {
-                                let preview = self.preview.clone();
-                                Rc::new(move |idx: usize| preview.open_at(Some(idx)))
-                            },
-                            preview_edge: {
-                                let preview = self.preview.clone();
-                                Rc::new(
+                    let actions = FlowActions {
+                        edit_screen: Rc::new(clone!([self => ws], move |idx: usize| {
+                            ws.active_screen.set(idx);
+                            ws.canvas.selection.update(|s| s.clear());
+                            ws.switch_mode(WorkspaceMode::Screens);
+                        })),
+                        jump_to_widget: Rc::new(clone!(
+                            [self => ws],
+                            move |idx: usize, node_id: String| {
+                                ws.active_screen.set(idx);
+                                ws.canvas.selection.update(|s| {
+                                    s.clear();
+                                    s.insert(node_id.clone());
+                                });
+                                ws.switch_mode(WorkspaceMode::Screens);
+                            }
+                        )),
+                        add_screen: Rc::new(clone!([self => ws], move || ws.add_screen())),
+                        add_screen_at: Rc::new(clone!([self => ws], move |pos: [f32; 2]| {
+                            ws.add_screen_at(Some(pos))
+                        })),
+                        duplicate_screen: Rc::new(clone!([self => ws], move |idx: usize| {
+                            ws.duplicate_screen(idx)
+                        })),
+                        delete_screen: Rc::new(clone!([self => ws], move |idx: usize| {
+                            ws.delete_screen(idx)
+                        })),
+                        set_start_screen: Rc::new(clone!([self => ws], move |idx: usize| {
+                            ws.set_start_screen(idx)
+                        })),
+                        preview_screen: Rc::new(clone!(
+                            [self.preview => preview],
+                            move |idx: usize| preview.open_at(Some(idx))
+                        )),
+                        preview_edge: Rc::new(clone!(
+                            [self.preview => preview],
                             move |src: usize, dst: usize, mode: NavMode, tr: NavTransitionKind| {
                                 preview.open_edge_preview(src, dst, mode, tr);
-                            },
-                        )
-                            },
-                        };
-                    component("flow_view", {
-                        let fv = self.flow_view.clone();
-                        move || fv.build(&actions)
-                    })
+                            }
+                        )),
+                    };
+                    component(
+                        "flow_view",
+                        clone!([self.flow_view => fv], move || fv.build(&actions)),
+                    )
                 }
-                WorkspaceMode::Theme => component("theme_view", {
-                    let tv = self.theme_view.clone();
-                    move || tv.build()
-                }),
-                WorkspaceMode::Materials => component("materials_view", {
-                    let mv = self.materials_view.clone();
-                    move || mv.build()
-                }),
+                WorkspaceMode::Theme => component(
+                    "theme_view",
+                    clone!([self.theme_view => tv], move || tv.build()),
+                ),
+                WorkspaceMode::Materials => component(
+                    "materials_view",
+                    clone!([self.materials_view => mv], move || mv.build()),
+                ),
                 WorkspaceMode::Distribute => {
                     let actions = crate::ship::DistributeActions {
                         #[cfg(not(target_arch = "wasm32"))]
-                        remember_export_dir: {
-                            let ws = self.clone();
-                            Rc::new(move |dir: &str| {
-                                let slug = crate::export::crate_slug(
-                                    &ws.project.get_untracked().metadata.name,
-                                );
-                                let lumina_path = std::path::Path::new(dir)
-                                    .join(format!("{slug}.{FILE_EXTENSION}"));
-                                // Co-locate `<slug>.lumina` when shipping an unsaved
-                                // project into a folder that doesn't already have one.
-                                let save_in_dir = !lumina_path.exists();
-                                ws.complete_export(dir, save_in_dir);
-                            })
-                        },
+                        remember_export_dir: Rc::new(clone!([self => ws], move |dir: &str| {
+                            let slug = crate::export::crate_slug(
+                                &ws.project.get_untracked().metadata.name,
+                            );
+                            let lumina_path = std::path::Path::new(dir)
+                                .join(format!("{slug}.{FILE_EXTENSION}"));
+                            // Co-locate `<slug>.lumina` when shipping an unsaved
+                            // project into a folder that doesn't already have one.
+                            let save_in_dir = !lumina_path.exists();
+                            ws.complete_export(dir, save_in_dir);
+                        })),
                         #[cfg(not(target_arch = "wasm32"))]
-                        resolve_export_dir: {
-                            let ws = self.clone();
-                            Rc::new(move || ws.resolve_export_directory_string())
-                        },
+                        resolve_export_dir: Rc::new(clone!([self => ws], move || {
+                            ws.resolve_export_directory_string()
+                        })),
                         #[cfg(not(target_arch = "wasm32"))]
-                        project_dir: {
-                            let file = self.file.clone();
-                            Rc::new(move || {
-                                file.borrow()
-                                    .path
-                                    .as_deref()
-                                    .and_then(|p| p.parent())
-                                    .map(|p| p.to_path_buf())
-                            })
-                        },
+                        project_dir: Rc::new(clone!([self.file => file], move || {
+                            file.borrow()
+                                .path
+                                .as_deref()
+                                .and_then(|p| p.parent())
+                                .map(|p| p.to_path_buf())
+                        })),
                         #[cfg(target_arch = "wasm32")]
-                        open_export: {
-                            let ws = self.clone();
-                            Rc::new(move || ws.open_export())
-                        },
+                        open_export: Rc::new(clone!([self => ws], move || ws.open_export())),
                     };
-                    component("distribute_view", {
-                        let dv = self.distribute_view.clone();
-                        move || dv.build(&actions)
-                    })
+                    component(
+                        "distribute_view",
+                        clone!([self.distribute_view => dv], move || dv.build(&actions)),
+                    )
                 }
             }
         };
 
-        let lint_drawer = component("lint_panel", {
-            let lp = self.lint_panel.clone();
-            move || lp.build()
-        });
+        let lint_drawer = component(
+            "lint_panel",
+            clone!([self.lint_panel => lp], move || lp.build()),
+        );
         let lint_open = !live_active && self.lint_panel.open.get();
         children.push(
             split_view(mode_body, lint_drawer)
@@ -1629,23 +1579,23 @@ impl Workspace {
         );
 
         // ── Status bar ──────────────────────────────────────────────────
-        children.push(component("status_bar", {
-            let ws = self.clone();
-            move || {
+        children.push(component(
+            "status_bar",
+            clone!([self => ws], move || {
                 #[cfg(feature = "profiler")]
                 let start = Instant::now();
                 let v = ws.build_status_bar();
                 #[cfg(feature = "profiler")]
                 lumina_ui::record_build_phase("workspace:status_bar", start.elapsed());
                 v
-            }
-        }));
+            }),
+        ));
 
         // Search palette floats above the canvas when Cmd+F is active.
-        children.push(component("search", {
-            let ws = self.clone();
-            move || ws.build_search_palette()
-        }));
+        children.push(component(
+            "search",
+            clone!([self => ws], move || ws.build_search_palette()),
+        ));
 
         // Preferences modal (headless — controlled by signal)
         children.push(self.prefs.build());
@@ -1677,24 +1627,23 @@ impl Workspace {
             &self.canvas.last_design_bounds,
             &self.canvas.layout_bounds_revision,
             &self.toasts,
-            Some(Rc::new({
-                let ws = self.clone();
-                move |screen_idx, node_id| {
-                    ws.switch_mode(WorkspaceMode::Screens);
-                    ws.active_screen.set(screen_idx);
-                    let mut set = std::collections::HashSet::new();
-                    set.insert(node_id.to_string());
-                    ws.canvas.selection.set(set);
-                    ws.canvas.zoom_to_selection();
-                }
-            })),
+            Some(Rc::new(clone!([self => ws], move |screen_idx, node_id| {
+                ws.switch_mode(WorkspaceMode::Screens);
+                ws.active_screen.set(screen_idx);
+                let mut set = std::collections::HashSet::new();
+                set.insert(node_id.to_string());
+                ws.canvas.selection.set(set);
+                ws.canvas.zoom_to_selection();
+            }))),
         ));
 
         // Broken asset re-link modal (§2.3)
-        children.push(component("relink_asset_modal", {
-            let sidebar = self.asset_sidebar.clone();
-            move || sidebar.build_relink_modal()
-        }));
+        children.push(component(
+            "relink_asset_modal",
+            clone!([self.asset_sidebar => sidebar], move || {
+                sidebar.build_relink_modal()
+            }),
+        ));
 
         // Live Connect modal (§5, desktop-only)
         #[cfg(not(target_arch = "wasm32"))]

@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use lumina::Signal;
+use lumina::{Signal, clone};
 use lumina_devtools::{
     InspectorCommand, LiveProperty, LivePropertyField, LiveStyleSnapshot, ProtocolMessage,
     WidgetSnapshot,
@@ -261,12 +261,11 @@ impl LiveConnectState {
         rt.main_sender = Some(sender);
         drop(rt);
 
-        let state = self.clone();
-        MAIN_THREAD_DRAIN.with(|slot| {
+        MAIN_THREAD_DRAIN.with(clone!([self => state], move |slot| {
             *slot.borrow_mut() = Some(Box::new(move || {
                 state.poll_events();
             }));
-        });
+        }));
     }
 
     /// Opens the Live Connect modal dialog.
@@ -337,20 +336,21 @@ impl LiveConnectState {
             address: url.clone(),
         });
 
-        let events = Arc::clone(&self.events);
-        let thread_url = url.clone();
         let spawn_result = thread::Builder::new()
             .name("lumina-builder-live-connect".into())
-            .spawn(move || {
-                run_ws_client(
-                    session_id,
-                    thread_url,
-                    cmd_rx,
-                    stop_flag,
-                    events,
-                    main_sender,
-                );
-            });
+            .spawn(clone!(
+                [self.events => events, url => thread_url],
+                move || {
+                    run_ws_client(
+                        session_id,
+                        thread_url,
+                        cmd_rx,
+                        stop_flag,
+                        events,
+                        main_sender,
+                    );
+                }
+            ));
 
         if let Err(err) = spawn_result {
             self.status.set(ConnectionStatus::Error {

@@ -1,6 +1,6 @@
 //! Left pane of the Theme Editor: active theme header, appearance mode, and built-in theme bases.
 
-use lumina::{EventResult, FontWeight, PointerEvent, Radius, Space, Style, View};
+use lumina::{EventResult, FontWeight, PointerEvent, Radius, Space, Style, View, clone};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
@@ -46,20 +46,17 @@ impl ThemeViewState {
 
         // Header bar
         #[cfg(not(target_arch = "wasm32"))]
-        let header_children: Vec<View> = {
-            let st = self.clone();
-            vec![
-                label("Theme")
-                    .typography(theme.text_style(TextTier::Subheading))
-                    .color(tc.text)
-                    .build(),
-                spacer().into(),
-                widgets::button("Import\u{2026}")
-                    .variant(ButtonVariant::Secondary)
-                    .on_click(move || st.import_file())
-                    .build(),
-            ]
-        };
+        let header_children: Vec<View> = vec![
+            label("Theme")
+                .typography(theme.text_style(TextTier::Subheading))
+                .color(tc.text)
+                .build(),
+            spacer().into(),
+            widgets::button("Import\u{2026}")
+                .variant(ButtonVariant::Secondary)
+                .on_click(clone!([self => st], move || st.import_file()))
+                .build(),
+        ];
         #[cfg(target_arch = "wasm32")]
         let header_children: Vec<View> = vec![
             label("Theme")
@@ -78,7 +75,6 @@ impl ThemeViewState {
         // App Appearance Card (explicit Single vs Follow OS mode for both built-in and custom)
         let mode_pill = |lbl: &str, mode: AppearanceMode| -> View {
             let on = project.appearance_mode == mode;
-            let st = self.clone();
             interactive_surface(
                 label(lbl)
                     .caption()
@@ -99,7 +95,7 @@ impl ThemeViewState {
             .background(if on { tc.primary } else { tc.surface })
             .border(1.0, if on { tc.primary } else { tc.border })
             .label(format!("App appearance: {lbl}"))
-            .on_click(move || st.set_appearance_mode(mode))
+            .on_click(clone!([self => st], move || st.set_appearance_mode(mode)))
             .build()
             .with_style(|s| s.flex_grow(1.0).center())
         };
@@ -127,7 +123,6 @@ impl ThemeViewState {
         if is_paired {
             let pole_pill = |lbl: &str, pole: ThemePole| -> View {
                 let on = active_pole == pole;
-                let st = self.clone();
                 interactive_surface(
                     label(lbl)
                         .caption()
@@ -144,10 +139,10 @@ impl ThemeViewState {
                 .background(if on { tc.selection } else { tc.surface })
                 .border(1.0, if on { tc.primary } else { tc.border })
                 .label(format!("Edit {lbl} pole"))
-                .on_click(move || {
+                .on_click(clone!([self => st], move || {
                     st.active_pole.set(pole);
                     st.refresh_chrome_preview();
-                })
+                }))
                 .build()
                 .with_style(|s| s.flex_grow(1.0).center())
             };
@@ -204,16 +199,15 @@ impl ThemeViewState {
         ];
 
         if is_custom {
-            let st_name = self.clone();
             active_rows.push(
                 text_input(&self.controls.theme_name)
                     .placeholder("Theme name")
-                    .on_change(move |text| {
+                    .on_change(clone!([self => st], move |text| {
                         let trimmed = text.trim().to_string();
                         if !trimmed.is_empty() {
-                            st_name.edit_doc(|d, _| d.name = trimmed);
+                            st.edit_doc(|d, _| d.name = trimmed);
                         }
-                    })
+                    }))
                     .build()
                     .fill_width(),
             );
@@ -222,18 +216,17 @@ impl ThemeViewState {
                 ThemeFileFormat::Toml => "Format: TOML",
                 ThemeFileFormat::Json => "Format: JSON",
             };
-            let st_fmt = self.clone();
             let fmt_btn = widgets::button(fmt_label)
                 .key("theme-format-toggle")
                 .variant(ButtonVariant::Ghost)
-                .on_click(move || {
-                    st_fmt.edit_doc(|d, _| {
+                .on_click(clone!([self => st], move || {
+                    st.edit_doc(|d, _| {
                         d.format = match d.format {
                             ThemeFileFormat::Toml => ThemeFileFormat::Json,
                             ThemeFileFormat::Json => ThemeFileFormat::Toml,
                         };
                     });
-                })
+                }))
                 .build();
 
             let meta_row = hstack([label(format!(
@@ -251,11 +244,10 @@ impl ThemeViewState {
 
             let mut action_btns: Vec<View> = vec![fmt_btn];
             if override_count > 0 {
-                let st_reset = self.clone();
                 action_btns.push(
                     widgets::button("Reset")
                         .variant(ButtonVariant::Secondary)
-                        .on_click(move || st_reset.reset_overrides())
+                        .on_click(clone!([self => st], move || st.reset_overrides()))
                         .build(),
                 );
             }
@@ -267,7 +259,6 @@ impl ThemeViewState {
                     .caption()
                     .build(),
             );
-            let st_fork = self.clone();
             let fork_label = if project.custom_theme.is_some() {
                 "Switch to Custom Theme"
             } else {
@@ -277,7 +268,7 @@ impl ThemeViewState {
                 widgets::button(fork_label)
                     .key("theme-fork-custom")
                     .variant(ButtonVariant::Secondary)
-                    .on_click(move || st_fork.fork_active_to_custom())
+                    .on_click(clone!([self => st], move || st.fork_active_to_custom()))
                     .build(),
             );
         }
@@ -346,10 +337,6 @@ impl ThemeViewState {
                 tc.text_secondary
             };
 
-            let st_pick = self.clone();
-            let st_ctx = self.clone();
-            let slug_owned = slug.to_string();
-            let slug_ctx = slug.to_string();
             let row = interactive_surface(
                 hstack([
                     hstack(dots).gap(Space::Px(2.0)).build().no_shrink(),
@@ -372,23 +359,22 @@ impl ThemeViewState {
             .selected(is_active)
             .padding_vh(Space::Xs, Space::Sm)
             .label(format!("Select {} theme", builtin_display_name(slug)))
-            .on_click(move || {
+            .on_click(clone!([self => st], move || {
                 if is_custom {
-                    st_pick.edit_doc(|d, _| d.base = slug_owned.clone());
+                    st.edit_doc(|d, _| d.base = slug.to_string());
                 } else {
-                    st_pick.select_builtin(&slug_owned);
+                    st.select_builtin(slug);
                 }
-            })
+            }))
             .build()
             .fill_width()
-            .on_context_menu(move |e: &PointerEvent| {
-                st_ctx
-                    .ctx_target
-                    .set(Some(ThemeCtxTarget::BuiltinBase(slug_ctx.clone())));
-                st_ctx.ctx_position.set((e.x, e.y));
-                st_ctx.ctx_visible.set(true);
+            .on_context_menu(clone!([self => st], move |e: &PointerEvent| {
+                st.ctx_target
+                    .set(Some(ThemeCtxTarget::BuiltinBase(slug.to_string())));
+                st.ctx_position.set((e.x, e.y));
+                st.ctx_visible.set(true);
                 EventResult::Consume
-            });
+            }));
 
             items.push(
                 View::new()
@@ -416,21 +402,14 @@ impl ThemeViewState {
             .take(self.controls.palette_swatches.len())
             .enumerate()
         {
-            let name_edit = pal_name.clone();
-            let name_del = pal_name.clone();
-            let name_ctx = pal_name.clone();
-            let st_edit = self.clone();
-            let st_del = self.clone();
-            let st_ctx = self.clone();
             let pal_row = hstack([
                 color_swatch(&self.controls.palette_swatches[i])
                     .label(format!("${pal_name}"))
-                    .on_change(move |c| {
-                        let k = name_edit.clone();
-                        st_edit.edit_doc(|d, _| {
+                    .on_change(clone!([self => st, pal_name => k], move |c| {
+                        st.edit_doc(|d, _| {
                             d.set_palette_entry(&k, c);
                         });
-                    })
+                    }))
                     .build(),
                 vstack([
                     label(format!("${pal_name}"))
@@ -448,51 +427,43 @@ impl ThemeViewState {
                 .flex_fill(),
                 widgets::icon_button(
                     lumina_ui::WidgetIcons::builtin().close,
-                    format!("Remove palette entry {name_del}"),
+                    format!("Remove palette entry {pal_name}"),
                 )
                 .size(12.0)
                 .color(tc.text_secondary)
-                .on_click(move || {
-                    let k = name_del.clone();
-                    st_del.edit_doc(|d, _| d.remove_palette_entry(&k));
-                })
+                .on_click(clone!([self => st, pal_name => k], move || {
+                    st.edit_doc(|d, _| d.remove_palette_entry(&k));
+                }))
                 .build(),
             ])
             .gap(Space::Xs)
             .padding_edges(Space::Px(2.0), Space::Sm, Space::Px(2.0), Space::Sm)
             .build()
-            .on_context_menu(move |e: &PointerEvent| {
-                st_ctx
-                    .ctx_target
-                    .set(Some(ThemeCtxTarget::PaletteEntry(name_ctx.clone())));
-                st_ctx.ctx_position.set((e.x, e.y));
-                st_ctx.ctx_visible.set(true);
+            .on_context_menu(clone!([self => st, pal_name], move |e: &PointerEvent| {
+                st.ctx_target
+                    .set(Some(ThemeCtxTarget::PaletteEntry(pal_name.clone())));
+                st.ctx_position.set((e.x, e.y));
+                st.ctx_visible.set(true);
                 EventResult::Consume
-            });
+            }));
             items.push(pal_row);
         }
 
         // Add new $palette entry row (Enter or "+" adds the swatch)
-        let add_palette_entry = {
-            let st = self.clone();
-            move || {
-                let raw = st.controls.new_palette_name.get_untracked();
-                let col = st.controls.new_palette_swatch.color();
-                if !raw.trim().is_empty() {
-                    st.edit_doc(|d, _| {
-                        d.set_palette_entry(&raw, col);
-                    });
-                    st.controls.new_palette_name.set("");
-                }
+        let add_palette_entry = clone!([self => st], move || {
+            let raw = st.controls.new_palette_name.get_untracked();
+            let col = st.controls.new_palette_swatch.color();
+            if !raw.trim().is_empty() {
+                st.edit_doc(|d, _| {
+                    d.set_palette_entry(&raw, col);
+                });
+                st.controls.new_palette_name.set("");
             }
-        };
+        });
         let add_pal_row = hstack([
             text_input(&self.controls.new_palette_name)
                 .placeholder("brand_gold")
-                .on_submit({
-                    let add = add_palette_entry.clone();
-                    move |_| add()
-                })
+                .on_submit(clone!([add_palette_entry => add], move |_| add()))
                 .build()
                 .flex_fill(),
             color_swatch(&self.controls.new_palette_swatch)
@@ -526,8 +497,6 @@ impl ThemeViewState {
                     .with_style(|s| s.padding_edges(Space::Sm, Space::Md, Space::Xs, Space::Md)),
             );
             for (sec, mat_name) in linked_slots {
-                let mat_click = mat_name.clone();
-                let on_edit = self.on_edit_material.clone();
                 let mat_row = hstack([
                     label(format!("{} \u{2192} ${mat_name}", sec.label()))
                         .tier(TextTier::Caption)
@@ -536,11 +505,11 @@ impl ThemeViewState {
                         .flex_fill(),
                     widgets::button("\u{2197}")
                         .variant(ButtonVariant::Ghost)
-                        .on_click(move || {
+                        .on_click(clone!([self.on_edit_material => on_edit], move || {
                             if let Some(ref cb) = on_edit {
-                                cb(&mat_click);
+                                cb(&mat_name);
                             }
-                        })
+                        }))
                         .build(),
                 ])
                 .gap(Space::Xs)

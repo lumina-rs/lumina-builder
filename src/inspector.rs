@@ -11,7 +11,7 @@ use std::rc::Rc;
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
-use lumina::{Color, FontWeight, Role, Signal, View};
+use lumina::{Color, FontWeight, Role, Signal, View, clone};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextTier};
@@ -866,9 +866,7 @@ impl InspectorState {
         if let Some((enc_owner, enc_state)) = enclosing_state
             && state_root_owner.is_none()
         {
-            let enc_owner_id = enc_owner.id.0.clone();
             let enc_owner_name = enc_owner.display_name().to_string();
-            let insp = self.clone();
             let (enc_bg, enc_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.10);
             let enc_border = enc_fg.with_alpha(0.45);
             sections.push(
@@ -886,7 +884,10 @@ impl InspectorState {
                     button("Default")
                         .variant(UiButtonVariant::Ghost)
                         .theme(&*theme)
-                        .on_click(move || insp.select_node_state(&enc_owner_id, None))
+                        .on_click(clone!(
+                            [self => insp, enc_owner.id.0 => enc_owner_id],
+                            move || insp.select_node_state(&enc_owner_id, None)
+                        ))
                         .build(),
                 ])
                 .gap(Space::Xs)
@@ -1119,37 +1120,36 @@ impl InspectorState {
 
     /// Attaches the confirmation modal shown when removing a modified state variant (§1.16).
     fn attach_delete_state_modal(&self, view: View) -> View {
-        let pending = self.pending_delete_state.clone();
-        let visible = self.delete_state_modal_visible.clone();
-        let insp = self.clone();
-        view.modal(&self.delete_state_modal_visible, move || {
-            let Some((owner_id, state_name)) = pending.get_untracked() else {
-                return View::new();
-            };
-            let msg = format!(
-                "State `{state_name}` has been modified from the default subtree. Remove it and discard its widgets?"
-            );
-            let insp_confirm = insp.clone();
-            let pending_confirm = pending.clone();
-            let vis_confirm = visible.clone();
-            let owner_confirm = owner_id.clone();
-            let state_confirm = state_name.clone();
-            let pending_cancel = pending.clone();
-            let vis_cancel = visible.clone();
-            confirm_dialog("Remove State", &msg)
-                .danger(true)
-                .confirm_label("Remove")
-                .on_confirm(move || {
-                    insp_confirm.remove_node_state(&owner_confirm, &state_confirm);
-                    pending_confirm.set(None);
-                    vis_confirm.set(false);
-                })
-                .on_cancel(move || {
-                    pending_cancel.set(None);
-                    vis_cancel.set(false);
-                })
-                .build()
-        })
+        view.modal(
+            &self.delete_state_modal_visible,
+            clone!(
+                [self.pending_delete_state => pending, self.delete_state_modal_visible => visible, self => insp],
+                move || {
+                    let Some((owner_id, state_name)) = pending.get_untracked() else {
+                        return View::new();
+                    };
+                    let msg = format!(
+                        "State `{state_name}` has been modified from the default subtree. Remove it and discard its widgets?"
+                    );
+                    confirm_dialog("Remove State", &msg)
+                        .danger(true)
+                        .confirm_label("Remove")
+                        .on_confirm(clone!(
+                            [insp, pending, visible, owner_id, state_name],
+                            move || {
+                                insp.remove_node_state(&owner_id, &state_name);
+                                pending.set(None);
+                                visible.set(false);
+                            }
+                        ))
+                        .on_cancel(clone!([pending, visible], move || {
+                            pending.set(None);
+                            visible.set(false);
+                        }))
+                        .build()
+                }
+            ),
+        )
     }
 }
 

@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use lumina::{
     AlignItems, CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Signal, Style,
-    StyleOverride, View,
+    StyleOverride, View, clone,
 };
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::overlay::Tooltip;
@@ -415,38 +415,34 @@ impl PaletteState {
 
         let search_input = text_input(&self.search)
             .placeholder("Search widgets\u{2026}")
-            .on_submit({
-                let project = self.project.clone();
-                let active_screen = self.active_screen.clone();
-                let sel = self.selection.clone();
-                let undo = self.undo.clone();
-                let toasts = self.toasts.clone();
-                let search = self.search.clone();
-                move |_| {
-                    if let Some(name) = top_match_name {
-                        add_widget_to_project(&project, &active_screen, &sel, &undo, &toasts, name);
-                        search.set("");
-                    }
+            .on_submit(clone!([self => pal], move |_| {
+                if let Some(name) = top_match_name {
+                    add_widget_to_project(
+                        &pal.project,
+                        &pal.active_screen,
+                        &pal.selection,
+                        &pal.undo,
+                        &pal.toasts,
+                        name,
+                    );
+                    pal.search.set("");
                 }
-            })
+            }))
             .build()
-            .on_key_down({
-                let search = self.search.clone();
-                move |evt| {
-                    if matches!(
-                        evt,
-                        KeyEvent::Down {
-                            key: Key::Escape,
-                            ..
-                        }
-                    ) && !search.get_untracked().is_empty()
-                    {
-                        search.set("");
-                        return EventResult::Consume;
+            .on_key_down(clone!([self.search => search], move |evt| {
+                if matches!(
+                    evt,
+                    KeyEvent::Down {
+                        key: Key::Escape,
+                        ..
                     }
-                    EventResult::Propagate
+                ) && !search.get_untracked().is_empty()
+                {
+                    search.set("");
+                    return EventResult::Consume;
                 }
-            })
+                EventResult::Propagate
+            }))
             .flex_fill();
         let search_bar = if search_text.is_empty() {
             search_input.fill_width()
@@ -458,13 +454,10 @@ impl PaletteState {
             .size(12.0)
             .color(tc.text_secondary)
             .build()
-            .on_click_event({
-                let search = self.search.clone();
-                move |_| {
-                    search.set("");
-                    EventResult::Consume
-                }
-            });
+            .on_click_event(clone!([self.search => search], move |_| {
+                search.set("");
+                EventResult::Consume
+            }));
             hstack(vec![search_input, clear_btn])
                 .gap(Space::Xs)
                 .build()
@@ -515,12 +508,11 @@ impl PaletteState {
                 })
                 .collect();
             let body_view = vstack(rows).gap(Space::Px(2.0)).build();
-            let expanded_sig = self.expanded.clone();
             items.push(
                 disclosure_group_controlled(
                     cat_name,
                     is_expanded,
-                    move || {
+                    clone!([self.expanded => expanded_sig], move || {
                         expanded_sig.update(|set| {
                             if set.contains(cat_name) {
                                 set.remove(cat_name);
@@ -528,7 +520,7 @@ impl PaletteState {
                                 set.insert(cat_name);
                             }
                         });
-                    },
+                    }),
                     move || body_view,
                 )
                 .theme(&*theme)
@@ -580,12 +572,11 @@ impl PaletteState {
                     })
                     .collect();
                 let body_view = vstack(rows).gap(Space::Px(2.0)).build();
-                let expanded_sig = self.expanded.clone();
                 items.push(
                     disclosure_group_controlled(
                         cat_name,
                         is_expanded,
-                        move || {
+                        clone!([self.expanded => expanded_sig], move || {
                             expanded_sig.update(|set| {
                                 if set.contains(cat_name) {
                                     set.remove(cat_name);
@@ -593,7 +584,7 @@ impl PaletteState {
                                     set.insert(cat_name);
                                 }
                             });
-                        },
+                        }),
                         move || body_view,
                     )
                     .theme(&*theme)
@@ -641,13 +632,6 @@ impl PaletteState {
         let widget_name = entry.name;
         let description = entry.description;
 
-        let project = self.project.clone();
-        let active_screen = self.active_screen.clone();
-        let sel = self.selection.clone();
-        let undo = self.undo.clone();
-        let toasts = self.toasts.clone();
-        let name = widget_name.to_string();
-
         let mut row_children: Vec<View> = Vec::with_capacity(2);
         if let Some(src) = TreeIcons.for_widget_type(widget_name) {
             row_children.push(
@@ -682,9 +666,16 @@ impl PaletteState {
             .children(row_children)
             .role(Role::ListItem)
             .label(widget_name)
-            .on_click(move || {
-                add_widget_to_project(&project, &active_screen, &sel, &undo, &toasts, &name);
-            });
+            .on_click(clone!([self => pal], move || {
+                add_widget_to_project(
+                    &pal.project,
+                    &pal.active_screen,
+                    &pal.selection,
+                    &pal.undo,
+                    &pal.toasts,
+                    widget_name,
+                );
+            }));
 
         let with_tooltip = Tooltip::new(description)
             .trigger(item_row)
@@ -708,11 +699,6 @@ impl PaletteState {
         icon_color: lumina::Color,
         hover_bg: lumina::Color,
     ) -> View {
-        let project = self.project.clone();
-        let active_screen = self.active_screen.clone();
-        let sel = self.selection.clone();
-        let undo = self.undo.clone();
-        let toasts = self.toasts.clone();
         let manifest_cloned = manifest.cloned();
 
         let mut row_children: Vec<View> = Vec::with_capacity(2);
@@ -749,10 +735,17 @@ impl PaletteState {
             .children(row_children)
             .role(Role::ListItem)
             .label(display_name)
-            .on_click(move || {
+            .on_click(clone!([self => pal], move || {
                 let node = build_custom_palette_node(manifest_cloned.as_ref());
-                insert_palette_node(&project, &active_screen, &sel, &undo, &toasts, node);
-            });
+                insert_palette_node(
+                    &pal.project,
+                    &pal.active_screen,
+                    &pal.selection,
+                    &pal.undo,
+                    &pal.toasts,
+                    node,
+                );
+            }));
 
         let with_tooltip = Tooltip::new(description)
             .trigger(item_row)

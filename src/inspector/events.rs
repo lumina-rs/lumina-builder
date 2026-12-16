@@ -1,6 +1,8 @@
 //! Widget event binding editors: named handlers, navigation actions, overlay triggers, and inline reactions.
 
-use lumina::{AlignItems, CursorStyle, EventResult, FontWeight, Overflow, Role, Style, View};
+use lumina::{
+    AlignItems, CursorStyle, EventResult, FontWeight, Overflow, Role, Style, View, clone,
+};
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, TextTier};
@@ -87,6 +89,8 @@ pub(super) fn build_event_editors(
         .map(|(_, s)| s.name.clone())
         .unwrap_or_else(|| default_target_screen.clone());
 
+    let handle = ctx.handle();
+
     // Show interactive editors for existing event bindings
     for (event_name, action) in events {
         let mut card_children: Vec<View> = Vec::new();
@@ -98,17 +102,15 @@ pub(super) fn build_event_editors(
                 .weight(FontWeight::Medium)
                 .build(),
             spacer().into(),
-            close_icon_btn(format!("Remove {event_name}"), theme).on_click_event({
-                let handle = ctx.handle();
-                let ev = event_name.clone();
+            close_icon_btn(format!("Remove {event_name}"), theme).on_click_event(clone!(
+                [handle, event_name => ev],
                 move |_| {
-                    let ev = ev.clone();
-                    handle.update_node(move |node| {
+                    handle.update_node(clone!([ev], move |node| {
                         node.events.remove(&ev);
-                    });
+                    }));
                     EventResult::Consume
                 }
-            }),
+            )),
         ])
         .gap(Space::Xs)
         .build()
@@ -126,52 +128,34 @@ pub(super) fn build_event_editors(
         };
         let kind_state = ctx.select_state(&format!("__ev_kind_{event_name}__"), kind_idx);
         let mut kind_options = vec![
-            select_option("Handler").on_select({
-                let handle = ctx.handle();
-                let ev = event_name.clone();
+            select_option("Handler").on_select(clone!([handle, event_name => ev], move || {
+                handle.update_node(clone!([ev], move |node| {
+                    if !matches!(node.events.get(&ev), Some(EventAction::Handler { .. })) {
+                        node.events.insert(ev, EventAction::handler("Action"));
+                    }
+                }));
+            })),
+            select_option("Navigate to Screen").on_select(clone!(
+                [handle, event_name => ev, default_target_screen => target],
                 move || {
-                    let ev = ev.clone();
-                    handle.update_node(move |node| {
-                        if !matches!(node.events.get(&ev), Some(EventAction::Handler { .. })) {
-                            node.events.insert(ev, EventAction::handler("Action"));
-                        }
-                    });
-                }
-            }),
-            select_option("Navigate to Screen").on_select({
-                let handle = ctx.handle();
-                let ev = event_name.clone();
-                let target = default_target_screen.clone();
-                move || {
-                    let ev = ev.clone();
-                    let target = target.clone();
-                    handle.update_node(move |node| {
+                    handle.update_node(clone!([ev, target], move |node| {
                         if !matches!(node.events.get(&ev), Some(EventAction::NavigateTo { .. })) {
                             node.events.insert(ev, EventAction::navigate_to(&target));
                         }
-                    });
+                    }));
                 }
-            }),
-            select_option("Navigate Back").on_select({
-                let handle = ctx.handle();
-                let ev = event_name.clone();
+            )),
+            select_option("Navigate Back").on_select(clone!([handle, event_name => ev], move || {
+                handle.update_node(clone!([ev], move |node| {
+                    if !matches!(node.events.get(&ev), Some(EventAction::NavigateBack)) {
+                        node.events.insert(ev, EventAction::navigate_back());
+                    }
+                }));
+            })),
+            select_option("Present Overlay").on_select(clone!(
+                [handle, event_name => ev, default_overlay_screen => target],
                 move || {
-                    let ev = ev.clone();
-                    handle.update_node(move |node| {
-                        if !matches!(node.events.get(&ev), Some(EventAction::NavigateBack)) {
-                            node.events.insert(ev, EventAction::navigate_back());
-                        }
-                    });
-                }
-            }),
-            select_option("Present Overlay").on_select({
-                let handle = ctx.handle();
-                let ev = event_name.clone();
-                let target = default_overlay_screen.clone();
-                move || {
-                    let ev = ev.clone();
-                    let target = target.clone();
-                    handle.update_node(move |node| {
+                    handle.update_node(clone!([ev, target], move |node| {
                         if !matches!(
                             node.events.get(&ev),
                             Some(EventAction::PresentOverlay { .. })
@@ -179,35 +163,31 @@ pub(super) fn build_event_editors(
                             node.events
                                 .insert(ev, EventAction::present_overlay(&target));
                         }
-                    });
+                    }));
                 }
-            }),
-            select_option("Dismiss Overlay").on_select({
-                let handle = ctx.handle();
-                let ev = event_name.clone();
+            )),
+            select_option("Dismiss Overlay").on_select(clone!(
+                [handle, event_name => ev],
                 move || {
-                    let ev = ev.clone();
-                    handle.update_node(move |node| {
+                    handle.update_node(clone!([ev], move |node| {
                         if !matches!(node.events.get(&ev), Some(EventAction::DismissOverlay)) {
                             node.events.insert(ev, EventAction::dismiss_overlay());
                         }
-                    });
+                    }));
                 }
-            }),
+            )),
         ];
         if is_adaptive || matches!(action, EventAction::ToggleColorScheme) {
-            kind_options.push(select_option("Toggle Light / Dark").on_select({
-                let handle = ctx.handle();
-                let ev = event_name.clone();
+            kind_options.push(select_option("Toggle Light / Dark").on_select(clone!(
+                [handle, event_name => ev],
                 move || {
-                    let ev = ev.clone();
-                    handle.update_node(move |node| {
+                    handle.update_node(clone!([ev], move |node| {
                         if !matches!(node.events.get(&ev), Some(EventAction::ToggleColorScheme)) {
                             node.events.insert(ev, EventAction::toggle_color_scheme());
                         }
-                    });
+                    }));
                 }
-            }));
+            )));
         }
         card_children.push(
             select_items_with_state(&kind_options, &kind_state)
@@ -223,26 +203,21 @@ pub(super) fn build_event_editors(
                 card_children.push(
                     text_input(&handler_state)
                         .placeholder("handler_name")
-                        .on_change({
-                            let handle = ctx.handle();
-                            let ev = event_name.clone();
-                            move |new_text: &str| {
-                                let ev = ev.clone();
-                                let text = new_text.to_string();
-                                handle.update_node(move |node| {
-                                    let existing_args = match node.events.get(&ev) {
-                                        Some(EventAction::Handler { item_args, .. }) => {
-                                            item_args.clone()
-                                        }
-                                        _ => Vec::new(),
-                                    };
-                                    node.events.insert(
-                                        ev,
-                                        EventAction::handler_with_args(&text, existing_args),
-                                    );
-                                });
-                            }
-                        })
+                        .on_change(clone!([handle, event_name => ev], move |new_text: &str| {
+                            let text = new_text.to_string();
+                            handle.update_node(clone!([ev], move |node| {
+                                let existing_args = match node.events.get(&ev) {
+                                    Some(EventAction::Handler { item_args, .. }) => {
+                                        item_args.clone()
+                                    }
+                                    _ => Vec::new(),
+                                };
+                                node.events.insert(
+                                    ev,
+                                    EventAction::handler_with_args(&text, existing_args),
+                                );
+                            }));
+                        }))
                         .build(),
                 );
 
@@ -259,25 +234,23 @@ pub(super) fn build_event_editors(
                     card_children.push(
                         text_input(&args_state)
                             .placeholder(format!("{item_var}.id"))
-                            .on_change({
-                                let handle = ctx.handle();
-                                let ev = event_name.clone();
+                            .on_change(clone!(
+                                [handle, event_name => ev],
                                 move |new_text: &str| {
-                                    let ev = ev.clone();
                                     let parsed: Vec<String> = new_text
                                         .split(',')
                                         .map(|s| s.trim().to_string())
                                         .filter(|s| !s.is_empty())
                                         .collect();
-                                    handle.update_node(move |node| {
+                                    handle.update_node(clone!([ev], move |node| {
                                         if let Some(EventAction::Handler { item_args, .. }) =
                                             node.events.get_mut(&ev)
                                         {
-                                            *item_args = parsed.clone();
+                                            *item_args = parsed;
                                         }
-                                    });
+                                    }));
                                 }
-                            })
+                            ))
                             .build(),
                     );
                     if let Some(rep) = enclosing_repeater {
@@ -289,9 +262,6 @@ pub(super) fn build_event_editors(
                                 .map(|field| {
                                     let expr = format!("{item_var}.{field}");
                                     let already = item_args.iter().any(|a| a.trim() == expr);
-                                    let handle = ctx.handle();
-                                    let ev_c = event_name.clone();
-                                    let expr_c = expr.clone();
                                     let (pill_bg, pill_fg) =
                                         crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
                                     View::new()
@@ -326,26 +296,30 @@ pub(super) fn build_event_editors(
                                             })
                                             .build(),
                                         )
-                                        .on_click(move || {
-                                            let ev_c = ev_c.clone();
-                                            let expr_c = expr_c.clone();
-                                            handle.update_node(move |node| {
-                                                if let Some(EventAction::Handler {
-                                                    item_args,
-                                                    ..
-                                                }) = node.events.get_mut(&ev_c)
-                                                {
-                                                    if let Some(pos) = item_args
-                                                        .iter()
-                                                        .position(|a| a.trim() == expr_c)
-                                                    {
-                                                        item_args.remove(pos);
-                                                    } else {
-                                                        item_args.push(expr_c);
+                                        .on_click(clone!(
+                                            [handle, event_name => ev_c],
+                                            move || {
+                                                handle.update_node(clone!(
+                                                    [ev_c, expr => expr_c],
+                                                    move |node| {
+                                                        if let Some(EventAction::Handler {
+                                                            item_args,
+                                                            ..
+                                                        }) = node.events.get_mut(&ev_c)
+                                                        {
+                                                            if let Some(pos) = item_args
+                                                                .iter()
+                                                                .position(|a| a.trim() == expr_c)
+                                                            {
+                                                                item_args.remove(pos);
+                                                            } else {
+                                                                item_args.push(expr_c);
+                                                            }
+                                                        }
                                                     }
-                                                }
-                                            });
-                                        })
+                                                ));
+                                            }
+                                        ))
                                 })
                                 .collect();
                             card_children.push(
@@ -390,23 +364,24 @@ pub(super) fn build_event_editors(
                 let screen_options: Vec<SelectOption> = screen_names
                     .iter()
                     .map(|name| {
-                        let target_name = name.clone();
-                        let handle = ctx.handle();
-                        let ev = event_name.clone();
-                        select_option(name).on_select(move || {
-                            let ev = ev.clone();
-                            let target = target_name.clone();
-                            handle.update_node(move |node| {
-                                node.events.insert(
-                                    ev,
-                                    EventAction::navigate_to_configured(
-                                        &target,
-                                        current_mode,
-                                        current_transition,
-                                    ),
-                                );
-                            });
-                        })
+                        select_option(name).on_select(clone!(
+                            [handle, event_name => ev, name => target_name],
+                            move || {
+                                handle.update_node(clone!(
+                                    [ev, target_name => target],
+                                    move |node| {
+                                        node.events.insert(
+                                            ev,
+                                            EventAction::navigate_to_configured(
+                                                &target,
+                                                current_mode,
+                                                current_transition,
+                                            ),
+                                        );
+                                    }
+                                ));
+                            }
+                        ))
                     })
                     .collect();
 
@@ -436,23 +411,21 @@ pub(super) fn build_event_editors(
                 };
                 let mode_state = ctx.select_state(&format!("__ev_mode_{event_name}__"), mode_idx);
                 let make_mode_opt = |opt_label: &str, nav_mode: NavMode| -> SelectOption {
-                    let handle = ctx.handle();
-                    let ev = event_name.clone();
-                    let target = screen.clone();
-                    select_option(opt_label).on_select(move || {
-                        let ev = ev.clone();
-                        let target = target.clone();
-                        handle.update_node(move |node| {
-                            node.events.insert(
-                                ev,
-                                EventAction::navigate_to_configured(
-                                    &target,
-                                    nav_mode,
-                                    current_transition,
-                                ),
-                            );
-                        });
-                    })
+                    select_option(opt_label).on_select(clone!(
+                        [handle, event_name => ev, screen => target],
+                        move || {
+                            handle.update_node(clone!([ev, target], move |node| {
+                                node.events.insert(
+                                    ev,
+                                    EventAction::navigate_to_configured(
+                                        &target,
+                                        nav_mode,
+                                        current_transition,
+                                    ),
+                                );
+                            }));
+                        }
+                    ))
                 };
                 let mode_options = vec![
                     make_mode_opt("Push (keep back)", NavMode::Push),
@@ -481,23 +454,21 @@ pub(super) fn build_event_editors(
                 let tr_state = ctx.select_state(&format!("__ev_transition_{event_name}__"), tr_idx);
                 let make_tr_opt =
                     |opt_label: String, tr_override: Option<NavTransitionKind>| -> SelectOption {
-                        let handle = ctx.handle();
-                        let ev = event_name.clone();
-                        let target = screen.clone();
-                        select_option(opt_label).on_select(move || {
-                            let ev = ev.clone();
-                            let target = target.clone();
-                            handle.update_node(move |node| {
-                                node.events.insert(
-                                    ev,
-                                    EventAction::navigate_to_configured(
-                                        &target,
-                                        current_mode,
-                                        tr_override,
-                                    ),
-                                );
-                            });
-                        })
+                        select_option(opt_label).on_select(clone!(
+                            [handle, event_name => ev, screen => target],
+                            move || {
+                                handle.update_node(clone!([ev, target], move |node| {
+                                    node.events.insert(
+                                        ev,
+                                        EventAction::navigate_to_configured(
+                                            &target,
+                                            current_mode,
+                                            tr_override,
+                                        ),
+                                    );
+                                }));
+                            }
+                        ))
                     };
                 let tr_options = vec![
                     make_tr_opt(
@@ -535,16 +506,15 @@ pub(super) fn build_event_editors(
                     .get(ctx.doc.active_screen.get_untracked())
                     .and_then(|s| s.root.find_node(ctx.node_id))
                     .is_some_and(|n| n.highlight_active_route);
-                let handle = ctx.handle();
                 card_children.push(
                     widgets::checkbox(highlight_on, "Highlight when active route")
                         .build()
                         .key(format!("inspector-active-route-{event_name}"))
-                        .on_click(move || {
+                        .on_click(clone!([handle], move || {
                             handle.update_node(|n| {
                                 n.highlight_active_route = !n.highlight_active_route;
                             });
-                        }),
+                        })),
                 );
             }
             EventAction::NavigateBack => {
@@ -570,23 +540,24 @@ pub(super) fn build_event_editors(
                 let target_options: Vec<SelectOption> = ordered_screens
                     .iter()
                     .map(|s| {
-                        let target_name = s.name.clone();
                         let display = match s.presentation.short_badge() {
                             Some(b) => format!("{} ({b})", s.name),
                             None => s.name.clone(),
                         };
-                        let handle = ctx.handle();
-                        let ev = event_name.clone();
-                        let ov_pres = current_override.clone();
-                        select_option(display).on_select(move || {
-                            let ev = ev.clone();
-                            let target = target_name.clone();
-                            let ov_pres = ov_pres.clone();
-                            handle.update_node(move |node| {
-                                node.events
-                                    .insert(ev, EventAction::present_overlay_as(&target, ov_pres));
-                            });
-                        })
+                        select_option(display).on_select(clone!(
+                            [handle, event_name => ev, s.name => target_name, current_override => ov_pres],
+                            move || {
+                                handle.update_node(clone!(
+                                    [ev, target_name => target, ov_pres],
+                                    move |node| {
+                                        node.events.insert(
+                                            ev,
+                                            EventAction::present_overlay_as(&target, ov_pres),
+                                        );
+                                    }
+                                ));
+                            }
+                        ))
                     })
                     .collect();
 
@@ -630,18 +601,15 @@ pub(super) fn build_event_editors(
                     ctx.select_state(&format!("__ev_ov_pres_{event_name}__"), pres_idx);
                 let make_pres_opt =
                     |opt_label: String, pres: Option<ScreenPresentation>| -> SelectOption {
-                        let handle = ctx.handle();
-                        let ev = event_name.clone();
-                        let target = screen.clone();
-                        select_option(opt_label).on_select(move || {
-                            let ev = ev.clone();
-                            let target = target.clone();
-                            let pres = pres.clone();
-                            handle.update_node(move |node| {
-                                node.events
-                                    .insert(ev, EventAction::present_overlay_as(&target, pres));
-                            });
-                        })
+                        select_option(opt_label).on_select(clone!(
+                            [handle, event_name => ev, screen => target],
+                            move || {
+                                handle.update_node(clone!([ev, target, pres], move |node| {
+                                    node.events
+                                        .insert(ev, EventAction::present_overlay_as(&target, pres));
+                                }));
+                            }
+                        ))
                     };
                 let pres_options = vec![
                     make_pres_opt(format!("Screen default ({target_default_label})"), None),
@@ -720,18 +688,13 @@ pub(super) fn build_event_editors(
             widgets::button(format!("+ {ev_name}"))
                 .variant(widgets::ButtonVariant::Ghost)
                 .build()
-                .on_click_event({
-                    let handle = ctx.handle();
-                    let ev = ev_name.to_string();
-                    move |_| {
-                        let ev = ev.clone();
-                        handle.update_node(move |node| {
-                            node.events
-                                .insert(ev.clone(), EventAction::handler("Action"));
-                        });
-                        EventResult::Consume
-                    }
-                }),
+                .on_click_event(clone!([handle], move |_| {
+                    handle.update_node(move |node| {
+                        node.events
+                            .insert(ev_name.to_string(), EventAction::handler("Action"));
+                    });
+                    EventResult::Consume
+                })),
         );
     }
 

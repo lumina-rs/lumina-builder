@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use lumina::{EventResult, FontWeight, KeyEvent, Overflow, Style, View};
+use lumina::{EventResult, FontWeight, KeyEvent, Overflow, Style, View, clone};
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, TextTier};
@@ -60,17 +60,17 @@ pub(super) fn build_event_shortcut_row(
         UiButtonVariant::Ghost
     };
 
+    let ev = handler_name.to_string();
     let target = ShortcutRecordTarget::ForEvent {
-        event: handler_name.to_string(),
+        event: ev.clone(),
         node_id: node_id.map(ToString::to_string),
     };
     let mut rec_btn = button(&btn_label)
         .variant(btn_variant)
         .build()
         .key(format!("inspector-shortcut-record-{slot_key}"))
-        .on_click({
-            let rec_sig = inspector.recording_shortcut.clone();
-            let target = target.clone();
+        .on_click(clone!(
+            [inspector.recording_shortcut => rec_sig, target],
             move || {
                 if is_recording {
                     rec_sig.set(None);
@@ -78,17 +78,16 @@ pub(super) fn build_event_shortcut_row(
                     rec_sig.set(Some(target.clone()));
                 }
             }
-        });
+        ));
     if is_recording {
-        let insp = inspector.clone();
-        rec_btn = rec_btn.on_key_down(move |e: &KeyEvent| {
+        rec_btn = rec_btn.on_key_down(clone!([inspector => insp], move |e: &KeyEvent| {
             if let KeyEvent::Down { key, modifiers } = e
                 && insp.commit_recorded_shortcut(*key, *modifiers)
             {
                 return EventResult::Consume;
             }
             EventResult::Propagate
-        });
+        }));
     }
 
     let mut row_items = vec![
@@ -97,16 +96,14 @@ pub(super) fn build_event_shortcut_row(
         rec_btn,
     ];
     if bound.is_some() {
-        let ev_name = handler_name.to_string();
-        row_items.push(close_icon_btn("Clear shortcut", theme).on_click({
-            let doc = doc.clone();
+        row_items.push(close_icon_btn("Clear shortcut", theme).on_click(clone!(
+            [doc, ev],
             move || {
-                let ev = ev_name.clone();
-                doc.update_project(move |p| {
+                doc.update_project(clone!([ev], move |p| {
                     p.keyboard_shortcuts.retain(|s| s.event != ev);
-                });
+                }));
             }
-        }));
+        )));
     }
 
     out.push(
@@ -142,19 +139,17 @@ pub(super) fn build_event_shortcut_row(
         {
             let show_hint = node.show_shortcut_hint;
             let nid_owned = nid.to_string();
-            let doc_toggle = doc.clone();
             out.push(
                 widgets::checkbox(show_hint, "Show shortcut hint on widget")
                     .build()
                     .key(format!("inspector-shortcut-hint-{slot_key}"))
-                    .on_click(move || {
-                        let nid_c = nid_owned.clone();
-                        doc_toggle.update_active_root(move |root| {
+                    .on_click(clone!([doc], move || {
+                        doc.update_active_root(clone!([nid_owned => nid_c], move |root| {
                             if let Some(n) = root.find_node_mut(&nid_c) {
                                 n.show_shortcut_hint = !n.show_shortcut_hint;
                             }
-                        });
-                    }),
+                        }));
+                    })),
             );
         }
     }
@@ -177,16 +172,14 @@ pub(super) fn build_event_toast_section(
     let reaction = proj.toast_reactions.get(handler_name);
     let enabled = reaction.is_some();
 
-    let ev_for_toggle = handler_name.to_string();
+    let ev = handler_name.to_string();
     out.push(
         widgets::checkbox(enabled, "Show toast when event fires")
             .build()
             .key(format!("inspector-toast-toggle-{slot_key}"))
-            .on_click_event({
-                let doc = doc.clone();
-                move |_| {
-                    let ev = ev_for_toggle.clone();
-                    doc.update_project(move |p| match p.toast_reactions.entry(ev.clone()) {
+            .on_click_event(clone!([doc, ev], move |_| {
+                doc.update_project(clone!([ev], move |p| {
+                    match p.toast_reactions.entry(ev.clone()) {
                         std::collections::btree_map::Entry::Occupied(e) => {
                             e.remove();
                         }
@@ -195,10 +188,10 @@ pub(super) fn build_event_toast_section(
                             r.variant = ToastVariant::Success;
                             e.insert(r);
                         }
-                    });
-                    EventResult::Consume
-                }
-            }),
+                    }
+                }));
+                EventResult::Consume
+            })),
     );
 
     let Some(toast_cfg) = reaction else {
@@ -217,19 +210,14 @@ pub(super) fn build_event_toast_section(
             label("Toast Message").caption().build(),
             text_input(&text_state)
                 .placeholder("Document saved")
-                .on_change({
-                    let doc = doc.clone();
-                    let ev = handler_name.to_string();
-                    move |new_text: &str| {
-                        let ev = ev.clone();
-                        let text = new_text.to_string();
-                        doc.update_project(move |p| {
-                            if let Some(r) = p.toast_reactions.get_mut(&ev) {
-                                r.text = text;
-                            }
-                        });
-                    }
-                })
+                .on_change(clone!([doc, ev], move |new_text: &str| {
+                    let text = new_text.to_string();
+                    doc.update_project(clone!([ev], move |p| {
+                        if let Some(r) = p.toast_reactions.get_mut(&ev) {
+                            r.text = text;
+                        }
+                    }));
+                }))
                 .build(),
         ])
         .gap(Space::Px(2.0))
@@ -248,16 +236,13 @@ pub(super) fn build_event_toast_section(
         .iter()
         .copied()
         .map(|variant| {
-            let doc = doc.clone();
-            let ev = handler_name.to_string();
-            select_option(variant.label()).on_select(move || {
-                let ev = ev.clone();
-                doc.update_project(move |p| {
+            select_option(variant.label()).on_select(clone!([doc, ev], move || {
+                doc.update_project(clone!([ev], move |p| {
                     if let Some(r) = p.toast_reactions.get_mut(&ev) {
                         r.variant = variant;
                     }
-                });
-            })
+                }));
+            }))
         })
         .collect();
     fields.push(
@@ -277,23 +262,18 @@ pub(super) fn build_event_toast_section(
     fields.push(
         widgets::checkbox(is_sticky, "Sticky (manual dismiss)")
             .build()
-            .on_click_event({
-                let doc = doc.clone();
-                let ev = handler_name.to_string();
-                move |_| {
-                    let ev = ev.clone();
-                    doc.update_project(move |p| {
-                        if let Some(r) = p.toast_reactions.get_mut(&ev) {
-                            r.duration_secs = if r.is_sticky() {
-                                default_toast_duration()
-                            } else {
-                                0.0
-                            };
-                        }
-                    });
-                    EventResult::Consume
-                }
-            }),
+            .on_click_event(clone!([doc, ev], move |_| {
+                doc.update_project(clone!([ev], move |p| {
+                    if let Some(r) = p.toast_reactions.get_mut(&ev) {
+                        r.duration_secs = if r.is_sticky() {
+                            default_toast_duration()
+                        } else {
+                            0.0
+                        };
+                    }
+                }));
+                EventResult::Consume
+            })),
     );
     if !is_sticky {
         let dur_num = cache.borrow_mut().number_state(
@@ -307,18 +287,13 @@ pub(super) fn build_event_toast_section(
                 widgets::number_input(&dur_num)
                     .range(0.1, NON_NEGATIVE.max)
                     .step(0.5)
-                    .on_change({
-                        let doc = doc.clone();
-                        let ev = handler_name.to_string();
-                        move |v: f32| {
-                            let ev = ev.clone();
-                            doc.update_project(move |p| {
-                                if let Some(r) = p.toast_reactions.get_mut(&ev) {
-                                    r.duration_secs = v;
-                                }
-                            });
-                        }
-                    })
+                    .on_change(clone!([doc, ev], move |v: f32| {
+                        doc.update_project(clone!([ev], move |p| {
+                            if let Some(r) = p.toast_reactions.get_mut(&ev) {
+                                r.duration_secs = v;
+                            }
+                        }));
+                    }))
                     .build()
                     .with_style(|s| s.width(88.0)),
             ])
@@ -333,26 +308,21 @@ pub(super) fn build_event_toast_section(
     fields.push(
         widgets::checkbox(has_action, "Action button")
             .build()
-            .on_click_event({
-                let doc = doc.clone();
-                let ev = handler_name.to_string();
-                move |_| {
-                    let ev = ev.clone();
-                    doc.update_project(move |p| {
-                        if let Some(r) = p.toast_reactions.get_mut(&ev) {
-                            if r.action.is_some() {
-                                r.action = None;
-                            } else {
-                                r.action = Some(ToastActionConfig {
-                                    label: "Undo".to_string(),
-                                    event: format!("Undo{ev}"),
-                                });
-                            }
+            .on_click_event(clone!([doc, ev], move |_| {
+                doc.update_project(clone!([ev], move |p| {
+                    if let Some(r) = p.toast_reactions.get_mut(&ev) {
+                        if r.action.is_some() {
+                            r.action = None;
+                        } else {
+                            r.action = Some(ToastActionConfig {
+                                label: "Undo".to_string(),
+                                event: format!("Undo{ev}"),
+                            });
                         }
-                    });
-                    EventResult::Consume
-                }
-            }),
+                    }
+                }));
+                EventResult::Consume
+            })),
     );
     if let Some(ref action) = toast_cfg.action {
         let lbl_state = cache.borrow_mut().text_state(
@@ -369,21 +339,16 @@ pub(super) fn build_event_toast_section(
                     label("Label").caption().build(),
                     text_input(&lbl_state)
                         .placeholder("Undo")
-                        .on_change({
-                            let doc = doc.clone();
-                            let ev = handler_name.to_string();
-                            move |new_lbl: &str| {
-                                let ev = ev.clone();
-                                let lbl = new_lbl.to_string();
-                                doc.update_project(move |p| {
-                                    if let Some(r) = p.toast_reactions.get_mut(&ev)
-                                        && let Some(ref mut a) = r.action
-                                    {
-                                        a.label = lbl;
-                                    }
-                                });
-                            }
-                        })
+                        .on_change(clone!([doc, ev], move |new_lbl: &str| {
+                            let lbl = new_lbl.to_string();
+                            doc.update_project(clone!([ev], move |p| {
+                                if let Some(r) = p.toast_reactions.get_mut(&ev)
+                                    && let Some(ref mut a) = r.action
+                                {
+                                    a.label = lbl;
+                                }
+                            }));
+                        }))
                         .build(),
                 ])
                 .gap(Space::Px(2.0))
@@ -393,21 +358,16 @@ pub(super) fn build_event_toast_section(
                     label("Event").caption().build(),
                     text_input(&ev_state)
                         .placeholder("UndoAction")
-                        .on_change({
-                            let doc = doc.clone();
-                            let ev = handler_name.to_string();
-                            move |new_ev: &str| {
-                                let ev = ev.clone();
-                                let target = new_ev.to_string();
-                                doc.update_project(move |p| {
-                                    if let Some(r) = p.toast_reactions.get_mut(&ev)
-                                        && let Some(ref mut a) = r.action
-                                    {
-                                        a.event = target;
-                                    }
-                                });
-                            }
-                        })
+                        .on_change(clone!([doc, ev], move |new_ev: &str| {
+                            let target = new_ev.to_string();
+                            doc.update_project(clone!([ev], move |p| {
+                                if let Some(r) = p.toast_reactions.get_mut(&ev)
+                                    && let Some(ref mut a) = r.action
+                                {
+                                    a.event = target;
+                                }
+                            }));
+                        }))
                         .build(),
                 ])
                 .gap(Space::Px(2.0))
@@ -475,16 +435,14 @@ pub(super) fn build_event_guard_section(
     let guard = proj.confirmation_guards.get(handler_name);
     let enabled = guard.is_some();
 
-    let ev_for_toggle = handler_name.to_string();
+    let ev = handler_name.to_string();
     out.push(
         widgets::checkbox(enabled, "Require confirmation")
             .build()
             .key(format!("inspector-guard-toggle-{slot_key}"))
-            .on_click_event({
-                let doc = doc.clone();
-                move |_| {
-                    let ev = ev_for_toggle.clone();
-                    doc.update_project(move |p| match p.confirmation_guards.entry(ev.clone()) {
+            .on_click_event(clone!([doc, ev], move |_| {
+                doc.update_project(clone!([ev], move |p| {
+                    match p.confirmation_guards.entry(ev.clone()) {
                         std::collections::btree_map::Entry::Occupied(e) => {
                             e.remove();
                         }
@@ -496,10 +454,10 @@ pub(super) fn build_event_guard_section(
                             g.destructive = is_destructive_event_name(&ev);
                             e.insert(g);
                         }
-                    });
-                    EventResult::Consume
-                }
-            }),
+                    }
+                }));
+                EventResult::Consume
+            })),
     );
 
     let Some(guard_cfg) = guard else {
@@ -520,16 +478,13 @@ pub(super) fn build_event_guard_section(
         .iter()
         .copied()
         .map(|variant| {
-            let doc = doc.clone();
-            let ev = handler_name.to_string();
-            select_option(variant.label()).on_select(move || {
-                let ev = ev.clone();
-                doc.update_project(move |p| {
+            select_option(variant.label()).on_select(clone!([doc, ev], move || {
+                doc.update_project(clone!([ev], move |p| {
                     if let Some(g) = p.confirmation_guards.get_mut(&ev) {
                         g.variant = variant;
                     }
-                });
-            })
+                }));
+            }))
         })
         .collect();
     fields.push(
@@ -554,19 +509,14 @@ pub(super) fn build_event_guard_section(
             label("Title").caption().build(),
             text_input(&title_state)
                 .placeholder("Delete Item")
-                .on_change({
-                    let doc = doc.clone();
-                    let ev = handler_name.to_string();
-                    move |new_title: &str| {
-                        let ev = ev.clone();
-                        let title = new_title.to_string();
-                        doc.update_project(move |p| {
-                            if let Some(g) = p.confirmation_guards.get_mut(&ev) {
-                                g.title = title;
-                            }
-                        });
-                    }
-                })
+                .on_change(clone!([doc, ev], move |new_title: &str| {
+                    let title = new_title.to_string();
+                    doc.update_project(clone!([ev], move |p| {
+                        if let Some(g) = p.confirmation_guards.get_mut(&ev) {
+                            g.title = title;
+                        }
+                    }));
+                }))
                 .build(),
         ])
         .gap(Space::Px(2.0))
@@ -583,19 +533,14 @@ pub(super) fn build_event_guard_section(
             label("Message").caption().build(),
             text_input(&msg_state)
                 .placeholder("This cannot be undone.")
-                .on_change({
-                    let doc = doc.clone();
-                    let ev = handler_name.to_string();
-                    move |new_msg: &str| {
-                        let ev = ev.clone();
-                        let msg = new_msg.to_string();
-                        doc.update_project(move |p| {
-                            if let Some(g) = p.confirmation_guards.get_mut(&ev) {
-                                g.message = msg;
-                            }
-                        });
-                    }
-                })
+                .on_change(clone!([doc, ev], move |new_msg: &str| {
+                    let msg = new_msg.to_string();
+                    doc.update_project(clone!([ev], move |p| {
+                        if let Some(g) = p.confirmation_guards.get_mut(&ev) {
+                            g.message = msg;
+                        }
+                    }));
+                }))
                 .build(),
         ])
         .gap(Space::Px(2.0))
@@ -622,19 +567,14 @@ pub(super) fn build_event_guard_section(
                     label("Confirm Label").caption().build(),
                     text_input(&confirm_state)
                         .placeholder(confirm_placeholder)
-                        .on_change({
-                            let doc = doc.clone();
-                            let ev = handler_name.to_string();
-                            move |val: &str| {
-                                let ev = ev.clone();
-                                let trimmed = val.trim().to_string();
-                                doc.update_project(move |p| {
-                                    if let Some(g) = p.confirmation_guards.get_mut(&ev) {
-                                        g.confirm_label = (!trimmed.is_empty()).then_some(trimmed);
-                                    }
-                                });
-                            }
-                        })
+                        .on_change(clone!([doc, ev], move |val: &str| {
+                            let trimmed = val.trim().to_string();
+                            doc.update_project(clone!([ev], move |p| {
+                                if let Some(g) = p.confirmation_guards.get_mut(&ev) {
+                                    g.confirm_label = (!trimmed.is_empty()).then_some(trimmed);
+                                }
+                            }));
+                        }))
                         .build(),
                 ])
                 .gap(Space::Px(2.0))
@@ -644,19 +584,14 @@ pub(super) fn build_event_guard_section(
                     label("Cancel Label").caption().build(),
                     text_input(&cancel_state)
                         .placeholder("Cancel")
-                        .on_change({
-                            let doc = doc.clone();
-                            let ev = handler_name.to_string();
-                            move |val: &str| {
-                                let ev = ev.clone();
-                                let trimmed = val.trim().to_string();
-                                doc.update_project(move |p| {
-                                    if let Some(g) = p.confirmation_guards.get_mut(&ev) {
-                                        g.cancel_label = (!trimmed.is_empty()).then_some(trimmed);
-                                    }
-                                });
-                            }
-                        })
+                        .on_change(clone!([doc, ev], move |val: &str| {
+                            let trimmed = val.trim().to_string();
+                            doc.update_project(clone!([ev], move |p| {
+                                if let Some(g) = p.confirmation_guards.get_mut(&ev) {
+                                    g.cancel_label = (!trimmed.is_empty()).then_some(trimmed);
+                                }
+                            }));
+                        }))
                         .build(),
                 ])
                 .gap(Space::Px(2.0))
@@ -671,19 +606,14 @@ pub(super) fn build_event_guard_section(
         fields.push(
             widgets::checkbox(guard_cfg.destructive, "Destructive action")
                 .build()
-                .on_click_event({
-                    let doc = doc.clone();
-                    let ev = handler_name.to_string();
-                    move |_| {
-                        let ev = ev.clone();
-                        doc.update_project(move |p| {
-                            if let Some(g) = p.confirmation_guards.get_mut(&ev) {
-                                g.destructive = !g.destructive;
-                            }
-                        });
-                        EventResult::Consume
-                    }
-                }),
+                .on_click_event(clone!([doc, ev], move |_| {
+                    doc.update_project(clone!([ev], move |p| {
+                        if let Some(g) = p.confirmation_guards.get_mut(&ev) {
+                            g.destructive = !g.destructive;
+                        }
+                    }));
+                    EventResult::Consume
+                })),
         );
 
         let cancel_ev_state = cache.borrow_mut().text_state(
@@ -695,19 +625,14 @@ pub(super) fn build_event_guard_section(
                 label("Cancel Event (optional)").caption().build(),
                 text_input(&cancel_ev_state)
                     .placeholder("e.g. DeleteCancelled")
-                    .on_change({
-                        let doc = doc.clone();
-                        let ev = handler_name.to_string();
-                        move |val: &str| {
-                            let ev = ev.clone();
-                            let trimmed = val.trim().to_string();
-                            doc.update_project(move |p| {
-                                if let Some(g) = p.confirmation_guards.get_mut(&ev) {
-                                    g.cancel_event = (!trimmed.is_empty()).then_some(trimmed);
-                                }
-                            });
-                        }
-                    })
+                    .on_change(clone!([doc, ev], move |val: &str| {
+                        let trimmed = val.trim().to_string();
+                        doc.update_project(clone!([ev], move |p| {
+                            if let Some(g) = p.confirmation_guards.get_mut(&ev) {
+                                g.cancel_event = (!trimmed.is_empty()).then_some(trimmed);
+                            }
+                        }));
+                    }))
                     .build(),
             ])
             .gap(Space::Px(2.0))
@@ -719,19 +644,14 @@ pub(super) fn build_event_guard_section(
                 label("OK Label").caption().build(),
                 text_input(&confirm_state)
                     .placeholder(confirm_placeholder)
-                    .on_change({
-                        let doc = doc.clone();
-                        let ev = handler_name.to_string();
-                        move |val: &str| {
-                            let ev = ev.clone();
-                            let trimmed = val.trim().to_string();
-                            doc.update_project(move |p| {
-                                if let Some(g) = p.confirmation_guards.get_mut(&ev) {
-                                    g.confirm_label = (!trimmed.is_empty()).then_some(trimmed);
-                                }
-                            });
-                        }
-                    })
+                    .on_change(clone!([doc, ev], move |val: &str| {
+                        let trimmed = val.trim().to_string();
+                        doc.update_project(clone!([ev], move |p| {
+                            if let Some(g) = p.confirmation_guards.get_mut(&ev) {
+                                g.confirm_label = (!trimmed.is_empty()).then_some(trimmed);
+                            }
+                        }));
+                    }))
                     .build(),
             ])
             .gap(Space::Px(2.0))
@@ -829,16 +749,14 @@ pub(super) fn build_project_toast_list(
                         .build()
                         .flex_fill(),
                     label(r.variant.label()).caption().build(),
-                    close_icon_btn(format!("Remove toast for {event}"), theme).on_click({
-                        let doc = doc.clone();
-                        let ev = event.clone();
+                    close_icon_btn(format!("Remove toast for {event}"), theme).on_click(clone!(
+                        [doc, event => ev],
                         move || {
-                            let ev = ev.clone();
-                            doc.update_project(move |p| {
+                            doc.update_project(clone!([ev], move |p| {
                                 p.toast_reactions.remove(&ev);
-                            });
+                            }));
                         }
-                    }),
+                    )),
                 ])
                 .gap(Space::Xs)
                 .build()
@@ -894,30 +812,23 @@ pub(super) fn build_project_toast_list(
     let add_ev = cache
         .borrow_mut()
         .draft_text_state("__proj_add_toast_ev__", "");
-    let commit_add_toast = {
-        let doc = doc.clone();
-        let add_ev = add_ev.clone();
-        move || {
-            let name = add_ev.get_untracked().trim().to_string();
-            if name.is_empty() {
-                return;
-            }
-            add_ev.set("");
-            doc.update_project(move |p| {
-                p.toast_reactions
-                    .entry(name.clone())
-                    .or_insert_with(|| ToastReaction::new(format!("{name} completed")));
-            });
+    let commit_add_toast = clone!([doc, add_ev], move || {
+        let name = add_ev.get_untracked().trim().to_string();
+        if name.is_empty() {
+            return;
         }
-    };
+        add_ev.set("");
+        doc.update_project(move |p| {
+            p.toast_reactions
+                .entry(name.clone())
+                .or_insert_with(|| ToastReaction::new(format!("{name} completed")));
+        });
+    });
     items.push(
         hstack(vec![
             text_input(&add_ev)
                 .placeholder("Event name\u{2026}")
-                .on_submit({
-                    let commit = commit_add_toast.clone();
-                    move |_: &str| commit()
-                })
+                .on_submit(clone!([commit_add_toast => commit], move |_: &str| commit()))
                 .build()
                 .flex_fill(),
             button("+ Add")
@@ -973,16 +884,14 @@ pub(super) fn build_project_guard_list(
                         tc.text_secondary
                     })
                     .build(),
-                    close_icon_btn(format!("Remove guard for {event}"), theme).on_click({
-                        let doc = doc.clone();
-                        let ev = event.clone();
+                    close_icon_btn(format!("Remove guard for {event}"), theme).on_click(clone!(
+                        [doc, event => ev],
                         move || {
-                            let ev = ev.clone();
-                            doc.update_project(move |p| {
+                            doc.update_project(clone!([ev], move |p| {
                                 p.confirmation_guards.remove(&ev);
-                            });
+                            }));
                         }
-                    }),
+                    )),
                 ])
                 .gap(Space::Xs)
                 .build()
@@ -1020,7 +929,6 @@ pub(super) fn build_project_guard_list(
     // Suggest guards for unguarded destructive widget events (§1.18 lint)
     for event in proj.widget_fired_events() {
         if is_destructive_event_name(&event) && !proj.confirmation_guards.contains_key(&event) {
-            let ev_clone = event.clone();
             items.push(
                 hstack(vec![
                     label(format!("Unguarded: {event}"))
@@ -1031,20 +939,14 @@ pub(super) fn build_project_guard_list(
                         .flex_fill(),
                     button("Add Guard")
                         .variant(UiButtonVariant::Ghost)
-                        .on_click({
-                            let doc = doc.clone();
-                            move || {
-                                let ev = ev_clone.clone();
-                                doc.update_project(move |p| {
-                                    let mut g = ConfirmationGuard::new(
-                                        ev.clone(),
-                                        "This cannot be undone.",
-                                    );
-                                    g.destructive = true;
-                                    p.confirmation_guards.insert(ev, g);
-                                });
-                            }
-                        })
+                        .on_click(clone!([doc, event => ev_clone], move || {
+                            doc.update_project(clone!([ev_clone => ev], move |p| {
+                                let mut g =
+                                    ConfirmationGuard::new(ev.clone(), "This cannot be undone.");
+                                g.destructive = true;
+                                p.confirmation_guards.insert(ev, g);
+                            }));
+                        }))
                         .build(),
                 ])
                 .gap(Space::Xs)
@@ -1057,37 +959,28 @@ pub(super) fn build_project_guard_list(
     let add_ev = cache
         .borrow_mut()
         .draft_text_state("__proj_add_guard_ev__", "");
-    let commit_add_guard = {
-        let doc = doc.clone();
-        let add_ev = add_ev.clone();
-        move || {
-            let name = add_ev.get_untracked().trim().to_string();
-            if name.is_empty() {
-                return;
-            }
-            add_ev.set("");
-            doc.update_project(move |p| {
-                p.confirmation_guards
-                    .entry(name.clone())
-                    .or_insert_with(|| {
-                        let mut g = ConfirmationGuard::new(
-                            name.clone(),
-                            "Are you sure you want to continue?",
-                        );
-                        g.destructive = is_destructive_event_name(&name);
-                        g
-                    });
-            });
+    let commit_add_guard = clone!([doc, add_ev], move || {
+        let name = add_ev.get_untracked().trim().to_string();
+        if name.is_empty() {
+            return;
         }
-    };
+        add_ev.set("");
+        doc.update_project(move |p| {
+            p.confirmation_guards
+                .entry(name.clone())
+                .or_insert_with(|| {
+                    let mut g =
+                        ConfirmationGuard::new(name.clone(), "Are you sure you want to continue?");
+                    g.destructive = is_destructive_event_name(&name);
+                    g
+                });
+        });
+    });
     items.push(
         hstack(vec![
             text_input(&add_ev)
                 .placeholder("Event name\u{2026}")
-                .on_submit({
-                    let commit = commit_add_guard.clone();
-                    move |_: &str| commit()
-                })
+                .on_submit(clone!([commit_add_guard => commit], move |_: &str| commit()))
                 .build()
                 .flex_fill(),
             button("+ Add")
@@ -1155,8 +1048,8 @@ pub(super) fn build_project_shortcut_list(
             .key(format!("inspector-project-shortcut-record-{i}"))
             .variant(UiButtonVariant::Secondary)
             .active(is_recording)
-            .on_click({
-                let rec_sig = inspector.recording_shortcut.clone();
+            .on_click(clone!(
+                [inspector.recording_shortcut => rec_sig],
                 move || {
                     if is_recording {
                         rec_sig.set(None);
@@ -1164,7 +1057,7 @@ pub(super) fn build_project_shortcut_list(
                         rec_sig.set(Some(ShortcutRecordTarget::ReplaceIndex(i)));
                     }
                 }
-            })
+            ))
             .build();
 
             let mut card_rows = vec![
@@ -1176,16 +1069,15 @@ pub(super) fn build_project_shortcut_list(
                         .truncate()
                         .build()
                         .flex_fill(),
-                    close_icon_btn(format!("Remove shortcut for {}", sc.event), theme).on_click({
-                        let doc = doc.clone();
-                        move || {
+                    close_icon_btn(format!("Remove shortcut for {}", sc.event), theme).on_click(
+                        clone!([doc], move || {
                             doc.update_project(move |p| {
                                 if i < p.keyboard_shortcuts.len() {
                                     p.keyboard_shortcuts.remove(i);
                                 }
                             });
-                        }
-                    }),
+                        }),
+                    ),
                 ])
                 .gap(Space::Xs)
                 .build()
@@ -1246,7 +1138,6 @@ pub(super) fn build_project_shortcut_list(
         node_id: None,
     }) = active_rec
     {
-        let rec_sig = inspector.recording_shortcut.clone();
         let (rec_bg, rec_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.10);
         let rec_border = rec_fg.with_alpha(0.55);
         items.push(
@@ -1261,7 +1152,10 @@ pub(super) fn build_project_shortcut_list(
                 .flex_fill(),
                 button("Cancel")
                     .variant(UiButtonVariant::Ghost)
-                    .on_click(move || rec_sig.set(None))
+                    .on_click(clone!(
+                        [inspector.recording_shortcut => rec_sig],
+                        move || rec_sig.set(None)
+                    ))
                     .build(),
             ])
             .gap(Space::Xs)
@@ -1280,29 +1174,25 @@ pub(super) fn build_project_shortcut_list(
     let add_ev = cache
         .borrow_mut()
         .draft_text_state("__proj_add_sc_ev__", "");
-    let start_recording_new = {
-        let rec_sig = inspector.recording_shortcut.clone();
-        let add_ev = add_ev.clone();
-        move || {
-            let name = add_ev.get_untracked().trim().to_string();
-            if name.is_empty() {
-                return;
-            }
-            add_ev.set("");
-            rec_sig.set(Some(ShortcutRecordTarget::ForEvent {
-                event: name,
-                node_id: None,
-            }));
+    let start_recording_new = clone!([inspector.recording_shortcut => rec_sig, add_ev], move || {
+        let name = add_ev.get_untracked().trim().to_string();
+        if name.is_empty() {
+            return;
         }
-    };
+        add_ev.set("");
+        rec_sig.set(Some(ShortcutRecordTarget::ForEvent {
+            event: name,
+            node_id: None,
+        }));
+    });
     items.push(
         hstack(vec![
             text_input(&add_ev)
                 .placeholder("Event name\u{2026}")
-                .on_submit({
-                    let start = start_recording_new.clone();
+                .on_submit(clone!(
+                    [start_recording_new => start],
                     move |_: &str| start()
-                })
+                ))
                 .build()
                 .flex_fill(),
             button("Record")

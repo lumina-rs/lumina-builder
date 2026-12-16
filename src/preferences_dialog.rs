@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use lumina::{
     Color, CursorStyle, EventResult, Key, KeyEvent, Overflow, Role, Signal, Style, StyleOverride,
-    View,
+    View, clone,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{FileDialog, FileDialogConfig, FileFilter};
@@ -280,14 +280,10 @@ impl PreferencesState {
 
     /// Build the modal (headless — no trigger). Wire the signal externally.
     pub fn build(&self) -> View {
-        let state = self.clone();
-        let dismiss_state = self.clone();
         crate::editor_ui::builder_modal(&self.visible, "preferences-modal")
             .dismiss_on_outside(false)
-            .on_cancel(move || {
-                dismiss_state.cancel();
-            })
-            .content(move || {
+            .on_cancel(clone!([self => st], move || st.cancel()))
+            .content(clone!([self => state], move || {
                 // On first build after becoming visible: re-seed the editing
                 // buffer from the shared settings (shortcuts or the Welcome
                 // screen may have changed settings while the dialog was closed),
@@ -298,7 +294,7 @@ impl PreferencesState {
                     state.snapshot();
                 }
                 state.build_dialog()
-            })
+            }))
             .build()
     }
 
@@ -350,10 +346,7 @@ impl PreferencesState {
                     .focusable(true)
                     .role(Role::Tab)
                     .label(*name)
-                    .on_click({
-                        let state = self.clone();
-                        move || state.select_category(i)
-                    })
+                    .on_click(clone!([self => state], move || state.select_category(i)))
             })
             .collect();
 
@@ -368,30 +361,27 @@ impl PreferencesState {
             })
             .role(Role::Navigation)
             .label("Settings categories")
-            .on_key_down({
-                let state = self.clone();
-                move |e: &KeyEvent| {
-                    let Some(key) = e.key() else {
-                        return EventResult::Propagate;
-                    };
-                    let current = state.category.get();
-                    match key {
-                        Key::Down | Key::Right => {
-                            if current + 1 < cat_count {
-                                state.select_category(current + 1);
-                            }
-                            EventResult::Consume
+            .on_key_down(clone!([self => state], move |e: &KeyEvent| {
+                let Some(key) = e.key() else {
+                    return EventResult::Propagate;
+                };
+                let current = state.category.get();
+                match key {
+                    Key::Down | Key::Right => {
+                        if current + 1 < cat_count {
+                            state.select_category(current + 1);
                         }
-                        Key::Up | Key::Left => {
-                            if current > 0 {
-                                state.select_category(current - 1);
-                            }
-                            EventResult::Consume
-                        }
-                        _ => EventResult::Propagate,
+                        EventResult::Consume
                     }
+                    Key::Up | Key::Left => {
+                        if current > 0 {
+                            state.select_category(current - 1);
+                        }
+                        EventResult::Consume
+                    }
+                    _ => EventResult::Propagate,
                 }
-            });
+            }));
 
         // ── Content area ────────────────────────────────────────────────
         let content = match self.category.get() {
@@ -435,27 +425,22 @@ impl PreferencesState {
         // ── Footer leading action ───────────────────────────────────────
         let reset_btn = widgets::button("Reset All to Defaults")
             .variant(widgets::ButtonVariant::Ghost)
-            .on_click({
-                let state = self.clone();
-                move || {
-                    let defaults = Settings::default();
-                    state.apply_settings(&defaults);
-                }
-            })
+            .on_click(clone!([self => state], move || {
+                let defaults = Settings::default();
+                state.apply_settings(&defaults);
+            }))
             .build();
 
         let density = theme.density().scale;
         let dlg_w = 600.0_f32.min(820.0 / density);
         let dlg_h = 460.0_f32.min(580.0 / density);
-        let cancel_state = self.clone();
-        let save_state = self.clone();
         dialog_shell("Preferences", body_row)
             .size(dlg_w, dlg_h)
             .footer_leading(reset_btn)
             .cancel_label("Cancel")
-            .on_cancel(move || cancel_state.cancel())
+            .on_cancel(clone!([self => st], move || st.cancel()))
             .confirm_label("Save")
-            .on_confirm(move || save_state.save())
+            .on_confirm(clone!([self => st], move || st.save()))
             .build()
     }
 
@@ -475,38 +460,41 @@ impl PreferencesState {
         items.push(pref_row_resettable(
             "Builder Theme",
             widgets::select_with_state(&theme_labels, &self.builder_theme)
-                .on_change({
-                    let live = self.live.clone();
-                    let path_field = self.theme_file_path.clone();
+                .on_change(clone!(
+                    [self.live => live, self.theme_file_path => path_field],
                     move |idx, _| {
                         let next = BuilderTheme::from_index(idx, &path_field.get_untracked());
                         live.set_builder_theme(next);
                     }
-                })
+                ))
                 .build(),
             tc.text_secondary,
             small,
-            field_reset_btn("builder-theme", "Builder Theme", theme_modified, {
-                let state = self.builder_theme.clone();
-                let path_field = self.theme_file_path.clone();
-                let live = self.live.clone();
-                move || {
-                    state.set(Some(BuilderTheme::Studio.to_index()));
-                    path_field.set("");
-                    live.set_builder_theme(BuilderTheme::Studio);
-                }
-            }),
+            field_reset_btn(
+                "builder-theme",
+                "Builder Theme",
+                theme_modified,
+                clone!(
+                    [
+                        self.builder_theme => state,
+                        self.theme_file_path => path_field,
+                        self.live => live,
+                    ],
+                    move || {
+                        state.set(Some(BuilderTheme::Studio.to_index()));
+                        path_field.set("");
+                        live.set_builder_theme(BuilderTheme::Studio);
+                    }
+                ),
+            ),
         ));
 
         if active_theme_idx == BuilderTheme::CUSTOM_FILE_INDEX {
             let path_input = widgets::text_input(&self.theme_file_path)
                 .placeholder("/path/to/my.theme.toml or .json")
-                .on_change({
-                    let live = self.live.clone();
-                    move |text: &str| {
-                        live.set_builder_theme(BuilderTheme::File(text.to_string()));
-                    }
-                })
+                .on_change(clone!([self.live => live], move |text: &str| {
+                    live.set_builder_theme(BuilderTheme::File(text.to_string()));
+                }))
                 .build()
                 .with_style(|s| s.flex_grow(1.0));
 
@@ -514,9 +502,8 @@ impl PreferencesState {
             let file_row = {
                 let browse_btn = widgets::button("Browse\u{2026}")
                     .variant(widgets::ButtonVariant::Secondary)
-                    .on_click({
-                        let path_field = self.theme_file_path.clone();
-                        let live = self.live.clone();
+                    .on_click(clone!(
+                        [self.theme_file_path => path_field, self.live => live],
                         move || {
                             let cfg = FileDialogConfig::new().title("Select Theme File").filter(
                                 FileFilter::new("Lumina Theme (TOML / JSON)", &["toml", "json"]),
@@ -527,18 +514,17 @@ impl PreferencesState {
                                 live.set_builder_theme(BuilderTheme::File(path_str));
                             }
                         }
-                    })
+                    ))
                     .build();
                 let reload_btn = widgets::button("Reload")
                     .variant(widgets::ButtonVariant::Secondary)
-                    .on_click({
-                        let path_field = self.theme_file_path.clone();
-                        let live = self.live.clone();
+                    .on_click(clone!(
+                        [self.theme_file_path => path_field, self.live => live],
                         move || {
                             let p = path_field.get_untracked();
                             let _ = live.load_chrome_theme_file(&p);
                         }
-                    })
+                    ))
                     .build();
                 hstack(vec![path_input, browse_btn, reload_btn])
                     .gap(Space::Sm)
@@ -566,42 +552,39 @@ impl PreferencesState {
         {
             let export_btn = widgets::button("Export Current Theme\u{2026}")
                 .variant(widgets::ButtonVariant::Secondary)
-                .on_click({
-                    let live = self.live.clone();
-                    move || {
-                        let cfg = FileDialogConfig::new()
-                            .title("Export Builder Theme")
-                            .default_name("builder.theme.toml")
-                            .filter(FileFilter::new("TOML Theme", &["toml"]))
-                            .filter(FileFilter::new("JSON Theme", &["json"]));
-                        if let Some(path) = FileDialog::save_file(cfg) {
-                            let current = ThemeContext::current_theme();
-                            let theme_cfg = lumina_ui::ThemeConfig::from_theme(current.as_ref());
-                            let is_json = path
-                                .extension()
-                                .and_then(|e| e.to_str())
-                                .is_some_and(|e| e.eq_ignore_ascii_case("json"));
-                            let serialized = if is_json {
-                                theme_cfg.to_json()
-                            } else {
-                                theme_cfg.to_toml()
-                            };
-                            match serialized {
-                                Ok(text) => {
-                                    if let Err(e) = std::fs::write(&path, text) {
-                                        live.chrome_theme_error
-                                            .set(Some(format!("Failed to write theme: {e}")));
-                                    } else {
-                                        live.chrome_theme_error.set(None);
-                                    }
+                .on_click(clone!([self.live => live], move || {
+                    let cfg = FileDialogConfig::new()
+                        .title("Export Builder Theme")
+                        .default_name("builder.theme.toml")
+                        .filter(FileFilter::new("TOML Theme", &["toml"]))
+                        .filter(FileFilter::new("JSON Theme", &["json"]));
+                    if let Some(path) = FileDialog::save_file(cfg) {
+                        let current = ThemeContext::current_theme();
+                        let theme_cfg = lumina_ui::ThemeConfig::from_theme(current.as_ref());
+                        let is_json = path
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+                        let serialized = if is_json {
+                            theme_cfg.to_json()
+                        } else {
+                            theme_cfg.to_toml()
+                        };
+                        match serialized {
+                            Ok(text) => {
+                                if let Err(e) = std::fs::write(&path, text) {
+                                    live.chrome_theme_error
+                                        .set(Some(format!("Failed to write theme: {e}")));
+                                } else {
+                                    live.chrome_theme_error.set(None);
                                 }
-                                Err(e) => {
-                                    live.chrome_theme_error.set(Some(e.to_string()));
-                                }
+                            }
+                            Err(e) => {
+                                live.chrome_theme_error.set(Some(e.to_string()));
                             }
                         }
                     }
-                })
+                }))
                 .build();
             items.push(pref_row(
                 "Starter File",
@@ -618,22 +601,23 @@ impl PreferencesState {
         items.push(pref_row_resettable(
             "UI Size",
             widgets::select_with_state(&size_labels, &self.size)
-                .on_change({
-                    let live = self.live.clone();
+                .on_change(clone!(
+                    [self.live => live],
                     move |idx, _| live.set_size(SizePreset::from_index(idx))
-                })
+                ))
                 .build(),
             tc.text_secondary,
             small,
-            field_reset_btn("ui-size", "UI Size", size_modified, {
-                let state = self.size.clone();
-                let live = self.live.clone();
-                move || {
+            field_reset_btn(
+                "ui-size",
+                "UI Size",
+                size_modified,
+                clone!([self.size => state, self.live => live], move || {
                     let def = SizePreset::default();
                     state.set(Some(def.to_index()));
                     live.set_size(def);
-                }
-            }),
+                }),
+            ),
         ));
 
         if active_theme_idx == 0 {
@@ -645,31 +629,31 @@ impl PreferencesState {
             items.push(pref_row_resettable(
                 "Color Scheme",
                 widgets::select_with_state(&scheme_labels, &self.scheme)
-                    .on_change({
-                        let live = self.live.clone();
+                    .on_change(clone!(
+                        [self.live => live],
                         move |idx, _| live.set_scheme(&SchemePreference::from_index(idx))
-                    })
+                    ))
                     .build(),
                 tc.text_secondary,
                 small,
-                field_reset_btn("color-scheme", "Color Scheme", scheme_modified, {
-                    let state = self.scheme.clone();
-                    let live = self.live.clone();
-                    move || {
+                field_reset_btn(
+                    "color-scheme",
+                    "Color Scheme",
+                    scheme_modified,
+                    clone!([self.scheme => state, self.live => live], move || {
                         let def = SchemePreference::default();
                         state.set(Some(def.to_index()));
                         live.set_scheme(&def);
-                    }
-                }),
+                    }),
+                ),
             ));
 
             // Custom Accent Color (live-previewed via StudioTheme)
             let accent_modified = self.accent_enabled.get();
             items.push(toggle_row_resettable(
                 widgets::toggle(&self.accent_enabled, "Custom accent color")
-                    .on_change({
-                        let live = self.live.clone();
-                        let swatch = self.accent_swatch.clone();
+                    .on_change(clone!(
+                        [self.live => live, self.accent_swatch => swatch],
                         move |enabled| {
                             if enabled {
                                 live.set_accent_color(Some(swatch.color()));
@@ -677,30 +661,34 @@ impl PreferencesState {
                                 live.set_accent_color(None);
                             }
                         }
-                    })
+                    ))
                     .build(),
-                field_reset_btn("accent-color", "Custom accent color", accent_modified, {
-                    let enabled_sig = self.accent_enabled.clone();
-                    let swatch = self.accent_swatch.clone();
-                    let live = self.live.clone();
-                    move || {
-                        enabled_sig.set(false);
-                        swatch.seed(DEFAULT_CUSTOM_ACCENT);
-                        live.set_accent_color(None);
-                    }
-                }),
+                field_reset_btn(
+                    "accent-color",
+                    "Custom accent color",
+                    accent_modified,
+                    clone!(
+                        [
+                            self.accent_enabled => enabled_sig,
+                            self.accent_swatch => swatch,
+                            self.live => live,
+                        ],
+                        move || {
+                            enabled_sig.set(false);
+                            swatch.seed(DEFAULT_CUSTOM_ACCENT);
+                            live.set_accent_color(None);
+                        }
+                    ),
+                ),
             ));
             if self.accent_enabled.get() {
                 let current_hex = format_hex_color(self.accent_swatch.color());
                 let picker = widgets::color_swatch(&self.accent_swatch)
                     .label("Accent Color")
                     .key("prefs-accent-swatch")
-                    .on_change({
-                        let live = self.live.clone();
-                        move |color: Color| {
-                            live.set_accent_color(Some(color));
-                        }
-                    })
+                    .on_change(clone!([self.live => live], move |color: Color| {
+                        live.set_accent_color(Some(color));
+                    }))
                     .build();
                 let hex_lbl = label(&current_hex).caption().build();
                 let swatch_row = hstack(vec![picker, hex_lbl]).gap(Space::Sm).build();
@@ -720,9 +708,8 @@ impl PreferencesState {
         items.push(pref_row_resettable(
             "Canvas Background",
             widgets::select_with_state(&bg_labels, &self.canvas_bg)
-                .on_change({
-                    let live = self.live.clone();
-                    let swatch = self.canvas_bg_swatch.clone();
+                .on_change(clone!(
+                    [self.live => live, self.canvas_bg_swatch => swatch],
                     move |idx, _| {
                         let bg = match idx {
                             1 => CanvasBackground::SystemWindow,
@@ -731,34 +718,36 @@ impl PreferencesState {
                         };
                         live.set_canvas_background(bg);
                     }
-                })
+                ))
                 .build(),
             tc.text_secondary,
             small,
-            field_reset_btn("canvas-bg", "Canvas Background", bg_modified, {
-                let state = self.canvas_bg.clone();
-                let swatch = self.canvas_bg_swatch.clone();
-                let live = self.live.clone();
-                move || {
-                    state.set(Some(CanvasBackground::ThemeDefault.index()));
-                    swatch.seed(DEFAULT_CUSTOM_CANVAS_BG);
-                    live.set_canvas_background(CanvasBackground::ThemeDefault);
-                }
-            }),
+            field_reset_btn(
+                "canvas-bg",
+                "Canvas Background",
+                bg_modified,
+                clone!(
+                    [
+                        self.canvas_bg => state,
+                        self.canvas_bg_swatch => swatch,
+                        self.live => live,
+                    ],
+                    move || {
+                        state.set(Some(CanvasBackground::ThemeDefault.index()));
+                        swatch.seed(DEFAULT_CUSTOM_CANVAS_BG);
+                        live.set_canvas_background(CanvasBackground::ThemeDefault);
+                    }
+                ),
+            ),
         ));
         if self.canvas_bg.get() == Some(2) {
             let current_hex = format_hex_color(self.canvas_bg_swatch.color());
             let picker = widgets::color_swatch(&self.canvas_bg_swatch)
                 .label("Canvas Background Color")
                 .key("prefs-canvas-bg-swatch")
-                .on_change({
-                    let live = self.live.clone();
-                    move |color: Color| {
-                        live.set_canvas_background(CanvasBackground::Custom(format_hex_color(
-                            color,
-                        )));
-                    }
-                })
+                .on_change(clone!([self.live => live], move |color: Color| {
+                    live.set_canvas_background(CanvasBackground::Custom(format_hex_color(color)));
+                }))
                 .build();
             let hex_lbl = label(&current_hex).caption().build();
             let swatch_row = hstack(vec![picker, hex_lbl]).gap(Space::Sm).build();
@@ -789,19 +778,24 @@ impl PreferencesState {
             .flex_fill();
 
         let save_dir_modified = self.save_dir.get() != defaults.project.default_save_dir;
-        let save_dir_reset =
-            field_reset_btn("save-dir", "Default Save Directory", save_dir_modified, {
-                let field = self.save_dir.clone();
-                let def_dir = defaults.project.default_save_dir.clone();
+        let save_dir_reset = field_reset_btn(
+            "save-dir",
+            "Default Save Directory",
+            save_dir_modified,
+            clone!(
+                [
+                    self.save_dir => field,
+                    defaults.project.default_save_dir => def_dir,
+                ],
                 move || field.set(&def_dir)
-            });
+            ),
+        );
 
         #[cfg(not(target_arch = "wasm32"))]
         let dir_row = {
-            let save_dir = self.save_dir.clone();
             let browse_btn = widgets::button("Browse\u{2026}")
                 .variant(widgets::ButtonVariant::Secondary)
-                .on_click(move || {
+                .on_click(clone!([self.save_dir => save_dir], move || {
                     let mut config = FileDialogConfig::new().title("Choose Default Save Directory");
                     let current = save_dir.get_untracked();
                     if !current.trim().is_empty() {
@@ -813,7 +807,7 @@ impl PreferencesState {
                     if let Some(chosen) = FileDialog::open_directory(config) {
                         save_dir.set(&chosen.to_string_lossy());
                     }
-                })
+                }))
                 .build();
             let mut row = vec![dir_input, browse_btn];
             if let Some(btn) = save_dir_reset {
@@ -838,6 +832,7 @@ impl PreferencesState {
 
         let welcome_modified =
             self.show_welcome_on_startup.get() != defaults.project.show_welcome_on_startup;
+        let welcome_def = defaults.project.show_welcome_on_startup;
         let welcome_row = toggle_row_resettable(
             widgets::toggle(
                 &self.show_welcome_on_startup,
@@ -848,16 +843,16 @@ impl PreferencesState {
                 "show-welcome",
                 "Show welcome screen on startup",
                 welcome_modified,
-                {
-                    let sig = self.show_welcome_on_startup.clone();
-                    let def = defaults.project.show_welcome_on_startup;
-                    move || sig.set(def)
-                },
+                clone!(
+                    [self.show_welcome_on_startup => sig],
+                    move || sig.set(welcome_def)
+                ),
             ),
         );
 
         let remember_tpl_modified =
             self.remember_project_template.get() != defaults.project.remember_project_template;
+        let remember_tpl_def = defaults.project.remember_project_template;
         let remember_tpl_row = toggle_row_resettable(
             widgets::toggle(
                 &self.remember_project_template,
@@ -868,11 +863,10 @@ impl PreferencesState {
                 "remember-template",
                 "Remember last-used theme & canvas size",
                 remember_tpl_modified,
-                {
-                    let sig = self.remember_project_template.clone();
-                    let def = defaults.project.remember_project_template;
-                    move || sig.set(def)
-                },
+                clone!(
+                    [self.remember_project_template => sig],
+                    move || sig.set(remember_tpl_def)
+                ),
             ),
         );
 
@@ -892,9 +886,8 @@ impl PreferencesState {
             .disabled(remembered_tpl.is_none())
             .build()
             .key("prefs-clear-template")
-            .on_click({
-                let shared = self.shared_settings.clone();
-                let rev = self.settings_revision.clone();
+            .on_click(clone!(
+                [self.shared_settings => shared, self.settings_revision => rev],
                 move || {
                     {
                         let mut s = shared.borrow_mut();
@@ -906,7 +899,7 @@ impl PreferencesState {
                     }
                     rev.update(|r| *r = r.wrapping_add(1));
                 }
-            });
+            ));
         let tpl_status_row = hstack(vec![
             label(&tpl_summary).caption().wrap().build().flex_fill(),
             clear_tpl_btn,
@@ -917,6 +910,7 @@ impl PreferencesState {
 
         let autosave_on = self.autosave_enabled.get();
         let autosave_modified = autosave_on != defaults.project.autosave_enabled;
+        let autosave_def = defaults.project.autosave_enabled;
         let autosave_row = toggle_row_resettable(
             widgets::toggle(
                 &self.autosave_enabled,
@@ -927,11 +921,10 @@ impl PreferencesState {
                 "autosave-enabled",
                 "Save automatic crash-recovery drafts",
                 autosave_modified,
-                {
-                    let sig = self.autosave_enabled.clone();
-                    let def = defaults.project.autosave_enabled;
-                    move || sig.set(def)
-                },
+                clone!(
+                    [self.autosave_enabled => sig],
+                    move || sig.set(autosave_def)
+                ),
             ),
         );
         let default_interval = defaults.project.effective_autosave_interval_secs() as f32;
@@ -979,10 +972,10 @@ impl PreferencesState {
                     "autosave-interval",
                     "Max interval (s)",
                     interval_modified,
-                    {
-                        let num = self.autosave_interval_secs.clone();
+                    clone!(
+                        [self.autosave_interval_secs => num],
                         move || num.set(default_interval)
-                    },
+                    ),
                 ),
             ),
             label(autosave_hint).caption().tertiary().wrap().build(),
@@ -1004,9 +997,8 @@ impl PreferencesState {
             let clear_btn = widgets::button("Clear Recent")
                 .variant(widgets::ButtonVariant::Secondary)
                 .disabled(recent_count == 0)
-                .on_click({
-                    let shared = self.shared_settings.clone();
-                    let rev = self.settings_revision.clone();
+                .on_click(clone!(
+                    [self.shared_settings => shared, self.settings_revision => rev],
                     move || {
                         {
                             let mut s = shared.borrow_mut();
@@ -1017,7 +1009,7 @@ impl PreferencesState {
                         }
                         rev.update(|r| *r += 1);
                     }
-                })
+                ))
                 .build();
 
             items.push(section_heading("Recent Projects", tc.text, body));
@@ -1049,9 +1041,8 @@ impl PreferencesState {
         let reset_indicators_btn = widgets::button("Reset Indicators")
             .variant(widgets::ButtonVariant::Secondary)
             .disabled(seen_guides == 0)
-            .on_click({
-                let shared = self.shared_settings.clone();
-                let rev = self.settings_revision.clone();
+            .on_click(clone!(
+                [self.shared_settings => shared, self.settings_revision => rev],
                 move || {
                     {
                         let mut s = shared.borrow_mut();
@@ -1063,7 +1054,7 @@ impl PreferencesState {
                     }
                     rev.update(|r| *r = r.wrapping_add(1));
                 }
-            })
+            ))
             .build();
 
         let guides_row = hstack(vec![
@@ -1076,8 +1067,10 @@ impl PreferencesState {
 
         let defaults = Settings::default();
         let default_zoom_pct = defaults.editor.default_zoom * 100.0;
+        let def_zoom_factor = defaults.editor.default_zoom;
         let zoom_modified = (self.default_zoom.get() - default_zoom_pct).abs() >= 0.5;
-        let badges_modified = self.lint_badges_visible.get() != defaults.editor.lint_badges_visible;
+        let def_lint_badges = defaults.editor.lint_badges_visible;
+        let badges_modified = self.lint_badges_visible.get() != def_lint_badges;
 
         let items = vec![
             section_heading("Canvas Zoom", tc.text, body),
@@ -1090,46 +1083,47 @@ impl PreferencesState {
                         crate::canvas::MAX_ZOOM * 100.0,
                     )
                     .step(25.0)
-                    .on_change({
-                        let live = self.live.clone();
+                    .on_change(clone!(
+                        [self.live => live],
                         move |pct: f32| live.set_default_zoom(pct / 100.0)
-                    })
+                    ))
                     .build(),
                 tc.text_secondary,
                 small,
-                field_reset_btn("default-zoom", "Default zoom (%)", zoom_modified, {
-                    let zoom_num = self.default_zoom.clone();
-                    let live = self.live.clone();
-                    let def_factor = defaults.editor.default_zoom;
-                    move || {
-                        zoom_num.set(default_zoom_pct);
-                        live.set_default_zoom(def_factor);
-                    }
-                }),
+                field_reset_btn(
+                    "default-zoom",
+                    "Default zoom (%)",
+                    zoom_modified,
+                    clone!(
+                        [self.default_zoom => zoom_num, self.live => live],
+                        move || {
+                            zoom_num.set(default_zoom_pct);
+                            live.set_default_zoom(def_zoom_factor);
+                        }
+                    ),
+                ),
             ),
             label("Applied when creating or opening a project, and on Zoom to Fit.").caption().tertiary()
                 .build(),
             section_heading("Design Lint", tc.text, body),
             toggle_row_resettable(
                 widgets::toggle(&self.lint_badges_visible, "Show canvas lint badges")
-                    .on_change({
-                        let live = self.live.clone();
+                    .on_change(clone!(
+                        [self.live => live],
                         move |visible: bool| live.set_lint_badges_visible(visible)
-                    })
+                    ))
                     .build(),
                 field_reset_btn(
                     "lint-badges",
                     "Show canvas lint badges",
                     badges_modified,
-                    {
-                        let sig = self.lint_badges_visible.clone();
-                        let live = self.live.clone();
-                        let def = defaults.editor.lint_badges_visible;
+                    clone!(
+                        [self.lint_badges_visible => sig, self.live => live],
                         move || {
-                            sig.set(def);
-                            live.set_lint_badges_visible(def);
+                            sig.set(def_lint_badges);
+                            live.set_lint_badges_visible(def_lint_badges);
                         }
-                    },
+                    ),
                 ),
             ),
             label("Overlay warning and error badges on flagged widgets in the canvas. Disabling hides only the canvas overlay; the Design Lint panel, status bar, and export checks stay active.").caption().tertiary()

@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use lumina::{
     AlignItems, CapStyle, Color, CursorStyle, EventResult, FontWeight, Overflow, PointerEvent,
-    Role, Shape, Signal, StrokePattern, Style, StyleOverride, View,
+    Role, Shape, Signal, StrokePattern, Style, StyleOverride, View, clone,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
@@ -351,10 +351,9 @@ impl FlowViewState {
     }
 
     fn build_context_menu_registration(&self, actions: FlowActions) -> OverlayRegistration {
-        let content: Rc<dyn Fn() -> View> = {
-            let st = self.clone();
-            Rc::new(move || st.build_context_menu_content(&actions))
-        };
+        let content: Rc<dyn Fn() -> View> = Rc::new(clone!([self => st], move || {
+            st.build_context_menu_content(&actions)
+        }));
         OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
             self.ctx_visible.clone(),
             self.ctx_position.clone(),
@@ -375,42 +374,42 @@ impl FlowViewState {
                     let has_manual_pos = screen.flow_position.is_some();
                     let is_only = proj.screens.len() <= 1;
 
-                    let edit = Rc::clone(&actions.edit_screen);
-                    let preview = Rc::clone(&actions.preview_screen);
-                    let set_start = Rc::clone(&actions.set_start_screen);
-                    let dup = Rc::clone(&actions.duplicate_screen);
-                    let del = Rc::clone(&actions.delete_screen);
-                    let st_reset = self.clone();
-                    let st_del = self.clone();
-
                     vec![
-                        menu_item("Edit Screen").action(move || edit(idx)).into(),
+                        menu_item("Edit Screen")
+                            .action(clone!([actions.edit_screen => edit], move || edit(idx)))
+                            .into(),
                         menu_item("Preview Here")
-                            .action(move || preview(idx))
+                            .action(clone!([actions.preview_screen => preview], move || {
+                                preview(idx)
+                            }))
                             .into(),
                         menu_separator(),
                         menu_item("Set as Start Screen")
                             .disabled(is_start || is_overlay)
-                            .action(move || set_start(idx))
+                            .action(clone!([actions.set_start_screen => set_start], move || {
+                                set_start(idx)
+                            }))
                             .into(),
-                        menu_item("Duplicate").action(move || dup(idx)).into(),
+                        menu_item("Duplicate")
+                            .action(clone!([actions.duplicate_screen => dup], move || dup(idx)))
+                            .into(),
                         menu_item("Reset Card Position")
                             .disabled(!has_manual_pos)
-                            .action(move || {
-                                st_reset.update_project(move |p| {
+                            .action(clone!([self => st], move || {
+                                st.update_project(move |p| {
                                     if let Some(s) = p.screens.get_mut(idx) {
                                         s.flow_position = None;
                                     }
                                 });
-                            })
+                            }))
                             .into(),
                         menu_separator(),
                         menu_item("Delete")
                             .disabled(is_only)
-                            .action(move || {
+                            .action(clone!([actions.delete_screen => del, self => st], move || {
                                 del(idx);
-                                st_del.selection.set(FlowSelection::None);
-                            })
+                                st.selection.set(FlowSelection::None);
+                            }))
                             .into(),
                     ]
                 } else {
@@ -436,45 +435,47 @@ impl FlowViewState {
                     let current_tr = edge.transition_override;
 
                     let preview_item = if let Some(target_idx) = edge.target_screen_idx {
-                        let preview_edge = Rc::clone(&actions.preview_edge);
                         let eff_tr = edge.effective_transition;
                         menu_item("Preview Transition")
-                            .action(move || preview_edge(src_idx, target_idx, current_mode, eff_tr))
+                            .action(clone!([actions.preview_edge => preview_edge], move || {
+                                preview_edge(src_idx, target_idx, current_mode, eff_tr)
+                            }))
                             .into()
                     } else {
                         menu_item("Preview Transition").disabled(true).into()
                     };
 
-                    let jump = Rc::clone(&actions.jump_to_widget);
-                    let jump_id = node_id.clone();
-
                     // Mode submenu
                     let make_mode_item = |lbl: &str, nav_mode: NavMode| -> MenuEntry {
-                        let st = self.clone();
-                        let target_name = current_target.clone();
-                        let id = node_id.clone();
-                        let ev = ev_name.clone();
                         menu_item(lbl)
                             .checked(current_mode == nav_mode)
-                            .action(move || {
-                                let target_name = target_name.clone();
-                                let id = id.clone();
-                                let ev = ev.clone();
-                                st.update_project(move |p| {
-                                    if let Some(scr) = p.screens.get_mut(src_idx)
-                                        && let Some(node) = scr.root.find_node_mut(&id)
-                                    {
-                                        node.events.insert(
-                                            ev,
-                                            EventAction::navigate_to_configured(
-                                                &target_name,
-                                                nav_mode,
-                                                current_tr,
-                                            ),
-                                        );
-                                    }
-                                });
-                            })
+                            .action(clone!(
+                                [
+                                    self => st,
+                                    current_target => target_name,
+                                    node_id => id,
+                                    ev_name => ev,
+                                ],
+                                move || {
+                                    st.update_project(clone!(
+                                        [target_name, id, ev],
+                                        move |p| {
+                                            if let Some(scr) = p.screens.get_mut(src_idx)
+                                                && let Some(node) = scr.root.find_node_mut(&id)
+                                            {
+                                                node.events.insert(
+                                                    ev,
+                                                    EventAction::navigate_to_configured(
+                                                        &target_name,
+                                                        nav_mode,
+                                                        current_tr,
+                                                    ),
+                                                );
+                                            }
+                                        }
+                                    ));
+                                }
+                            ))
                             .into()
                     };
                     let mode_entries = vec![
@@ -486,31 +487,35 @@ impl FlowViewState {
                     // Transition submenu
                     let make_tr_item =
                         |lbl: String, tr_ov: Option<NavTransitionKind>| -> MenuEntry {
-                            let st = self.clone();
-                            let target_name = current_target.clone();
-                            let id = node_id.clone();
-                            let ev = ev_name.clone();
                             menu_item(lbl)
                                 .checked(current_tr == tr_ov)
-                                .action(move || {
-                                    let target_name = target_name.clone();
-                                    let id = id.clone();
-                                    let ev = ev.clone();
-                                    st.update_project(move |p| {
-                                        if let Some(scr) = p.screens.get_mut(src_idx)
-                                            && let Some(node) = scr.root.find_node_mut(&id)
-                                        {
-                                            node.events.insert(
-                                                ev,
-                                                EventAction::navigate_to_configured(
-                                                    &target_name,
-                                                    current_mode,
-                                                    tr_ov,
-                                                ),
-                                            );
-                                        }
-                                    });
-                                })
+                                .action(clone!(
+                                    [
+                                        self => st,
+                                        current_target => target_name,
+                                        node_id => id,
+                                        ev_name => ev,
+                                    ],
+                                    move || {
+                                        st.update_project(clone!(
+                                            [target_name, id, ev],
+                                            move |p| {
+                                                if let Some(scr) = p.screens.get_mut(src_idx)
+                                                    && let Some(node) = scr.root.find_node_mut(&id)
+                                                {
+                                                    node.events.insert(
+                                                        ev,
+                                                        EventAction::navigate_to_configured(
+                                                            &target_name,
+                                                            current_mode,
+                                                            tr_ov,
+                                                        ),
+                                                    );
+                                                }
+                                            }
+                                        ));
+                                    }
+                                ))
                                 .into()
                         };
                     let tr_entries = vec![
@@ -541,43 +546,41 @@ impl FlowViewState {
                         .iter()
                         .enumerate()
                         .map(|(i, s)| {
-                            let st = self.clone();
-                            let new_target = s.name.clone();
-                            let id = node_id.clone();
-                            let ev = ev_name.clone();
                             menu_item(&s.name)
                                 .checked(edge.target_screen_idx == Some(i))
-                                .action(move || {
-                                    let new_target = new_target.clone();
-                                    let id = id.clone();
-                                    let ev = ev.clone();
-                                    st.update_project(move |p| {
-                                        if let Some(scr) = p.screens.get_mut(src_idx)
-                                            && let Some(node) = scr.root.find_node_mut(&id)
-                                        {
-                                            node.events.insert(
-                                                ev,
-                                                EventAction::navigate_to_configured(
-                                                    &new_target,
-                                                    current_mode,
-                                                    current_tr,
-                                                ),
-                                            );
-                                        }
-                                    });
-                                })
+                                .action(clone!(
+                                    [self => st, s.name => new_target, node_id => id, ev_name => ev],
+                                    move || {
+                                        st.update_project(clone!(
+                                            [new_target, id, ev],
+                                            move |p| {
+                                                if let Some(scr) = p.screens.get_mut(src_idx)
+                                                    && let Some(node) = scr.root.find_node_mut(&id)
+                                                {
+                                                    node.events.insert(
+                                                        ev,
+                                                        EventAction::navigate_to_configured(
+                                                            &new_target,
+                                                            current_mode,
+                                                            current_tr,
+                                                        ),
+                                                    );
+                                                }
+                                            }
+                                        ));
+                                    }
+                                ))
                                 .into()
                         })
                         .collect();
 
-                    let st_remove = self.clone();
-                    let rm_id = node_id;
-                    let rm_ev = ev_name;
-
                     vec![
                         preview_item,
                         menu_item("Jump to Trigger Widget")
-                            .action(move || jump(src_idx, jump_id.clone()))
+                            .action(clone!(
+                                [actions.jump_to_widget => jump, node_id => jump_id],
+                                move || jump(src_idx, jump_id.clone())
+                            ))
                             .into(),
                         menu_separator(),
                         menu_item("Mode").submenu(mode_entries).into(),
@@ -587,18 +590,16 @@ impl FlowViewState {
                             .into(),
                         menu_separator(),
                         menu_item("Remove Binding")
-                            .action(move || {
-                                let id = rm_id.clone();
-                                let ev = rm_ev.clone();
-                                st_remove.update_project(move |p| {
+                            .action(clone!([self => st], move || {
+                                st.update_project(clone!([node_id => id, ev_name => ev], move |p| {
                                     if let Some(scr) = p.screens.get_mut(src_idx)
                                         && let Some(node) = scr.root.find_node_mut(&id)
                                     {
                                         node.events.remove(&ev);
                                     }
-                                });
-                                st_remove.selection.set(FlowSelection::None);
-                            })
+                                }));
+                                st.selection.set(FlowSelection::None);
+                            }))
                             .into(),
                     ]
                 } else {
@@ -620,24 +621,24 @@ impl FlowViewState {
         actions: &FlowActions,
     ) -> Vec<MenuEntry> {
         let add_item = if let Some(pos) = world_pos {
-            let add_at = Rc::clone(&actions.add_screen_at);
             menu_item("Add Screen Here")
-                .action(move || add_at(pos))
+                .action(clone!([actions.add_screen_at => add_at], move || {
+                    add_at(pos)
+                }))
                 .into()
         } else {
-            let add = Rc::clone(&actions.add_screen);
-            menu_item("Add Screen").action(move || add()).into()
+            menu_item("Add Screen")
+                .action(clone!([actions.add_screen => add], move || add()))
+                .into()
         };
-        let st_fit = self.clone();
-        let st_reset = self.clone();
         vec![
             add_item,
             menu_separator(),
             menu_item("Fit View")
-                .action(move || st_fit.fit_view())
+                .action(clone!([self => st], move || st.fit_view()))
                 .into(),
             menu_item("Reset Layout")
-                .action(move || st_reset.reset_layout())
+                .action(clone!([self => st], move || st.reset_layout()))
                 .into(),
         ]
     }
@@ -706,41 +707,26 @@ impl FlowViewState {
             spacer().into(),
             widgets::button("-")
                 .variant(ButtonVariant::Ghost)
-                .on_click({
-                    let st = self.clone();
-                    move || st.zoom_out()
-                })
+                .on_click(clone!([self => st], move || st.zoom_out()))
                 .build(),
             label(format!("{}%", (zoom * 100.0).round() as i32))
                 .caption()
                 .build(),
             widgets::button("+")
                 .variant(ButtonVariant::Ghost)
-                .on_click({
-                    let st = self.clone();
-                    move || st.zoom_in()
-                })
+                .on_click(clone!([self => st], move || st.zoom_in()))
                 .build(),
             widgets::button("Fit")
                 .variant(ButtonVariant::Ghost)
-                .on_click({
-                    let st = self.clone();
-                    move || st.fit_view()
-                })
+                .on_click(clone!([self => st], move || st.fit_view()))
                 .build(),
             widgets::button("Reset Layout")
                 .variant(ButtonVariant::Ghost)
-                .on_click({
-                    let st = self.clone();
-                    move || st.reset_layout()
-                })
+                .on_click(clone!([self => st], move || st.reset_layout()))
                 .build(),
             widgets::button("+ Screen")
                 .variant(ButtonVariant::Secondary)
-                .on_click({
-                    let add = Rc::clone(&actions.add_screen);
-                    move || add()
-                })
+                .on_click(clone!([actions.add_screen => add], move || add()))
                 .build(),
         ];
 
@@ -952,12 +938,6 @@ impl FlowViewState {
             );
         }
 
-        let st_down = self.clone();
-        let st_move = self.clone();
-        let st_up = self.clone();
-        let st_wheel = self.clone();
-        let st_ctx = self.clone();
-
         View::new()
             .key("flow-canvas")
             .style(
@@ -971,62 +951,60 @@ impl FlowViewState {
             )
             .role(Role::Group)
             .label("Screen flow canvas")
-            .on_pointer_down(move |e: &PointerEvent| {
+            .on_pointer_down(clone!([self => st], move |e: &PointerEvent| {
                 if e.button != 0 {
                     return EventResult::Propagate;
                 }
-                st_down.selection.set(FlowSelection::None);
-                let start_pan = st_down.pan.get_untracked();
-                *st_down.panning.borrow_mut() = Some(PanDrag {
+                st.selection.set(FlowSelection::None);
+                let start_pan = st.pan.get_untracked();
+                *st.panning.borrow_mut() = Some(PanDrag {
                     start_pointer: (e.x, e.y),
                     start_pan,
                 });
                 EventResult::ConsumeAndCapture
-            })
-            .on_pointer_move(move |e: &PointerEvent| {
-                if let Some(drag) = *st_move.panning.borrow() {
+            }))
+            .on_pointer_move(clone!([self => st], move |e: &PointerEvent| {
+                if let Some(drag) = *st.panning.borrow() {
                     let dx = e.x - drag.start_pointer.0;
                     let dy = e.y - drag.start_pointer.1;
-                    st_move
-                        .pan
-                        .set((drag.start_pan.0 + dx, drag.start_pan.1 + dy));
+                    st.pan.set((drag.start_pan.0 + dx, drag.start_pan.1 + dy));
                     return EventResult::Consume;
                 }
                 EventResult::Propagate
-            })
-            .on_pointer_up(move |_e: &PointerEvent| {
-                if st_up.panning.borrow_mut().take().is_some() {
+            }))
+            .on_pointer_up(clone!([self => st], move |_e: &PointerEvent| {
+                if st.panning.borrow_mut().take().is_some() {
                     return EventResult::Release;
                 }
                 EventResult::Propagate
-            })
-            .on_context_menu(move |e: &PointerEvent| {
-                let cur_pan = st_ctx.pan.get_untracked();
-                let cur_zoom = st_ctx.zoom.get_untracked().max(MIN_ZOOM);
+            }))
+            .on_context_menu(clone!([self => st], move |e: &PointerEvent| {
+                let cur_pan = st.pan.get_untracked();
+                let cur_zoom = st.zoom.get_untracked().max(MIN_ZOOM);
                 let wx = (e.local_x - cur_pan.0) / cur_zoom - CARD_W * 0.5;
                 let wy = (e.local_y - cur_pan.1) / cur_zoom - CARD_H * 0.5;
-                st_ctx.ctx_target.set(Some(FlowCtxTarget::Canvas([wx, wy])));
-                st_ctx.ctx_position.set((e.x, e.y));
-                st_ctx.ctx_visible.set(true);
+                st.ctx_target.set(Some(FlowCtxTarget::Canvas([wx, wy])));
+                st.ctx_position.set((e.x, e.y));
+                st.ctx_visible.set(true);
                 EventResult::Consume
-            })
-            .on_scroll(move |e| {
+            }))
+            .on_scroll(clone!([self => st], move |e| {
                 if e.modifiers.meta || e.modifiers.ctrl {
-                    let old_z = st_wheel.zoom.get_untracked().max(MIN_ZOOM);
+                    let old_z = st.zoom.get_untracked().max(MIN_ZOOM);
                     let factor = if e.delta_y > 0.0 { 1.08 } else { 1.0 / 1.08 };
                     let next_z = (old_z * factor).clamp(MIN_ZOOM, MAX_ZOOM);
-                    let (px, py) = st_wheel.pan.get_untracked();
+                    let (px, py) = st.pan.get_untracked();
                     // Zoom around cursor position (matching Design canvas).
                     let wx = (e.x - px) / old_z;
                     let wy = (e.y - py) / old_z;
-                    st_wheel.zoom.set(next_z);
-                    st_wheel.pan.set((e.x - wx * next_z, e.y - wy * next_z));
+                    st.zoom.set(next_z);
+                    st.pan.set((e.x - wx * next_z, e.y - wy * next_z));
                 } else {
-                    let (px, py) = st_wheel.pan.get_untracked();
-                    st_wheel.pan.set((px + e.delta_x, py + e.delta_y));
+                    let (px, py) = st.pan.get_untracked();
+                    st.pan.set((px + e.delta_x, py + e.delta_y));
                 }
                 EventResult::Consume
-            })
+            }))
             .children(world_children)
     }
 
@@ -1145,13 +1123,7 @@ impl FlowViewState {
             tc.border
         };
 
-        let sel_sig = self.selection.clone();
-        let st_ctx = self.clone();
         let src_idx = edge.source_screen_idx;
-        let node_id = edge.source_node_id.clone();
-        let ev_name = edge.event_name.clone();
-        let ctx_node_id = node_id.clone();
-        let ctx_ev_name = ev_name.clone();
         let pill_w_approx = (pill_text.len() as f32 * 6.5 + 18.0).max(52.0);
         let pill = View::new()
             .style(
@@ -1170,29 +1142,43 @@ impl FlowViewState {
                 "{} to {} ({})",
                 edge.source_screen_name, edge.target_screen_name, pill_text
             ))
-            .on_click_event(move |_| {
-                sel_sig.set(FlowSelection::Edge {
-                    source_screen_idx: src_idx,
-                    source_node_id: node_id.clone(),
-                    event_name: ev_name.clone(),
-                });
-                EventResult::Consume
-            })
-            .on_context_menu(move |e: &PointerEvent| {
-                st_ctx.selection.set(FlowSelection::Edge {
-                    source_screen_idx: src_idx,
-                    source_node_id: ctx_node_id.clone(),
-                    event_name: ctx_ev_name.clone(),
-                });
-                st_ctx.ctx_target.set(Some(FlowCtxTarget::Edge {
-                    source_screen_idx: src_idx,
-                    source_node_id: ctx_node_id.clone(),
-                    event_name: ctx_ev_name.clone(),
-                }));
-                st_ctx.ctx_position.set((e.x, e.y));
-                st_ctx.ctx_visible.set(true);
-                EventResult::Consume
-            })
+            .on_click_event(clone!(
+                [
+                    self.selection => sel_sig,
+                    edge.source_node_id => node_id,
+                    edge.event_name => ev_name,
+                ],
+                move |_| {
+                    sel_sig.set(FlowSelection::Edge {
+                        source_screen_idx: src_idx,
+                        source_node_id: node_id.clone(),
+                        event_name: ev_name.clone(),
+                    });
+                    EventResult::Consume
+                }
+            ))
+            .on_context_menu(clone!(
+                [
+                    self => st,
+                    edge.source_node_id => node_id,
+                    edge.event_name => ev_name,
+                ],
+                move |e: &PointerEvent| {
+                    st.selection.set(FlowSelection::Edge {
+                        source_screen_idx: src_idx,
+                        source_node_id: node_id.clone(),
+                        event_name: ev_name.clone(),
+                    });
+                    st.ctx_target.set(Some(FlowCtxTarget::Edge {
+                        source_screen_idx: src_idx,
+                        source_node_id: node_id.clone(),
+                        event_name: ev_name.clone(),
+                    }));
+                    st.ctx_position.set((e.x, e.y));
+                    st.ctx_visible.set(true);
+                    EventResult::Consume
+                }
+            ))
             .child(
                 label(pill_text)
                     .font_size((small.size - 0.5).max(10.0))
@@ -1354,12 +1340,6 @@ impl FlowViewState {
         .build()
         .fill_width();
 
-        let st_down = self.clone();
-        let st_move = self.clone();
-        let st_up = self.clone();
-        let st_ctx = self.clone();
-        let edit_screen = Rc::clone(&actions.edit_screen);
-
         View::new()
             .style(
                 Style::new()
@@ -1379,13 +1359,13 @@ impl FlowViewState {
             )
             .role(Role::Button)
             .label(format!("Screen {}", screen.name))
-            .on_pointer_down(move |e: &PointerEvent| {
+            .on_pointer_down(clone!([self => st], move |e: &PointerEvent| {
                 if e.button != 0 {
                     return EventResult::Propagate;
                 }
-                st_down.selection.set(FlowSelection::Screen(idx));
-                st_down.active_screen.set(idx);
-                *st_down.dragging_card.borrow_mut() = Some(CardDrag {
+                st.selection.set(FlowSelection::Screen(idx));
+                st.active_screen.set(idx);
+                *st.dragging_card.borrow_mut() = Some(CardDrag {
                     screen_idx: idx,
                     start_pointer: (e.x, e.y),
                     start_world: pos,
@@ -1393,13 +1373,13 @@ impl FlowViewState {
                     moved: false,
                 });
                 EventResult::ConsumeAndCapture
-            })
-            .on_pointer_move(move |e: &PointerEvent| {
-                let mut guard = st_move.dragging_card.borrow_mut();
+            }))
+            .on_pointer_move(clone!([self => st], move |e: &PointerEvent| {
+                let mut guard = st.dragging_card.borrow_mut();
                 if let Some(drag) = guard.as_mut()
                     && drag.screen_idx == idx
                 {
-                    let z = st_move.zoom.get_untracked().max(MIN_ZOOM);
+                    let z = st.zoom.get_untracked().max(MIN_ZOOM);
                     let dx = (e.x - drag.start_pointer.0) / z;
                     let dy = (e.y - drag.start_pointer.1) / z;
                     if dx.hypot(dy) >= DRAG_COMMIT_THRESHOLD {
@@ -1408,52 +1388,55 @@ impl FlowViewState {
                     if drag.moved {
                         let next = [drag.start_world[0] + dx, drag.start_world[1] + dy];
                         drag.current_world = next;
-                        st_move.drag_preview.set(Some((idx, next)));
+                        st.drag_preview.set(Some((idx, next)));
                     }
                     return EventResult::Consume;
                 }
                 EventResult::Propagate
-            })
-            .on_pointer_up(move |_e: &PointerEvent| {
-                let finished = st_up.dragging_card.borrow_mut().take();
-                st_up.drag_preview.set(None);
-                if let Some(drag) = finished {
-                    if drag.moved {
-                        let final_pos = drag.current_world;
-                        st_up.update_project(move |proj| {
-                            if let Some(s) = proj.screens.get_mut(drag.screen_idx) {
-                                s.flow_position = Some(final_pos);
-                            }
-                        });
-                    } else {
-                        // Double-click detection: opens the screen in Screens mode.
-                        let now = web_time::Instant::now();
-                        let mut last = st_up.last_click.borrow_mut();
-                        let is_double = matches!(
-                            *last,
-                            Some((prev_idx, prev_t))
-                                if prev_idx == idx
-                                    && now.duration_since(prev_t).as_millis() <= 400
-                        );
-                        if is_double {
-                            *last = None;
-                            edit_screen(idx);
+            }))
+            .on_pointer_up(clone!(
+                [self => st, actions.edit_screen => edit_screen],
+                move |_e: &PointerEvent| {
+                    let finished = st.dragging_card.borrow_mut().take();
+                    st.drag_preview.set(None);
+                    if let Some(drag) = finished {
+                        if drag.moved {
+                            let final_pos = drag.current_world;
+                            st.update_project(move |proj| {
+                                if let Some(s) = proj.screens.get_mut(drag.screen_idx) {
+                                    s.flow_position = Some(final_pos);
+                                }
+                            });
                         } else {
-                            *last = Some((idx, now));
+                            // Double-click detection: opens the screen in Screens mode.
+                            let now = web_time::Instant::now();
+                            let mut last = st.last_click.borrow_mut();
+                            let is_double = matches!(
+                                *last,
+                                Some((prev_idx, prev_t))
+                                    if prev_idx == idx
+                                        && now.duration_since(prev_t).as_millis() <= 400
+                            );
+                            if is_double {
+                                *last = None;
+                                edit_screen(idx);
+                            } else {
+                                *last = Some((idx, now));
+                            }
                         }
+                        return EventResult::Release;
                     }
-                    return EventResult::Release;
+                    EventResult::Propagate
                 }
-                EventResult::Propagate
-            })
-            .on_context_menu(move |e: &PointerEvent| {
-                st_ctx.selection.set(FlowSelection::Screen(idx));
-                st_ctx.active_screen.set(idx);
-                st_ctx.ctx_target.set(Some(FlowCtxTarget::Screen(idx)));
-                st_ctx.ctx_position.set((e.x, e.y));
-                st_ctx.ctx_visible.set(true);
+            ))
+            .on_context_menu(clone!([self => st], move |e: &PointerEvent| {
+                st.selection.set(FlowSelection::Screen(idx));
+                st.active_screen.set(idx);
+                st.ctx_target.set(Some(FlowCtxTarget::Screen(idx)));
+                st.ctx_position.set((e.x, e.y));
+                st.ctx_visible.set(true);
                 EventResult::Consume
-            })
+            }))
             .children(vec![header, wireframe, footer])
     }
 
@@ -1577,10 +1560,9 @@ impl FlowViewState {
             .iter()
             .copied()
             .map(|kind| {
-                let st = self.clone();
-                select_option(kind.label()).on_select(move || {
+                select_option(kind.label()).on_select(clone!([self => st], move || {
                     st.update_project(move |p| p.default_transition = kind);
-                })
+                }))
             })
             .collect();
 
@@ -1659,17 +1641,15 @@ impl FlowViewState {
             hstack(vec![
                 widgets::button("Edit Screen")
                     .variant(ButtonVariant::Secondary)
-                    .on_click({
-                        let edit = Rc::clone(&actions.edit_screen);
-                        move || edit(screen_idx)
-                    })
+                    .on_click(clone!([actions.edit_screen => edit], move || {
+                        edit(screen_idx)
+                    }))
                     .build(),
                 widgets::button("\u{25B6} Preview Here")
                     .variant(ButtonVariant::Primary)
-                    .on_click({
-                        let preview = Rc::clone(&actions.preview_screen);
-                        move || preview(screen_idx)
-                    })
+                    .on_click(clone!([actions.preview_screen => preview], move || {
+                        preview(screen_idx)
+                    }))
                     .build(),
             ])
             .gap(Space::Xs)
@@ -1768,21 +1748,21 @@ impl FlowViewState {
         let mut action_btns: Vec<View> = vec![
             widgets::button("Jump to Widget")
                 .variant(ButtonVariant::Secondary)
-                .on_click({
-                    let jump = Rc::clone(&actions.jump_to_widget);
-                    let id = node_id.clone();
+                .on_click(clone!(
+                    [actions.jump_to_widget => jump, node_id => id],
                     move || jump(src_idx, id.clone())
-                })
+                ))
                 .build(),
         ];
         if let Some(target_idx) = edge.target_screen_idx {
-            let preview_edge = Rc::clone(&actions.preview_edge);
             let mode = edge.mode;
             let eff_tr = edge.effective_transition;
             action_btns.push(
                 widgets::button("\u{25B6} Preview")
                     .variant(ButtonVariant::Primary)
-                    .on_click(move || preview_edge(src_idx, target_idx, mode, eff_tr))
+                    .on_click(clone!([actions.preview_edge => preview_edge], move || {
+                        preview_edge(src_idx, target_idx, mode, eff_tr)
+                    }))
                     .build(),
             );
         }
@@ -1798,29 +1778,25 @@ impl FlowViewState {
             .screens
             .iter()
             .map(|s| {
-                let st = self.clone();
-                let new_target = s.name.clone();
-                let id = node_id.clone();
-                let ev = ev_name.clone();
-                select_option(&s.name).on_select(move || {
-                    let target = new_target.clone();
-                    let id = id.clone();
-                    let ev = ev.clone();
-                    st.update_project(move |p| {
-                        if let Some(scr) = p.screens.get_mut(src_idx)
-                            && let Some(node) = scr.root.find_node_mut(&id)
-                        {
-                            node.events.insert(
-                                ev,
-                                EventAction::navigate_to_configured(
-                                    &target,
-                                    current_mode,
-                                    current_tr,
-                                ),
-                            );
-                        }
-                    });
-                })
+                select_option(&s.name).on_select(clone!(
+                    [self => st, s.name => new_target, node_id => id, ev_name => ev],
+                    move || {
+                        st.update_project(clone!([new_target => target, id, ev], move |p| {
+                            if let Some(scr) = p.screens.get_mut(src_idx)
+                                && let Some(node) = scr.root.find_node_mut(&id)
+                            {
+                                node.events.insert(
+                                    ev,
+                                    EventAction::navigate_to_configured(
+                                        &target,
+                                        current_mode,
+                                        current_tr,
+                                    ),
+                                );
+                            }
+                        }));
+                    }
+                ))
             })
             .collect();
         items.push(
@@ -1847,25 +1823,21 @@ impl FlowViewState {
             .borrow_mut()
             .select_state("edge_mode", Some(mode_idx));
         let make_mode = |lbl: &str, nav_mode: NavMode| -> SelectOption {
-            let st = self.clone();
-            let target = current_target.clone();
-            let id = node_id.clone();
-            let ev = ev_name.clone();
-            select_option(lbl).on_select(move || {
-                let target = target.clone();
-                let id = id.clone();
-                let ev = ev.clone();
-                st.update_project(move |p| {
-                    if let Some(scr) = p.screens.get_mut(src_idx)
-                        && let Some(node) = scr.root.find_node_mut(&id)
-                    {
-                        node.events.insert(
-                            ev,
-                            EventAction::navigate_to_configured(&target, nav_mode, current_tr),
-                        );
-                    }
-                });
-            })
+            select_option(lbl).on_select(clone!(
+                [self => st, current_target => target, node_id => id, ev_name => ev],
+                move || {
+                    st.update_project(clone!([target, id, ev], move |p| {
+                        if let Some(scr) = p.screens.get_mut(src_idx)
+                            && let Some(node) = scr.root.find_node_mut(&id)
+                        {
+                            node.events.insert(
+                                ev,
+                                EventAction::navigate_to_configured(&target, nav_mode, current_tr),
+                            );
+                        }
+                    }));
+                }
+            ))
         };
         let mode_options = vec![
             make_mode("Push (keep back)", NavMode::Push),
@@ -1896,25 +1868,21 @@ impl FlowViewState {
             .borrow_mut()
             .select_state("edge_tr", Some(tr_idx));
         let make_tr = |lbl: String, tr_ov: Option<NavTransitionKind>| -> SelectOption {
-            let st = self.clone();
-            let target = current_target.clone();
-            let id = node_id.clone();
-            let ev = ev_name.clone();
-            select_option(lbl).on_select(move || {
-                let target = target.clone();
-                let id = id.clone();
-                let ev = ev.clone();
-                st.update_project(move |p| {
-                    if let Some(scr) = p.screens.get_mut(src_idx)
-                        && let Some(node) = scr.root.find_node_mut(&id)
-                    {
-                        node.events.insert(
-                            ev,
-                            EventAction::navigate_to_configured(&target, current_mode, tr_ov),
-                        );
-                    }
-                });
-            })
+            select_option(lbl).on_select(clone!(
+                [self => st, current_target => target, node_id => id, ev_name => ev],
+                move || {
+                    st.update_project(clone!([target, id, ev], move |p| {
+                        if let Some(scr) = p.screens.get_mut(src_idx)
+                            && let Some(node) = scr.root.find_node_mut(&id)
+                        {
+                            node.events.insert(
+                                ev,
+                                EventAction::navigate_to_configured(&target, current_mode, tr_ov),
+                            );
+                        }
+                    }));
+                }
+            ))
         };
         let tr_options = vec![
             make_tr(
@@ -1953,21 +1921,16 @@ impl FlowViewState {
         items.push(
             widgets::button("Remove Binding")
                 .variant(ButtonVariant::Danger)
-                .on_click({
-                    let st = self.clone();
-                    move || {
-                        let id = node_id.clone();
-                        let ev = ev_name.clone();
-                        st.update_project(move |p| {
-                            if let Some(scr) = p.screens.get_mut(src_idx)
-                                && let Some(node) = scr.root.find_node_mut(&id)
-                            {
-                                node.events.remove(&ev);
-                            }
-                        });
-                        st.selection.set(FlowSelection::None);
-                    }
-                })
+                .on_click(clone!([self => st], move || {
+                    st.update_project(clone!([node_id => id, ev_name => ev], move |p| {
+                        if let Some(scr) = p.screens.get_mut(src_idx)
+                            && let Some(node) = scr.root.find_node_mut(&id)
+                        {
+                            node.events.remove(&ev);
+                        }
+                    }));
+                    st.selection.set(FlowSelection::None);
+                }))
                 .build(),
         );
 
@@ -1979,13 +1942,7 @@ impl FlowViewState {
         let small = theme.text_style(TextTier::Caption);
         let is_broken = edge.target_screen_idx.is_none();
 
-        let sel = self.selection.clone();
-        let st_ctx = self.clone();
         let src_idx = edge.source_screen_idx;
-        let node_id = edge.source_node_id.clone();
-        let ev_name = edge.event_name.clone();
-        let ctx_node_id = node_id.clone();
-        let ctx_ev_name = ev_name.clone();
 
         View::new()
             .style(
@@ -2001,29 +1958,43 @@ impl FlowViewState {
             )
             .hover_style(StyleOverride::new().border(1.0, tc.primary))
             .role(Role::Button)
-            .on_click_event(move |_| {
-                sel.set(FlowSelection::Edge {
-                    source_screen_idx: src_idx,
-                    source_node_id: node_id.clone(),
-                    event_name: ev_name.clone(),
-                });
-                EventResult::Consume
-            })
-            .on_context_menu(move |e: &PointerEvent| {
-                st_ctx.selection.set(FlowSelection::Edge {
-                    source_screen_idx: src_idx,
-                    source_node_id: ctx_node_id.clone(),
-                    event_name: ctx_ev_name.clone(),
-                });
-                st_ctx.ctx_target.set(Some(FlowCtxTarget::Edge {
-                    source_screen_idx: src_idx,
-                    source_node_id: ctx_node_id.clone(),
-                    event_name: ctx_ev_name.clone(),
-                }));
-                st_ctx.ctx_position.set((e.x, e.y));
-                st_ctx.ctx_visible.set(true);
-                EventResult::Consume
-            })
+            .on_click_event(clone!(
+                [
+                    self.selection => sel,
+                    edge.source_node_id => node_id,
+                    edge.event_name => ev_name,
+                ],
+                move |_| {
+                    sel.set(FlowSelection::Edge {
+                        source_screen_idx: src_idx,
+                        source_node_id: node_id.clone(),
+                        event_name: ev_name.clone(),
+                    });
+                    EventResult::Consume
+                }
+            ))
+            .on_context_menu(clone!(
+                [
+                    self => st,
+                    edge.source_node_id => node_id,
+                    edge.event_name => ev_name,
+                ],
+                move |e: &PointerEvent| {
+                    st.selection.set(FlowSelection::Edge {
+                        source_screen_idx: src_idx,
+                        source_node_id: node_id.clone(),
+                        event_name: ev_name.clone(),
+                    });
+                    st.ctx_target.set(Some(FlowCtxTarget::Edge {
+                        source_screen_idx: src_idx,
+                        source_node_id: node_id.clone(),
+                        event_name: ev_name.clone(),
+                    }));
+                    st.ctx_position.set((e.x, e.y));
+                    st.ctx_visible.set(true);
+                    EventResult::Consume
+                }
+            ))
             .children(vec![
                 hstack(vec![
                     label(format!(

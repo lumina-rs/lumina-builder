@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use lumina::{
     AlignItems, Color, CursorStyle, Dimension, FontWeight, JustifyContent, Overflow, Role, Signal,
-    StrokePattern, Style, View,
+    StrokePattern, Style, View, clone,
 };
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
@@ -208,13 +208,11 @@ pub(crate) fn apply_outer_layout_style(
     is_root: bool,
     tokens: &ResolvedTokens,
 ) -> View {
-    let widget = widget.clone();
-    let style = style.clone();
-    let margin = tokens.effective_margin(&style);
-    view.with_style(move |mut s| {
+    let margin = tokens.effective_margin(style);
+    view.with_style(clone!([widget, style], move |mut s| {
         apply_outer_layout_to_style_with_margin(&mut s, &widget, &style, is_root, margin);
         s
-    })
+    }))
 }
 
 fn apply_outer_layout_to_style_with_margin(
@@ -726,8 +724,7 @@ pub(crate) fn render_menu(
                 entry = entry.icon(src);
             }
             if let Some(ref cb) = on_select {
-                let cb = cb.clone();
-                entry = entry.action(move || cb());
+                entry = entry.action(clone!([cb], move || cb()));
             }
             if i == 0
                 && let Some(ref sc) = shortcut_hint

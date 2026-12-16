@@ -9,7 +9,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use lumina::{AlignItems, Color, FontWeight, JustifyContent, Overflow, Rect, Signal, Style, View};
+use lumina::{
+    AlignItems, Color, FontWeight, JustifyContent, Overflow, Rect, Signal, Style, View, clone,
+};
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, ThemeContext};
@@ -76,33 +78,36 @@ pub fn build_a11y_report_dialog(
     toasts: &ToastHost,
     on_reveal: Option<RevealAuditWidget>,
 ) -> View {
-    let state = state.clone();
-    let project = project.clone();
-    let active_screen = active_screen.clone();
-    let design_bounds = design_bounds.clone();
-    let layout_bounds_revision = layout_bounds_revision.clone();
-    let toasts = toasts.clone();
-
     crate::editor_ui::builder_modal(&state.visible, "a11y-report-modal")
-        .content(move || {
-            let proj = project.get();
-            let active_idx = active_screen.get();
-            let _ = layout_bounds_revision.get();
-            let bounds = design_bounds.borrow();
-            let level = state.wcag_level.get();
-            let report = generate_audit_report(
-                &proj,
-                Some(LayoutGeometry {
-                    active_screen: active_idx,
-                    design_bounds: &bounds,
-                }),
-                AuditReportOptions {
-                    level,
-                    check_color_blindness: true,
-                },
-            );
-            build_dialog_content(&state, &report, &toasts, on_reveal.as_ref())
-        })
+        .content(clone!(
+            [
+                state,
+                project,
+                active_screen,
+                design_bounds,
+                layout_bounds_revision,
+                toasts,
+            ],
+            move || {
+                let proj = project.get();
+                let active_idx = active_screen.get();
+                let _ = layout_bounds_revision.get();
+                let bounds = design_bounds.borrow();
+                let level = state.wcag_level.get();
+                let report = generate_audit_report(
+                    &proj,
+                    Some(LayoutGeometry {
+                        active_screen: active_idx,
+                        design_bounds: &bounds,
+                    }),
+                    AuditReportOptions {
+                        level,
+                        check_color_blindness: true,
+                    },
+                );
+                build_dialog_content(&state, &report, &toasts, on_reveal.as_ref())
+            }
+        ))
         .dismiss_on_escape(true)
         .dismiss_on_outside(true)
         .build()
@@ -133,19 +138,17 @@ fn build_dialog_content_inner(
     let screen_filter = state.screen_filter.get();
 
     // ── Header trailing controls ────────────────────────────────────────
-    let level_sig = state.wcag_level.clone();
-    let close_top = state.visible.clone();
     let header_trailing = hstack(vec![
         segmented_control_controlled(
             &["WCAG AA", "WCAG AAA"],
             Some(usize::from(level == WcagLevel::Aaa)),
-            move |idx| {
+            clone!([state.wcag_level => level_sig], move |idx| {
                 level_sig.set(if idx == 1 {
                     WcagLevel::Aaa
                 } else {
                     WcagLevel::Aa
                 });
-            },
+            }),
         )
         .key("a11y-report-wcag-level")
         .label("WCAG conformance level")
@@ -153,7 +156,7 @@ fn build_dialog_content_inner(
         button("\u{00D7}")
             .key("a11y-report-close-x")
             .variant(ButtonVariant::Ghost)
-            .on_click(move || close_top.set(false))
+            .on_click(clone!([state.visible => visible], move || visible.set(false)))
             .build()
             .label("Close accessibility report"),
     ])
@@ -255,37 +258,42 @@ fn build_dialog_content_inner(
         };
 
     let mut filter_items: Vec<View> = Vec::new();
-    let sf_all = state.status_filter.clone();
     filter_items.push(make_filter_pill(
         "a11y-filter-all".into(),
         format!("All ({})", report.total_widgets),
         status_filter.is_none(),
         tc.primary,
-        Box::new(move || sf_all.set(None)),
+        clone!([state.status_filter => sf], Box::new(move || sf.set(None))),
     ));
-    let sf_fail = state.status_filter.clone();
     filter_items.push(make_filter_pill(
         "a11y-filter-fail".into(),
         format!("Fail ({})", report.fail_widgets),
         status_filter == Some(AuditStatus::Fail),
         tc.error,
-        Box::new(move || sf_fail.set(Some(AuditStatus::Fail))),
+        clone!(
+            [state.status_filter => sf],
+            Box::new(move || sf.set(Some(AuditStatus::Fail)))
+        ),
     ));
-    let sf_warn = state.status_filter.clone();
     filter_items.push(make_filter_pill(
         "a11y-filter-warn".into(),
         format!("Warn ({})", report.warning_widgets),
         status_filter == Some(AuditStatus::Warning),
         tc.warning,
-        Box::new(move || sf_warn.set(Some(AuditStatus::Warning))),
+        clone!(
+            [state.status_filter => sf],
+            Box::new(move || sf.set(Some(AuditStatus::Warning)))
+        ),
     ));
-    let sf_pass = state.status_filter.clone();
     filter_items.push(make_filter_pill(
         "a11y-filter-pass".into(),
         format!("Pass ({})", report.pass_widgets),
         status_filter == Some(AuditStatus::Pass),
         tc.success,
-        Box::new(move || sf_pass.set(Some(AuditStatus::Pass))),
+        clone!(
+            [state.status_filter => sf],
+            Box::new(move || sf.set(Some(AuditStatus::Pass)))
+        ),
     ));
 
     if report.screens.len() > 1 {
@@ -298,23 +306,24 @@ fn build_dialog_content_inner(
                     .flex_shrink(0.0),
             ),
         );
-        let sc_all = state.screen_filter.clone();
         filter_items.push(make_filter_pill(
             "a11y-screen-all".into(),
             "All Screens".into(),
             screen_filter.is_none(),
             tc.primary,
-            Box::new(move || sc_all.set(None)),
+            clone!([state.screen_filter => sc], Box::new(move || sc.set(None))),
         ));
         for sc in &report.screens {
-            let sc_sig = state.screen_filter.clone();
             let s_idx = sc.screen_idx;
             filter_items.push(make_filter_pill(
                 format!("a11y-screen-{s_idx}"),
                 sc.screen_name.clone(),
                 screen_filter == Some(s_idx),
                 tc.primary,
-                Box::new(move || sc_sig.set(Some(s_idx))),
+                clone!(
+                    [state.screen_filter => sc_sig],
+                    Box::new(move || sc_sig.set(Some(s_idx)))
+                ),
             ));
         }
     }
@@ -440,14 +449,6 @@ fn build_dialog_content_inner(
         .child(scroller);
 
     // ── Footer (sticky, flex_shrink = 0) ────────────────────────────────
-    let report_html = report.clone();
-    let toasts_html = toasts.clone();
-    let report_pdf = report.clone();
-    let toasts_pdf = toasts.clone();
-    let report_json = report.clone();
-    let toasts_json = toasts.clone();
-    let close_bottom = state.visible.clone();
-
     let mut footer_items = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -455,74 +456,73 @@ fn build_dialog_content_inner(
             button("Export HTML\u{2026}")
                 .key("a11y-report-export-html")
                 .variant(ButtonVariant::Secondary)
-                .on_click(move || {
+                .on_click(clone!([report, toasts], move || {
                     let default_name = format!(
                         "{}-a11y-report.html",
-                        sanitize_filename(&report_html.project_name)
+                        sanitize_filename(&report.project_name)
                     );
                     let cfg = lumina::FileDialogConfig::new()
                         .title("Export Accessibility Report (HTML)")
                         .default_name(&default_name)
                         .filter(lumina::FileFilter::new("HTML Report", &["html"]));
                     if let Some(path) = lumina::FileDialog::save_file(cfg) {
-                        let html = render_html_report(&report_html);
+                        let html = render_html_report(&report);
                         match std::fs::write(&path, html) {
                             Ok(()) => {
-                                toasts_html.success(format!(
+                                toasts.success(format!(
                                     "Saved HTML audit report to {}",
                                     path.display()
                                 ));
                             }
                             Err(e) => {
-                                toasts_html.error(format!("Failed to write HTML report: {e}"));
+                                toasts.error(format!("Failed to write HTML report: {e}"));
                             }
                         }
                     }
-                })
+                }))
                 .build(),
         );
         footer_items.push(
             button("Export PDF\u{2026}")
                 .key("a11y-report-export-pdf")
                 .variant(ButtonVariant::Secondary)
-                .on_click(move || {
+                .on_click(clone!([report, toasts], move || {
                     let default_name = format!(
                         "{}-a11y-report.pdf",
-                        sanitize_filename(&report_pdf.project_name)
+                        sanitize_filename(&report.project_name)
                     );
                     let cfg = lumina::FileDialogConfig::new()
                         .title("Export Accessibility Report (PDF)")
                         .default_name(&default_name)
                         .filter(lumina::FileFilter::new("PDF Document", &["pdf"]));
                     if let Some(path) = lumina::FileDialog::save_file(cfg) {
-                        let pdf_bytes = render_pdf_report(&report_pdf);
+                        let pdf_bytes = render_pdf_report(&report);
                         match std::fs::write(&path, pdf_bytes) {
                             Ok(()) => {
-                                toasts_pdf.success(format!(
+                                toasts.success(format!(
                                     "Saved PDF audit report to {}",
                                     path.display()
                                 ));
                             }
                             Err(e) => {
-                                toasts_pdf.error(format!("Failed to write PDF report: {e}"));
+                                toasts.error(format!("Failed to write PDF report: {e}"));
                             }
                         }
                     }
-                })
+                }))
                 .build(),
         );
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (&report_pdf, &toasts_pdf);
         footer_items.push(
             button("Copy HTML")
                 .key("a11y-report-copy-html")
                 .variant(ButtonVariant::Secondary)
-                .on_click(move || {
-                    let html = render_html_report(&report_html);
-                    copy_report_text(&html, &toasts_html, "HTML audit report");
-                })
+                .on_click(clone!([report, toasts], move || {
+                    let html = render_html_report(&report);
+                    copy_report_text(&html, &toasts, "HTML audit report");
+                }))
                 .build(),
         );
     }
@@ -531,14 +531,16 @@ fn build_dialog_content_inner(
         button("Copy JSON")
             .key("a11y-report-copy-json")
             .variant(ButtonVariant::Ghost)
-            .on_click(move || match render_json_report(&report_json) {
-                Ok(json) => {
-                    copy_report_text(&json, &toasts_json, "JSON audit report");
+            .on_click(clone!([report, toasts], move || {
+                match render_json_report(&report) {
+                    Ok(json) => {
+                        copy_report_text(&json, &toasts, "JSON audit report");
+                    }
+                    Err(e) => {
+                        toasts.error(format!("Failed to serialize JSON report: {e}"));
+                    }
                 }
-                Err(e) => {
-                    toasts_json.error(format!("Failed to serialize JSON report: {e}"));
-                }
-            })
+            }))
             .build(),
     );
 
@@ -574,7 +576,7 @@ fn build_dialog_content_inner(
         .header_trailing(header_trailing)
         .footer_leading(footer_leading)
         .confirm_label("Close")
-        .on_confirm(move || close_bottom.set(false))
+        .on_confirm(clone!([state.visible => visible], move || visible.set(false)))
         .size(dlg_w, dlg_h)
         .build()
         .key("a11y-report-dialog")
@@ -648,9 +650,7 @@ fn build_widget_audit_row(
     ];
 
     if let Some(reveal) = on_reveal {
-        let cb = Rc::clone(reveal);
         let screen_idx = w.screen_idx;
-        let node_id = w.node_id.clone();
         top_row_items.push(
             interactive_surface(
                 label("Show me")
@@ -664,10 +664,10 @@ fn build_widget_audit_row(
             .padding_vh(Space::Px(0.0), Space::Px(8.0))
             .background(tc.surface)
             .border(1.0, tc.border)
-            .on_click(move || {
+            .on_click(clone!([reveal => cb, w.node_id => node_id], move || {
                 visible.set(false);
                 cb(screen_idx, &node_id);
-            })
+            }))
             .build()
             .with_style(|s| s.height(22.0).center().flex_shrink(0.0)),
         );

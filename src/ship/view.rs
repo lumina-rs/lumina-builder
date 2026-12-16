@@ -14,7 +14,7 @@ use std::cell::RefCell;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
-use lumina::{AlignItems, FontWeight, Signal, Style, View};
+use lumina::{AlignItems, FontWeight, Signal, Style, View, clone};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{
     CursorStyle, EventResult, FileDialog, FileDialogConfig, FileFilter, ImageFit as LuminaImageFit,
@@ -436,7 +436,6 @@ impl DistributeViewState {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let title = theme.text_style(TextTier::Heading);
-        let open_export = Rc::clone(&actions.open_export);
 
         let card = vstack(vec![
             label("Build & Distribute")
@@ -450,7 +449,7 @@ impl DistributeViewState {
             .build(),
             widgets::button("Preview Exported Crate")
                 .variant(ButtonVariant::Primary)
-                .on_click(move || open_export())
+                .on_click(clone!([actions.open_export => open_export], move || open_export()))
                 .build(),
         ])
         .gap(Space::Md)
@@ -561,10 +560,8 @@ impl DistributeViewState {
 #[cfg(not(target_arch = "wasm32"))]
 impl DistributeViewState {
     fn build_context_menu_registration(&self) -> OverlayRegistration {
-        let content: Rc<dyn Fn() -> View> = {
-            let st = self.clone();
-            Rc::new(move || st.build_context_menu_content())
-        };
+        let content: Rc<dyn Fn() -> View> =
+            Rc::new(clone!([self => st], move || st.build_context_menu_content()));
         OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
             self.ctx_visible.clone(),
             self.ctx_position.clone(),
@@ -577,103 +574,97 @@ impl DistributeViewState {
     }
 
     fn build_context_menu_content(&self) -> View {
-        let close_signal = self.ctx_visible.clone();
         let target = self.ctx_target.get_untracked();
 
         let items: Vec<MenuEntry> = match target {
             Some(DistributeCtxTarget::AppIcon { stored, resolved }) => {
                 let exists = resolved.as_deref().is_some_and(Path::exists);
-                let reveal_path = resolved.clone();
-                let reveal_toasts = self.toasts.clone();
                 let copy_path = resolved
                     .as_ref()
                     .map(|p| p.to_string_lossy().into_owned())
                     .unwrap_or(stored);
-                let st_copy = self.clone();
-                let st_clear = self.clone();
                 vec![
                     menu_item("Reveal in File Manager")
                         .disabled(!exists)
-                        .action(move || {
-                            if let Some(ref p) = reveal_path
-                                && let Err(e) = lumina::reveal_in_file_manager(p)
-                            {
-                                reveal_toasts.error(format!("Could not reveal icon: {e}"));
+                        .action(clone!(
+                            [resolved => reveal_path, self.toasts => reveal_toasts],
+                            move || {
+                                if let Some(ref p) = reveal_path
+                                    && let Err(e) = lumina::reveal_in_file_manager(p)
+                                {
+                                    reveal_toasts.error(format!("Could not reveal icon: {e}"));
+                                }
                             }
-                        })
+                        ))
                         .into(),
                     menu_item("Copy Path")
-                        .action(move || {
+                        .action(clone!([self => st_copy], move || {
                             st_copy.copy_text_with_toast(&copy_path, "Copied app icon path");
-                        })
+                        }))
                         .into(),
                     menu_item("Clear App Icon")
-                        .action(move || {
+                        .action(clone!([self => st_clear], move || {
                             st_clear.clear_app_icon();
-                        })
+                        }))
                         .into(),
                 ]
             }
             Some(DistributeCtxTarget::Artifact(path)) => {
-                let reveal_path = path.clone();
-                let reveal_toasts = self.toasts.clone();
                 let copy_path = path.to_string_lossy().into_owned();
-                let st_copy = self.clone();
                 vec![
                     menu_item("Reveal in File Manager")
-                        .action(move || {
-                            if let Err(e) = lumina::reveal_in_file_manager(&reveal_path) {
-                                reveal_toasts.error(format!("Could not reveal artifact: {e}"));
+                        .action(clone!(
+                            [path => reveal_path, self.toasts => reveal_toasts],
+                            move || {
+                                if let Err(e) = lumina::reveal_in_file_manager(&reveal_path) {
+                                    reveal_toasts.error(format!("Could not reveal artifact: {e}"));
+                                }
                             }
-                        })
+                        ))
                         .into(),
                     menu_item("Copy Path")
-                        .action(move || {
+                        .action(clone!([self => st_copy], move || {
                             st_copy.copy_text_with_toast(&copy_path, "Copied artifact path");
-                        })
+                        }))
                         .into(),
                 ]
             }
             Some(DistributeCtxTarget::FailedError(err)) => {
-                let st_err = self.clone();
-                let st_log = self.clone();
                 let has_log = !self.runner.log_snapshot().is_empty();
                 vec![
                     menu_item("Copy Error")
-                        .action(move || {
+                        .action(clone!([self => st_err], move || {
                             st_err.copy_text_with_toast(&err, "Copied build error");
-                        })
+                        }))
                         .into(),
                     menu_item("Copy Full Log")
                         .disabled(!has_log)
-                        .action(move || {
+                        .action(clone!([self => st_log], move || {
                             let full = st_log.runner.log_as_text();
                             st_log.copy_text_with_toast(&full, "Copied build log");
-                        })
+                        }))
                         .into(),
                 ]
             }
             Some(DistributeCtxTarget::LogLine(line)) => {
-                let st_line = self.clone();
-                let st_log = self.clone();
                 vec![
                     menu_item("Copy Line")
-                        .action(move || {
+                        .action(clone!([self => st_line], move || {
                             st_line.copy_text_with_toast(&line, "Copied log line");
-                        })
+                        }))
                         .into(),
                     menu_item("Copy Full Log")
-                        .action(move || {
+                        .action(clone!([self => st_log], move || {
                             let full = st_log.runner.log_as_text();
                             st_log.copy_text_with_toast(&full, "Copied build log");
-                        })
+                        }))
                         .into(),
                 ]
             }
             None => vec![menu_item("No Actions").disabled(true).into()],
         };
 
-        menu(items).close_signal(&close_signal).build()
+        menu(items).close_signal(&self.ctx_visible).build()
     }
 }
 
@@ -710,9 +701,8 @@ impl DistributeViewState {
 
         let browse_btn = widgets::button("Browse\u{2026}")
             .variant(ButtonVariant::Secondary)
-            .on_click({
-                let export_dir = self.export_dir.clone();
-                let remember = Rc::clone(&actions.remember_export_dir);
+            .on_click(clone!(
+                [self.export_dir => export_dir, actions.remember_export_dir => remember],
                 move || {
                     let mut cfg = FileDialogConfig::new().title("Choose Export Crate Directory");
                     let cur = expand_tilde_path(&export_dir.get_untracked());
@@ -725,7 +715,7 @@ impl DistributeViewState {
                         remember(&text);
                     }
                 }
-            })
+            ))
             .build();
 
         sections.push(section_card(
@@ -747,10 +737,7 @@ impl DistributeViewState {
         // ── Target Platform ─────────────────────────────────────────────
         let recheck_btn = widgets::button("Re-check")
             .variant(ButtonVariant::Ghost)
-            .on_click({
-                let state = self.clone();
-                move || state.refresh_preflight()
-            })
+            .on_click(clone!([self => state], move || state.refresh_preflight()))
             .build();
 
         let target_header = hstack(vec![
@@ -823,7 +810,6 @@ impl DistributeViewState {
             let bg = if selected { sel_bg } else { tc.background };
             let border_color = if selected { sel_fg } else { tc.border };
 
-            let sel_sig = self.selected_platform.clone();
             let row = vstack(row_lines)
                 .gap(Space::Px(2.0))
                 .build()
@@ -843,7 +829,9 @@ impl DistributeViewState {
                 }))
                 .role(Role::RadioButton)
                 .label(format!("{name_lbl} target ({badge_text})"))
-                .on_click(move || sel_sig.set(target));
+                .on_click(clone!([self.selected_platform => sel_sig], move || {
+                    sel_sig.set(target)
+                }));
             target_rows.push(row);
         }
 
@@ -868,10 +856,6 @@ impl DistributeViewState {
                 let border = if is_on { chip_on_fg } else { tc.border };
                 let fmt_str = (*fmt).to_string();
                 let key_str = platform.as_str().to_string();
-                let project_sig = self.project.clone();
-                let undo = self.undo.clone();
-                let toasts = self.toasts.clone();
-                let state_for_preflight = self.clone();
 
                 let chip = label(format_display_label(fmt))
                     .caption()
@@ -892,16 +876,16 @@ impl DistributeViewState {
                     .hover_style(StyleOverride::new().background(tc.hover_on(bg)))
                     .role(Role::Checkbox)
                     .label(format!("Format {}", format_display_label(fmt)))
-                    .on_click(move || {
+                    .on_click(clone!([self => st], move || {
                         let unchanged = {
-                            let proj = project_sig.get_untracked();
+                            let proj = st.project.get_untracked();
                             let current = selected_formats(&proj, platform);
                             current.len() == 1 && current[0].eq_ignore_ascii_case(&fmt_str)
                         };
                         if unchanged {
                             return;
                         }
-                        edit::commit(&project_sig, &undo, &toasts, |p| {
+                        edit::commit(&st.project, &st.undo, &st.toasts, |p| {
                             let mut current = selected_formats(p, platform);
                             if let Some(pos) = current
                                 .iter()
@@ -916,58 +900,45 @@ impl DistributeViewState {
                             }
                             p.ship.formats.insert(key_str.clone(), current);
                         });
-                        state_for_preflight.refresh_preflight();
-                    });
+                        st.refresh_preflight();
+                    }));
                 chips.push(chip);
             }
 
             let mut fmt_items = vec![hstack(chips).gap(Space::Sm).build()];
 
             if platform == Platform::Macos {
-                let project_sig = self.project.clone();
-                let undo = self.undo.clone();
-                let toasts = self.toasts.clone();
-                let state_for_preflight = self.clone();
                 fmt_items.push(
                     widgets::toggle(&self.universal_toggle, "Universal binary (arm64 + x86_64)")
-                        .on_change(move |enabled| {
-                            edit::commit(&project_sig, &undo, &toasts, |p| {
+                        .on_change(clone!([self => st], move |enabled| {
+                            edit::commit(&st.project, &st.undo, &st.toasts, |p| {
                                 p.ship.universal_binary = enabled;
                             });
-                            state_for_preflight.refresh_preflight();
-                        })
+                            st.refresh_preflight();
+                        }))
                         .build(),
                 );
             }
 
             if platform == Platform::Linux {
-                let project_sig = self.project.clone();
-                let undo = self.undo.clone();
-                let toasts = self.toasts.clone();
                 fmt_items.push(
                     widgets::toggle(&self.linux_desktop_toggle, "Generate .desktop menu entry")
-                        .on_change(move |enabled| {
-                            edit::commit(&project_sig, &undo, &toasts, |p| {
+                        .on_change(clone!([self => st], move |enabled| {
+                            edit::commit(&st.project, &st.undo, &st.toasts, |p| {
                                 p.ship.linux_desktop_entry = enabled;
                             });
-                        })
+                        }))
                         .build(),
                 );
 
                 let cat_select = widgets::select_with_state(LINUX_CATEGORIES, &self.linux_cat)
-                    .on_change({
-                        let project_sig = self.project.clone();
-                        let undo = self.undo.clone();
-                        let toasts = self.toasts.clone();
-                        let cat_state = self.linux_cat.clone();
-                        move |idx, lbl| {
-                            cat_state.set(Some(idx));
-                            let cat = lbl.to_string();
-                            edit::commit(&project_sig, &undo, &toasts, |p| {
-                                p.ship.linux_category = Some(cat.clone());
-                            });
-                        }
-                    })
+                    .on_change(clone!([self => st], move |idx, lbl| {
+                        st.linux_cat.set(Some(idx));
+                        let cat = lbl.to_string();
+                        edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                            p.ship.linux_category = Some(cat.clone());
+                        });
+                    }))
                     .build();
 
                 fmt_items.push(
@@ -986,31 +957,25 @@ impl DistributeViewState {
 
             sections.push(section_card("Package Formats", fmt_items, heading, tc));
         } else if platform == Platform::Web {
-            let opt_project = self.project.clone();
-            let opt_undo = self.undo.clone();
-            let opt_toasts = self.toasts.clone();
-            let sw_project = self.project.clone();
-            let sw_undo = self.undo.clone();
-            let sw_toasts = self.toasts.clone();
             sections.push(section_card(
                 "Web / PWA Options",
                 vec![
                     widgets::toggle(&self.web_optimize_toggle, "Optimize WASM with wasm-opt -Oz")
-                        .on_change(move |enabled| {
-                            edit::commit(&opt_project, &opt_undo, &opt_toasts, |p| {
+                        .on_change(clone!([self => st], move |enabled| {
+                            edit::commit(&st.project, &st.undo, &st.toasts, |p| {
                                 p.ship.web_optimize = enabled;
                             });
-                        })
+                        }))
                         .build(),
                     widgets::toggle(
                         &self.web_sw_toggle,
                         "Generate offline service worker (sw.js)",
                     )
-                    .on_change(move |enabled| {
-                        edit::commit(&sw_project, &sw_undo, &sw_toasts, |p| {
+                    .on_change(clone!([self => st], move |enabled| {
+                        edit::commit(&st.project, &st.undo, &st.toasts, |p| {
                             p.ship.web_service_worker = enabled;
                         });
-                    })
+                    }))
                     .build(),
                     label(
                         "Uses exported index.html (Trunk auto-detected) and writes manifest.json + WASM assets into target/ship/web.",
@@ -1043,17 +1008,12 @@ impl DistributeViewState {
             widgets::text_input(&self.app_name)
                 .key("dist-app-name")
                 .placeholder("My App")
-                .on_change({
-                    let project_sig = self.project.clone();
-                    let undo = self.undo.clone();
-                    let toasts = self.toasts.clone();
-                    move |val| {
-                        let next = val.to_string();
-                        edit::commit(&project_sig, &undo, &toasts, |p| {
-                            p.metadata.name = next.clone();
-                        });
-                    }
-                })
+                .on_change(clone!([self => st], move |val| {
+                    let next = val.to_string();
+                    edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                        p.metadata.name = next.clone();
+                    });
+                }))
                 .build(),
         );
 
@@ -1062,17 +1022,12 @@ impl DistributeViewState {
             widgets::text_input(&self.app_version)
                 .key("dist-app-version")
                 .placeholder("0.1.0")
-                .on_change({
-                    let project_sig = self.project.clone();
-                    let undo = self.undo.clone();
-                    let toasts = self.toasts.clone();
-                    move |val| {
-                        let next = val.to_string();
-                        edit::commit(&project_sig, &undo, &toasts, |p| {
-                            p.metadata.app_version = next.clone();
-                        });
-                    }
-                })
+                .on_change(clone!([self => st], move |val| {
+                    let next = val.to_string();
+                    edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                        p.metadata.app_version = next.clone();
+                    });
+                }))
                 .build(),
         );
 
@@ -1081,17 +1036,12 @@ impl DistributeViewState {
             widgets::text_input(&self.bundle_id)
                 .key("dist-bundle-id")
                 .placeholder("com.example.my-app")
-                .on_change({
-                    let project_sig = self.project.clone();
-                    let undo = self.undo.clone();
-                    let toasts = self.toasts.clone();
-                    move |val| {
-                        let trimmed = val.trim().to_string();
-                        edit::commit(&project_sig, &undo, &toasts, |p| {
-                            p.ship.identifier = (!trimmed.is_empty()).then(|| trimmed.clone());
-                        });
-                    }
-                })
+                .on_change(clone!([self => st], move |val| {
+                    let trimmed = val.trim().to_string();
+                    edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                        p.ship.identifier = (!trimmed.is_empty()).then(|| trimmed.clone());
+                    });
+                }))
                 .build(),
         )];
         if let Err(msg) = id_validation {
@@ -1103,17 +1053,12 @@ impl DistributeViewState {
             widgets::text_input(&self.app_description)
                 .key("dist-description")
                 .placeholder("Short description for installers and metadata")
-                .on_change({
-                    let project_sig = self.project.clone();
-                    let undo = self.undo.clone();
-                    let toasts = self.toasts.clone();
-                    move |val| {
-                        let next = val.to_string();
-                        edit::commit(&project_sig, &undo, &toasts, |p| {
-                            p.metadata.description = next.clone();
-                        });
-                    }
-                })
+                .on_change(clone!([self => st], move |val| {
+                    let next = val.to_string();
+                    edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                        p.metadata.description = next.clone();
+                    });
+                }))
                 .build(),
         );
 
@@ -1122,22 +1067,17 @@ impl DistributeViewState {
             widgets::text_input(&self.app_authors)
                 .key("dist-authors")
                 .placeholder("Jane Doe, Acme Studio")
-                .on_change({
-                    let project_sig = self.project.clone();
-                    let undo = self.undo.clone();
-                    let toasts = self.toasts.clone();
-                    move |val| {
-                        let parsed: Vec<String> = val
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(String::from)
-                            .collect();
-                        edit::commit(&project_sig, &undo, &toasts, |p| {
-                            p.metadata.authors = parsed.clone();
-                        });
-                    }
-                })
+                .on_change(clone!([self => st], move |val| {
+                    let parsed: Vec<String> = val
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .collect();
+                    edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                        p.metadata.authors = parsed.clone();
+                    });
+                }))
                 .build(),
         );
 
@@ -1166,18 +1106,13 @@ impl DistributeViewState {
                         widgets::text_input(&self.macos_signing_identity)
                             .key("dist-macos-sign-id")
                             .placeholder("Developer ID Application: Name (TEAMID)")
-                            .on_change({
-                                let project_sig = self.project.clone();
-                                let undo = self.undo.clone();
-                                let toasts = self.toasts.clone();
-                                move |val| {
-                                    let trimmed = val.trim().to_string();
-                                    edit::commit(&project_sig, &undo, &toasts, |p| {
-                                        p.ship.macos_signing_identity =
-                                            (!trimmed.is_empty()).then(|| trimmed.clone());
-                                    });
-                                }
-                            })
+                            .on_change(clone!([self => st], move |val| {
+                                let trimmed = val.trim().to_string();
+                                edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                                    p.ship.macos_signing_identity =
+                                        (!trimmed.is_empty()).then(|| trimmed.clone());
+                                });
+                            }))
                             .build(),
                     ),
                     hstack(vec![
@@ -1186,18 +1121,13 @@ impl DistributeViewState {
                             widgets::text_input(&self.macos_apple_id)
                                 .key("dist-macos-apple-id")
                                 .placeholder("you@example.com")
-                                .on_change({
-                                    let project_sig = self.project.clone();
-                                    let undo = self.undo.clone();
-                                    let toasts = self.toasts.clone();
-                                    move |val| {
-                                        let trimmed = val.trim().to_string();
-                                        edit::commit(&project_sig, &undo, &toasts, |p| {
-                                            p.ship.macos_apple_id =
-                                                (!trimmed.is_empty()).then(|| trimmed.clone());
-                                        });
-                                    }
-                                })
+                                .on_change(clone!([self => st], move |val| {
+                                    let trimmed = val.trim().to_string();
+                                    edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                                        p.ship.macos_apple_id =
+                                            (!trimmed.is_empty()).then(|| trimmed.clone());
+                                    });
+                                }))
                                 .build(),
                         )
                         .with_style(|s| s.flex_grow(1.5).min_width(0.0)),
@@ -1206,18 +1136,13 @@ impl DistributeViewState {
                             widgets::text_input(&self.macos_team_id)
                                 .key("dist-macos-team-id")
                                 .placeholder("TEAMID")
-                                .on_change({
-                                    let project_sig = self.project.clone();
-                                    let undo = self.undo.clone();
-                                    let toasts = self.toasts.clone();
-                                    move |val| {
-                                        let trimmed = val.trim().to_string();
-                                        edit::commit(&project_sig, &undo, &toasts, |p| {
-                                            p.ship.macos_team_id =
-                                                (!trimmed.is_empty()).then(|| trimmed.clone());
-                                        });
-                                    }
-                                })
+                                .on_change(clone!([self => st], move |val| {
+                                    let trimmed = val.trim().to_string();
+                                    edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                                        p.ship.macos_team_id =
+                                            (!trimmed.is_empty()).then(|| trimmed.clone());
+                                    });
+                                }))
                                 .build(),
                         )
                         .flex_fill(),
@@ -1242,18 +1167,13 @@ impl DistributeViewState {
                         widgets::text_input(&self.windows_thumbprint)
                             .key("dist-win-thumbprint")
                             .placeholder("SHA-1 / SHA-256 thumbprint")
-                            .on_change({
-                                let project_sig = self.project.clone();
-                                let undo = self.undo.clone();
-                                let toasts = self.toasts.clone();
-                                move |val| {
-                                    let trimmed = val.trim().to_string();
-                                    edit::commit(&project_sig, &undo, &toasts, |p| {
-                                        p.ship.windows_certificate_thumbprint =
-                                            (!trimmed.is_empty()).then(|| trimmed.clone());
-                                    });
-                                }
-                            })
+                            .on_change(clone!([self => st], move |val| {
+                                let trimmed = val.trim().to_string();
+                                edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                                    p.ship.windows_certificate_thumbprint =
+                                        (!trimmed.is_empty()).then(|| trimmed.clone());
+                                });
+                            }))
                             .build(),
                     ),
                     labeled_input(
@@ -1261,18 +1181,13 @@ impl DistributeViewState {
                         widgets::text_input(&self.windows_timestamp_url)
                             .key("dist-win-timestamp")
                             .placeholder("http://timestamp.digicert.com")
-                            .on_change({
-                                let project_sig = self.project.clone();
-                                let undo = self.undo.clone();
-                                let toasts = self.toasts.clone();
-                                move |val| {
-                                    let trimmed = val.trim().to_string();
-                                    edit::commit(&project_sig, &undo, &toasts, |p| {
-                                        p.ship.windows_timestamp_url =
-                                            (!trimmed.is_empty()).then(|| trimmed.clone());
-                                    });
-                                }
-                            })
+                            .on_change(clone!([self => st], move |val| {
+                                let trimmed = val.trim().to_string();
+                                edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                                    p.ship.windows_timestamp_url =
+                                        (!trimmed.is_empty()).then(|| trimmed.clone());
+                                });
+                            }))
                             .build(),
                     ),
                     label("Certificates and passwords stay outside .lumina project files.")
@@ -1357,7 +1272,6 @@ impl DistributeViewState {
                 .build(),
         };
 
-        let browse_state_preview = self.clone();
         let browse_dir_preview = proj_dir.map(Path::to_path_buf);
         let mut preview_well = View::new()
             .key("dist-app-icon-preview")
@@ -1381,24 +1295,26 @@ impl DistributeViewState {
             } else {
                 "Choose app icon PNG"
             })
-            .on_click(move || {
+            .on_click(clone!([self => browse_state_preview], move || {
                 browse_state_preview.browse_app_icon(browse_dir_preview.as_deref());
-            })
+            }))
             .child(preview_inner);
 
         if let Some(stored) = stored_path {
             let stored_owned = stored.to_string();
             let resolved = resolve_icon_path(stored, proj_dir);
-            let st_ctx = self.clone();
-            preview_well = preview_well.on_context_menu(move |e: &PointerEvent| {
-                st_ctx.ctx_target.set(Some(DistributeCtxTarget::AppIcon {
-                    stored: stored_owned.clone(),
-                    resolved: resolved.clone(),
-                }));
-                st_ctx.ctx_position.set((e.x, e.y));
-                st_ctx.ctx_visible.set(true);
-                EventResult::Consume
-            });
+            preview_well = preview_well.on_context_menu(clone!(
+                [self => st_ctx],
+                move |e: &PointerEvent| {
+                    st_ctx.ctx_target.set(Some(DistributeCtxTarget::AppIcon {
+                        stored: stored_owned.clone(),
+                        resolved: resolved.clone(),
+                    }));
+                    st_ctx.ctx_position.set((e.x, e.y));
+                    st_ctx.ctx_visible.set(true);
+                    EventResult::Consume
+                }
+            ));
         }
 
         let title_text = match icon_status {
@@ -1475,24 +1391,24 @@ impl DistributeViewState {
             }
             AppIconStatus::Ready { .. } => "Replace\u{2026}",
         };
-        let browse_state = self.clone();
         let browse_dir = proj_dir.map(Path::to_path_buf);
         let mut btn_row: Vec<View> = vec![
             widgets::button(choose_label)
                 .key("dist-app-icon-choose")
                 .variant(ButtonVariant::Secondary)
-                .on_click(move || {
+                .on_click(clone!([self => browse_state], move || {
                     browse_state.browse_app_icon(browse_dir.as_deref());
-                })
+                }))
                 .build(),
         ];
         if stored_path.is_some() {
-            let clear_state = self.clone();
             btn_row.push(
                 widgets::button("Clear")
                     .key("dist-app-icon-clear")
                     .variant(ButtonVariant::Ghost)
-                    .on_click(move || clear_state.clear_app_icon())
+                    .on_click(clone!([self => clear_state], move || {
+                        clear_state.clear_app_icon()
+                    }))
                     .build(),
             );
         }
@@ -1587,10 +1503,7 @@ impl DistributeViewState {
         let action_btn = match build_state {
             BuildState::Running { .. } => widgets::button("Cancel Build")
                 .variant(ButtonVariant::Danger)
-                .on_click({
-                    let runner = self.runner.clone();
-                    move || runner.cancel()
-                })
+                .on_click(clone!([self.runner => runner], move || runner.cancel()))
                 .build(),
             BuildState::Cancelling { .. } => widgets::button("Cancelling\u{2026}")
                 .variant(ButtonVariant::Danger)
@@ -1604,9 +1517,9 @@ impl DistributeViewState {
                         .disabled(!can_ship)
                         .build();
                 if can_ship {
-                    let state = self.clone();
-                    let actions = actions.clone();
-                    btn = btn.on_click(move || state.start_ship(platform, &actions));
+                    btn = btn.on_click(clone!([self => state, actions], move || {
+                        state.start_ship(platform, &actions)
+                    }));
                 }
                 btn
             }
@@ -1805,33 +1718,33 @@ impl DistributeViewState {
                 for artifact in outputs {
                     let path_str = artifact.path.to_string_lossy().into_owned();
                     let size_str = format_bytes(artifact.size_bytes);
-                    let copy_path = path_str.clone();
-                    let copy_toasts = self.toasts.clone();
-                    let reveal_path = artifact.path.clone();
-                    let reveal_toasts = self.toasts.clone();
 
                     let copy_btn = widgets::button("Copy Path")
                         .variant(ButtonVariant::Secondary)
-                        .on_click(move || {
-                            crate::editor_ui::copy_to_clipboard(
-                                copy_path.as_str(),
-                                &copy_toasts,
-                                "Copied artifact path",
-                            );
-                        })
+                        .on_click(clone!(
+                            [path_str => copy_path, self.toasts => copy_toasts],
+                            move || {
+                                crate::editor_ui::copy_to_clipboard(
+                                    copy_path.as_str(),
+                                    &copy_toasts,
+                                    "Copied artifact path",
+                                );
+                            }
+                        ))
                         .build();
 
                     let reveal_btn = widgets::button("Reveal")
                         .variant(ButtonVariant::Secondary)
-                        .on_click(move || {
-                            if let Err(e) = lumina::reveal_in_file_manager(&reveal_path) {
-                                reveal_toasts.error(format!("Could not reveal artifact: {e}"));
+                        .on_click(clone!(
+                            [artifact.path => reveal_path, self.toasts => reveal_toasts],
+                            move || {
+                                if let Err(e) = lumina::reveal_in_file_manager(&reveal_path) {
+                                    reveal_toasts.error(format!("Could not reveal artifact: {e}"));
+                                }
                             }
-                        })
+                        ))
                         .build();
 
-                    let ctx_path = artifact.path.clone();
-                    let st_ctx = self.clone();
                     let (fmt_bg, fmt_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
                     let card = vstack(vec![
                         hstack(vec![
@@ -1866,14 +1779,17 @@ impl DistributeViewState {
                             .border(1.0, tc.border)
                             .corner_radius(Radius::Px(6.0))
                     })
-                    .on_context_menu(move |e: &PointerEvent| {
-                        st_ctx
-                            .ctx_target
-                            .set(Some(DistributeCtxTarget::Artifact(ctx_path.clone())));
-                        st_ctx.ctx_position.set((e.x, e.y));
-                        st_ctx.ctx_visible.set(true);
-                        EventResult::Consume
-                    });
+                    .on_context_menu(clone!(
+                        [artifact.path => ctx_path, self => st_ctx],
+                        move |e: &PointerEvent| {
+                            st_ctx
+                                .ctx_target
+                                .set(Some(DistributeCtxTarget::Artifact(ctx_path.clone())));
+                            st_ctx.ctx_position.set((e.x, e.y));
+                            st_ctx.ctx_visible.set(true);
+                            EventResult::Consume
+                        }
+                    ));
                     rows.push(card);
                 }
 
@@ -1885,8 +1801,6 @@ impl DistributeViewState {
                 elapsed,
                 ..
             } => {
-                let err_ctx = error.clone();
-                let st_ctx = self.clone();
                 items.push(
                     widgets::alert(format!(
                         "Build failed during {stage} ({})",
@@ -1895,14 +1809,17 @@ impl DistributeViewState {
                     .variant(widgets::AlertVariant::Error)
                     .detail(error)
                     .build()
-                    .on_context_menu(move |e: &PointerEvent| {
-                        st_ctx
-                            .ctx_target
-                            .set(Some(DistributeCtxTarget::FailedError(err_ctx.clone())));
-                        st_ctx.ctx_position.set((e.x, e.y));
-                        st_ctx.ctx_visible.set(true);
-                        EventResult::Consume
-                    }),
+                    .on_context_menu(clone!(
+                        [error => err_ctx, self => st_ctx],
+                        move |e: &PointerEvent| {
+                            st_ctx
+                                .ctx_target
+                                .set(Some(DistributeCtxTarget::FailedError(err_ctx.clone())));
+                            st_ctx.ctx_position.set((e.x, e.y));
+                            st_ctx.ctx_visible.set(true);
+                            EventResult::Consume
+                        }
+                    )),
                 );
             }
             BuildState::Cancelled { elapsed, .. } => {
@@ -1924,22 +1841,19 @@ impl DistributeViewState {
             let toggle_btn = widgets::button(if expanded { "Hide" } else { "Show" })
                 .key("ship-log-toggle")
                 .variant(ButtonVariant::Ghost)
-                .on_click({
-                    let sig = self.log_expanded.clone();
-                    move || sig.update(|v| *v = !*v)
-                })
+                .on_click(clone!([self.log_expanded => sig], move || {
+                    sig.update(|v| *v = !*v)
+                }))
                 .build();
 
             let copy_log_btn = widgets::button("Copy Log")
                 .variant(ButtonVariant::Ghost)
-                .on_click({
-                    let runner = self.runner.clone();
-                    let toasts = self.toasts.clone();
-                    move || {
+                .on_click(
+                    clone!([self.runner => runner, self.toasts => toasts], move || {
                         let text = runner.log_as_text();
                         crate::editor_ui::copy_to_clipboard(text, &toasts, "Copied build log");
-                    }
-                })
+                    }),
+                )
                 .build();
 
             let first_err = self.runner.first_error_line();
@@ -1952,16 +1866,17 @@ impl DistributeViewState {
                     .with_style(|s| s.flex_grow(1.0)),
             ];
             if let Some(err_idx) = first_err {
-                let log_scroll_sig = self.log_scroll.clone();
-                let exp_sig = self.log_expanded.clone();
                 let target_y = (err_idx as f32) * (small.line_height + 2.0);
                 log_header_items.push(
                     widgets::button("Jump to Error")
                         .variant(ButtonVariant::Secondary)
-                        .on_click(move || {
-                            exp_sig.set(true);
-                            log_scroll_sig.update(|s| s.set_offset(target_y));
-                        })
+                        .on_click(clone!(
+                            [self.log_scroll => log_scroll_sig, self.log_expanded => exp_sig],
+                            move || {
+                                exp_sig.set(true);
+                                log_scroll_sig.update(|s| s.set_offset(target_y));
+                            }
+                        ))
                         .build(),
                 );
             }
@@ -1999,8 +1914,6 @@ impl DistributeViewState {
                                 }
                                 LogKind::Stdout => tc.text,
                             };
-                            let line_ctx = line.text.clone();
-                            let st_ctx = self.clone();
                             label(&line.text)
                                 .caption()
                                 .font_family("monospace")
@@ -2011,14 +1924,17 @@ impl DistributeViewState {
                                     FontWeight::Normal
                                 })
                                 .build()
-                                .on_context_menu(move |e: &PointerEvent| {
-                                    st_ctx
-                                        .ctx_target
-                                        .set(Some(DistributeCtxTarget::LogLine(line_ctx.clone())));
-                                    st_ctx.ctx_position.set((e.x, e.y));
-                                    st_ctx.ctx_visible.set(true);
-                                    EventResult::Consume
-                                })
+                                .on_context_menu(clone!(
+                                    [line.text => line_ctx, self => st_ctx],
+                                    move |e: &PointerEvent| {
+                                        st_ctx.ctx_target.set(Some(DistributeCtxTarget::LogLine(
+                                            line_ctx.clone(),
+                                        )));
+                                        st_ctx.ctx_position.set((e.x, e.y));
+                                        st_ctx.ctx_visible.set(true);
+                                        EventResult::Consume
+                                    }
+                                ))
                         })
                         .collect()
                 };

@@ -1,6 +1,6 @@
 //! Connect / Disconnect modal dialog for Live Connect.
 
-use lumina::{FontWeight, Overflow, View};
+use lumina::{FontWeight, Overflow, View, clone};
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
@@ -13,11 +13,12 @@ use super::{ConnectionStatus, LiveConnectState};
 impl LiveConnectState {
     /// Builds the Live Connect modal overlay (controlled by `self.dialog_open`).
     pub fn build_connect_modal(&self) -> View {
-        let state = self.clone();
-        let cancel_state = self.clone();
         crate::editor_ui::builder_modal(&self.dialog_open, "live-connect-modal")
-            .on_cancel(move || cancel_state.close_dialog())
-            .content(move || build_connect_dialog_content(&state))
+            .on_cancel(clone!([self => st], move || st.close_dialog()))
+            .content(clone!(
+                [self => state],
+                move || build_connect_dialog_content(&state)
+            ))
             .dismiss_on_escape(true)
             .dismiss_on_outside(true)
             .build()
@@ -56,11 +57,10 @@ fn build_connect_dialog_content_inner(state: &LiveConnectState) -> View {
         .weight(FontWeight::SemiBold)
         .build();
 
-    let submit_state = state.clone();
     let addr_input = text_input(&state.address_input)
         .placeholder("localhost:9229")
         .request_focus()
-        .on_submit(move |_| submit_state.connect_from_input())
+        .on_submit(clone!([state], move |_| state.connect_from_input()))
         .build()
         .fill_width();
 
@@ -129,8 +129,6 @@ fn build_connect_dialog_content_inner(state: &LiveConnectState) -> View {
         356.0_f32.min(406.0 / density)
     };
 
-    let cancel_state = state.clone();
-    let confirm_state = state.clone();
     let confirm_label = if is_connecting {
         "Connecting\u{2026}"
     } else if is_connected {
@@ -143,19 +141,18 @@ fn build_connect_dialog_content_inner(state: &LiveConnectState) -> View {
         .subtitle("Inspect a running Lumina application")
         .size(dlg_w, dlg_h)
         .cancel_label("Close")
-        .on_cancel(move || cancel_state.close_dialog())
+        .on_cancel(clone!([state], move || state.close_dialog()))
         .confirm_label(confirm_label)
         .confirm_disabled(is_connecting)
-        .on_confirm(move || confirm_state.connect_from_input());
+        .on_confirm(clone!([state], move || state.connect_from_input()));
 
     if is_connected {
-        let disconnect_state = state.clone();
         let disconnect_btn = widgets::button("Disconnect")
             .variant(ButtonVariant::Danger)
-            .on_click(move || {
-                disconnect_state.disconnect();
-                disconnect_state.close_dialog();
-            })
+            .on_click(clone!([state], move || {
+                state.disconnect();
+                state.close_dialog();
+            }))
             .build();
         shell = shell.footer_leading(disconnect_btn);
     }

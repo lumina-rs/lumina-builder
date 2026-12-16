@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use lumina::{
     AlignItems, EventResult, JustifyContent, Overflow, Rect, Signal, Style, StyleOverride, View,
+    clone,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::Tooltip;
@@ -22,8 +23,7 @@ use lumina_ui::{ActionRegistry, Radius, StyledText};
 
 use crate::description::Project;
 use crate::design_lint::{
-    LayoutGeometry, LintCategory, LintFix, LintIssue, LintReport, LintSeverity, LintTarget,
-    evaluate_project,
+    LayoutGeometry, LintCategory, LintIssue, LintReport, LintSeverity, LintTarget, evaluate_project,
 };
 use crate::edit;
 use crate::undo::UndoStack;
@@ -211,8 +211,6 @@ impl LintPanelState {
             } else {
                 tc.text_tertiary
             };
-            let sev_sig = self.severity_filter.clone();
-            let sup_sig = self.show_suppressed.clone();
             let text = format!("{} {count}", sev.icon_glyph());
             interactive_surface(
                 label(&text)
@@ -235,14 +233,17 @@ impl LintPanelState {
                 },
             )
             .corner_radius(Radius::Full)
-            .on_click(move || {
-                sup_sig.set(false);
-                if sev_sig.get_untracked() == Some(sev) {
-                    sev_sig.set(None);
-                } else {
-                    sev_sig.set(Some(sev));
+            .on_click(clone!(
+                [self.severity_filter => sev_sig, self.show_suppressed => sup_sig],
+                move || {
+                    sup_sig.set(false);
+                    if sev_sig.get_untracked() == Some(sev) {
+                        sev_sig.set(None);
+                    } else {
+                        sev_sig.set(Some(sev));
+                    }
                 }
-            })
+            ))
             .build()
             .no_shrink()
         };
@@ -258,8 +259,6 @@ impl LintPanelState {
                 lumina::Color::TRANSPARENT
             };
             let fg = if active { pill_fg } else { tc.text_secondary };
-            let cat_sig = self.category_filter.clone();
-            let sup_sig = self.show_suppressed.clone();
             interactive_surface(
                 label(text)
                     .caption()
@@ -272,10 +271,13 @@ impl LintPanelState {
             .active(active)
             .padding_vh(Space::Px(2.0), Space::Px(7.0))
             .background(bg)
-            .on_click(move || {
-                sup_sig.set(false);
-                cat_sig.set(cat);
-            })
+            .on_click(clone!(
+                [self.category_filter => cat_sig, self.show_suppressed => sup_sig],
+                move || {
+                    sup_sig.set(false);
+                    cat_sig.set(cat);
+                }
+            ))
             .build()
             .no_shrink()
         };
@@ -303,7 +305,6 @@ impl LintPanelState {
         }
 
         if node_filter.is_some() {
-            let nf_sig = self.node_filter.clone();
             header_items.push(
                 interactive_surface(
                     label("Widget filter \u{00D7}")
@@ -318,7 +319,7 @@ impl LintPanelState {
                 .background(pill_bg)
                 .border(1.0, pill_border)
                 .corner_radius(Radius::Full)
-                .on_click(move || nf_sig.set(None))
+                .on_click(clone!([self.node_filter => nf_sig], move || nf_sig.set(None)))
                 .build()
                 .no_shrink(),
             );
@@ -383,9 +384,8 @@ impl LintPanelState {
         .padding_vh(Space::Px(2.0), Space::Px(8.0))
         .background(badges_bg)
         .border(1.0, badges_border)
-        .on_click({
-            let vis = self.badges_visible.clone();
-            let on_toggle = self.on_toggle_badges.clone();
+        .on_click(clone!(
+            [self.badges_visible => vis, self.on_toggle_badges => on_toggle],
             move || {
                 if let Some(ref cb) = on_toggle {
                     cb();
@@ -393,7 +393,7 @@ impl LintPanelState {
                     vis.update(|v| *v = !*v);
                 }
             }
-        })
+        ))
         .build()
         .no_shrink();
         header_items.push(
@@ -405,7 +405,6 @@ impl LintPanelState {
         );
 
         if let Some(ref on_report) = self.on_open_audit_report {
-            let cb = Rc::clone(on_report);
             let report_pill = interactive_surface(
                 label("A11y Report")
                     .tier(TextTier::Caption)
@@ -417,7 +416,7 @@ impl LintPanelState {
             .padding_vh(Space::Px(2.0), Space::Px(8.0))
             .background(tc.surface_elevated)
             .border(1.0, tc.border.with_alpha(0.6))
-            .on_click(move || cb())
+            .on_click(clone!([on_report => cb], move || cb()))
             .build()
             .no_shrink();
             header_items.push(
@@ -430,7 +429,6 @@ impl LintPanelState {
         }
 
         if suppressed_count > 0 || show_suppressed {
-            let sup_sig = self.show_suppressed.clone();
             let sup_bg = if show_suppressed {
                 pill_bg
             } else {
@@ -455,13 +453,15 @@ impl LintPanelState {
                 .padding_vh(Space::Px(2.0), Space::Px(8.0))
                 .background(sup_bg)
                 .border(1.0, tc.border.with_alpha(0.5))
-                .on_click(move || sup_sig.update(|v| *v = !*v))
+                .on_click(clone!(
+                    [self.show_suppressed => sup_sig],
+                    move || sup_sig.update(|v| *v = !*v)
+                ))
                 .build()
                 .no_shrink(),
             );
         }
 
-        let open_sig = self.open.clone();
         header_items.push(
             button("\u{00D7}")
                 .key("lint-panel-close")
@@ -469,10 +469,10 @@ impl LintPanelState {
                 .theme(&*theme)
                 .build()
                 .label("Close Design Lint panel")
-                .on_click_event(move |_| {
+                .on_click_event(clone!([self.open => open_sig], move |_| {
                     open_sig.set(false);
                     EventResult::Consume
-                }),
+                })),
         );
 
         let header = hstack(header_items)
@@ -538,22 +538,21 @@ impl LintPanelState {
                 || node_filter.is_some()
                 || show_suppressed
             {
-                let sf = self.severity_filter.clone();
-                let cf = self.category_filter.clone();
-                let nf = self.node_filter.clone();
-                let sup = self.show_suppressed.clone();
                 empty_items.push(
                     button("Clear Filters")
                         .variant(ButtonVariant::Ghost)
                         .theme(&*theme)
                         .build()
-                        .on_click_event(move |_| {
-                            sf.set(None);
-                            cf.set(None);
-                            nf.set(None);
-                            sup.set(false);
-                            EventResult::Consume
-                        }),
+                        .on_click_event(clone!(
+                            [self.severity_filter => sf, self.category_filter => cf, self.node_filter => nf, self.show_suppressed => sup],
+                            move |_| {
+                                sf.set(None);
+                                cf.set(None);
+                                nf.set(None);
+                                sup.set(false);
+                                EventResult::Consume
+                            }
+                        )),
                 );
             }
             hstack(empty_items)
@@ -666,17 +665,18 @@ impl LintPanelState {
 
         // "Show me" button
         if let Some(ref on_reveal) = self.on_reveal {
-            let cb = on_reveal.clone();
-            let target = issue.target.clone();
             actions.push(
                 button("Show me")
                     .variant(ButtonVariant::Ghost)
                     .theme(theme)
                     .build()
-                    .on_click_event(move |_| {
-                        cb(&target);
-                        EventResult::Consume
-                    }),
+                    .on_click_event(clone!(
+                        [on_reveal => cb, issue.target => target],
+                        move |_| {
+                            cb(&target);
+                            EventResult::Consume
+                        }
+                    )),
             );
         }
 
@@ -684,53 +684,55 @@ impl LintPanelState {
         if !issue.suppressed
             && let Some(ref fix) = issue.fix
         {
-            let fix_clone: LintFix = fix.clone();
-            let proj = self.project.clone();
-            let undo = self.undo.clone();
-            let toasts = self.toasts.clone();
             let fix_label = fix.label();
             actions.push(
                 button(fix_label)
                     .variant(ButtonVariant::Secondary)
                     .theme(theme)
                     .build()
-                    .on_click_event(move |_| {
-                        let applied = RefCell::new(false);
-                        let committed = edit::commit(&proj, &undo, &toasts, |p| {
-                            *applied.borrow_mut() = fix_clone.apply(p);
-                        });
-                        if committed && *applied.borrow() {
-                            toasts.success(format!("Applied: {fix_label}"));
+                    .on_click_event(clone!(
+                        [fix => fix_clone, self.project => proj, self.undo => undo, self.toasts => toasts],
+                        move |_| {
+                            let applied = RefCell::new(false);
+                            let committed = edit::commit(&proj, &undo, &toasts, |p| {
+                                *applied.borrow_mut() = fix_clone.apply(p);
+                            });
+                            if committed && *applied.borrow() {
+                                toasts.success(format!("Applied: {fix_label}"));
+                            }
+                            EventResult::Consume
                         }
-                        EventResult::Consume
-                    }),
+                    )),
             );
         }
 
         // Suppress / Restore button
         {
-            let issue_id = issue.id.clone();
             let is_suppressed = issue.suppressed;
-            let proj = self.project.clone();
-            let undo = self.undo.clone();
-            let toasts = self.toasts.clone();
             let btn_lbl = if is_suppressed { "Restore" } else { "Suppress" };
             actions.push(
                 button(btn_lbl)
                     .variant(ButtonVariant::Ghost)
                     .theme(theme)
                     .build()
-                    .on_click_event(move |_| {
-                        let id = issue_id.clone();
-                        edit::commit(&proj, &undo, &toasts, move |p| {
-                            if is_suppressed {
-                                p.suppressed_lints.remove(&id);
-                            } else {
-                                p.suppressed_lints.insert(id);
-                            }
-                        });
-                        EventResult::Consume
-                    }),
+                    .on_click_event(clone!(
+                        [issue.id => issue_id, self.project => proj, self.undo => undo, self.toasts => toasts],
+                        move |_| {
+                            edit::commit(
+                                &proj,
+                                &undo,
+                                &toasts,
+                                clone!([issue_id => id], move |p| {
+                                    if is_suppressed {
+                                        p.suppressed_lints.remove(&id);
+                                    } else {
+                                        p.suppressed_lints.insert(id);
+                                    }
+                                }),
+                            );
+                            EventResult::Consume
+                        }
+                    )),
             );
         }
 

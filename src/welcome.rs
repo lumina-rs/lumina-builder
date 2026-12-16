@@ -16,7 +16,9 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
+use lumina::{
+    Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View, clone,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{EventResult, PointerEvent};
 #[cfg(not(target_arch = "wasm32"))]
@@ -113,16 +115,14 @@ pub struct WelcomeActions {
 
 /// Builds the welcome screen as a modal overlay.
 pub fn build_welcome(state: &WelcomeState, actions: &WelcomeActions) -> View {
-    let state = state.clone();
-    let actions = actions.clone();
     crate::editor_ui::builder_modal(&state.visible, "welcome-modal")
-        .content(move || {
+        .content(clone!([state, actions], move || {
             // Subscribe to settings changes so removing a recent item or
             // toggling "Show on startup" refreshes the dialog live.
             let _ = actions.settings_revision.get();
             let recent = (actions.recent_projects)();
             build_dialog(&state, &actions, &recent)
-        })
+        }))
         // Escape dismisses; outside-click does not so an accidental click on
         // launch doesn't dismiss before the user chooses a starting action.
         .dismiss_on_escape(true)
@@ -156,15 +156,11 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
         "Start with a blank multi-screen canvas",
         true,
         &*theme,
-        {
-            let visible = state.visible.clone();
-            let f = actions.new_project.clone();
-            move || {
-                if f() {
-                    visible.set(false);
-                }
+        clone!([state.visible => visible, actions.new_project => f], move || {
+            if f() {
+                visible.set(false);
             }
-        },
+        }),
     );
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -173,15 +169,11 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
         "Browse for a .lumina file on disk",
         false,
         &*theme,
-        {
-            let visible = state.visible.clone();
-            let f = actions.open_project.clone();
-            move || {
-                if f() {
-                    visible.set(false);
-                }
+        clone!([state.visible => visible, actions.open_project => f], move || {
+            if f() {
+                visible.set(false);
             }
-        },
+        }),
     );
 
     let sample_card = action_card(
@@ -189,15 +181,11 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
         "Explore a 3-screen interactive demo",
         false,
         &*theme,
-        {
-            let visible = state.visible.clone();
-            let f = actions.open_sample.clone();
-            move || {
-                if f() {
-                    visible.set(false);
-                }
+        clone!([state.visible => visible, actions.open_sample => f], move || {
+            if f() {
+                visible.set(false);
             }
-        },
+        }),
     );
 
     let mut quick_items = vec![quick_heading, new_card];
@@ -280,25 +268,22 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
     let show_startup = (actions.show_on_startup)();
     let startup_checkbox = widgets::checkbox(show_startup, "Show on startup")
         .build()
-        .on_click({
-            let set_show = actions.set_show_on_startup.clone();
+        .on_click(clone!(
+            [actions.set_show_on_startup => set_show],
             move || set_show(!show_startup)
-        });
+        ));
 
-    let visible_close = state.visible.clone();
-    #[cfg(not(target_arch = "wasm32"))]
-    let ctx_visible_close = state.ctx_visible.clone();
     dialog_shell("Lumina Builder", body_row)
         .subtitle("Design Lumina UIs visually. Export to idiomatic Rust.")
         .header_trailing(version_pill)
         .size(680.0, 456.0)
         .footer_leading(startup_checkbox)
         .cancel_label("Close")
-        .on_cancel(move || {
+        .on_cancel(clone!([state => st], move || {
             #[cfg(not(target_arch = "wasm32"))]
-            ctx_visible_close.set(false);
-            visible_close.set(false);
-        })
+            st.ctx_visible.set(false);
+            st.visible.set(false);
+        }))
         .build()
 }
 
@@ -307,11 +292,10 @@ fn build_recent_context_menu_registration(
     state: &WelcomeState,
     actions: &WelcomeActions,
 ) -> OverlayRegistration {
-    let content: Rc<dyn Fn() -> View> = {
-        let state = state.clone();
-        let actions = actions.clone();
+    let content: Rc<dyn Fn() -> View> = clone!(
+        [state, actions],
         Rc::new(move || build_recent_context_menu_content(&state, &actions))
-    };
+    );
     OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
         state.ctx_visible.clone(),
         state.ctx_position.clone(),
@@ -321,34 +305,29 @@ fn build_recent_context_menu_registration(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn build_recent_context_menu_content(state: &WelcomeState, actions: &WelcomeActions) -> View {
-    let close_signal = state.ctx_visible.clone();
     let target = state.ctx_target.get_untracked();
 
     let items: Vec<MenuEntry> = if let Some(path) = target {
         let exists = path.exists();
-        let open_path = path.clone();
-        let open_fn = actions.open_path.clone();
-        let visible = state.visible.clone();
-
-        let reveal_path = path.clone();
         let copy_str = path.to_string_lossy().into_owned();
-        let forget_path = path;
-        let forget_fn = actions.forget_recent.clone();
 
         vec![
             menu_item("Open")
                 .disabled(!exists)
-                .action(move || {
-                    if open_fn(open_path.clone()) {
-                        visible.set(false);
+                .action(clone!(
+                    [path, actions.open_path => open_fn, state.visible => visible],
+                    move || {
+                        if open_fn(path.clone()) {
+                            visible.set(false);
+                        }
                     }
-                })
+                ))
                 .into(),
             menu_item("Reveal in File Manager")
                 .disabled(!exists)
-                .action(move || {
-                    let _ = lumina::reveal_in_file_manager(&reveal_path);
-                })
+                .action(clone!([path], move || {
+                    let _ = lumina::reveal_in_file_manager(&path);
+                }))
                 .into(),
             menu_item("Copy Path")
                 .action(move || {
@@ -357,14 +336,16 @@ fn build_recent_context_menu_content(state: &WelcomeState, actions: &WelcomeActi
                 .into(),
             menu_separator(),
             menu_item("Remove from Recent")
-                .action(move || forget_fn(forget_path.clone()))
+                .action(clone!([actions.forget_recent => forget_fn], move || {
+                    forget_fn(path.clone())
+                }))
                 .into(),
         ]
     } else {
         vec![menu_item("No Actions").disabled(true).into()]
     };
 
-    menu(items).close_signal(&close_signal).build()
+    menu(items).close_signal(&state.ctx_visible).build()
 }
 
 // =============================================================================
@@ -497,14 +478,13 @@ fn recent_row(
     .size(12.0)
     .color(tc.text_tertiary)
     .build()
-    .on_click_event({
-        let path = path.clone();
-        let forget = actions.forget_recent.clone();
+    .on_click_event(clone!(
+        [path, actions.forget_recent => forget],
         move |_| {
             forget(path.clone());
             EventResult::Consume
         }
-    });
+    ));
 
     let left = vstack(vec![title_view, path_view])
         .gap(Space::Px(2.0))
@@ -525,31 +505,33 @@ fn recent_row(
                 })
         });
 
-    let ctx_path = path.clone();
-    let ctx_target = state.ctx_target.clone();
-    let ctx_position = state.ctx_position.clone();
-    let ctx_visible = state.ctx_visible.clone();
-    let row = row.on_context_menu(move |e: &PointerEvent| {
-        ctx_target.set(Some(ctx_path.clone()));
-        ctx_position.set((e.x, e.y));
-        ctx_visible.set(true);
-        EventResult::Consume
-    });
+    let row = row.on_context_menu(clone!(
+        [
+            path => ctx_path,
+            state.ctx_target => ctx_target,
+            state.ctx_position => ctx_position,
+            state.ctx_visible => ctx_visible,
+        ],
+        move |e: &PointerEvent| {
+            ctx_target.set(Some(ctx_path.clone()));
+            ctx_position.set((e.x, e.y));
+            ctx_visible.set(true);
+            EventResult::Consume
+        }
+    ));
 
     if exists {
-        let visible = state.visible.clone();
         row.hover_style(StyleOverride::new().background(tc.hover_overlay))
             .role(Role::Button)
             .label(format!("Open {name}"))
-            .on_click({
-                let path = path.clone();
-                let f = actions.open_path.clone();
+            .on_click(clone!(
+                [path, actions.open_path => f, state.visible => visible],
                 move || {
                     if f(path.clone()) {
                         visible.set(false);
                     }
                 }
-            })
+            ))
     } else {
         row.role(Role::ListItem).label(format!("{name} (missing)"))
     }

@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 #[cfg(test)]
 use lumina::Role;
-use lumina::{AlignItems, Color, FontWeight, Signal, Style, View};
+use lumina::{AlignItems, Color, FontWeight, Signal, Style, View, clone};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{
@@ -456,23 +456,20 @@ pub fn build_guide_toolbar_button(
         .build()
         .with_style(|s| s.height(style.height).align(AlignItems::Center));
 
-    let popover_state = state.clone();
-    let popover_mode = mode_signal.clone();
-    let toggle_state = state.clone();
     let popover = Popover::new(state.open_signal())
         .key("tb-view-guide-popover")
         .placement(OverlayAlignment::BottomEnd)
         .offset(6.0)
         .trap_focus(true)
         .trigger(trigger)
-        .content(move || {
-            let current_mode = popover_mode.get();
-            build_guide_popover_content(&popover_state, current_mode, &actions)
-        })
+        .content(clone!([state], move || {
+            let current_mode = mode_signal.get();
+            build_guide_popover_content(&state, current_mode, &actions)
+        }))
         .build()
         // Replace Popover's default toggle handler so opening also marks the
         // current view as seen and clears the unread dot immediately.
-        .on_click(move || toggle_state.toggle(active_mode));
+        .on_click(clone!([state], move || state.toggle(active_mode)));
 
     let _ = state.actions.revision().get();
     let guide_tip = if guide_open {
@@ -600,7 +597,6 @@ fn build_header(state: &ViewGuideState, spec: &ViewGuideContent, tc: &ThemeColor
 
     let spacer = View::new().style(Style::new().flex_grow(1.0));
 
-    let close_state = state.clone();
     let close_btn = icon_button(
         WidgetIcons::builtin().close,
         format!("Close {} guide", spec.mode.label()),
@@ -614,7 +610,7 @@ fn build_header(state: &ViewGuideState, spec: &ViewGuideContent, tc: &ThemeColor
     .color(tc.text_secondary)
     .build()
     .key("view-guide-close")
-    .on_click(move || close_state.close());
+    .on_click(clone!([state], move || state.close()));
 
     hstack([help_icon, title, step_pill, spacer, close_btn])
         .gap(Space::Sm)
@@ -733,8 +729,6 @@ fn build_tips_rows(tips: &[String], tc: &ThemeColors) -> Vec<View> {
 }
 
 fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &GuideActions) -> View {
-    let shortcuts_state = state.clone();
-    let open_shortcuts = actions.open_shortcuts.clone();
     let shortcuts_btn = widgets::button(keybindings::tooltip_with_shortcut(
         "Shortcuts",
         &state.actions,
@@ -742,14 +736,15 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
     ))
     .key("view-guide-shortcuts")
     .variant(ButtonVariant::Ghost)
-    .on_click(move || {
-        shortcuts_state.close();
-        open_shortcuts();
-    })
+    .on_click(clone!(
+        [state, actions.open_shortcuts => open_shortcuts],
+        move || {
+            state.close();
+            open_shortcuts();
+        }
+    ))
     .build();
 
-    let docs_state = state.clone();
-    let open_docs = actions.open_docs.clone();
     let docs_mode = spec.mode;
     let docs_btn = Tooltip::new(format!("Open {} manual in browser", spec.mode.label()))
         .key("view-guide-manual")
@@ -757,10 +752,10 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
         .trigger(
             widgets::button("Manual \u{2197}")
                 .variant(ButtonVariant::Ghost)
-                .on_click(move || {
-                    docs_state.close();
+                .on_click(clone!([state, actions.open_docs => open_docs], move || {
+                    state.close();
                     open_docs(docs_mode);
-                })
+                }))
                 .build(),
         )
         .build();
@@ -776,29 +771,27 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
     // Share one stable key across Next and Done so advancing views keeps focus
     // on the primary footer action instead of stranding it on a removed label key.
     let trailing = if let Some(next) = spec.next_mode {
-        let next_state = state.clone();
-        let switch_mode = actions.switch_mode.clone();
         widgets::button(format!("Next: {} \u{2192}", next.label()))
             .key("view-guide-next")
             .variant(ButtonVariant::Secondary)
-            .on_click(move || {
-                next_state.advance_to(next);
-                switch_mode(next);
-            })
+            .on_click(clone!(
+                [state, actions.switch_mode => switch_mode],
+                move || {
+                    state.advance_to(next);
+                    switch_mode(next);
+                }
+            ))
             .build()
     } else {
-        let done_state = state.clone();
         widgets::button("Done")
             .key("view-guide-next")
             .variant(ButtonVariant::Primary)
-            .on_click(move || done_state.close())
+            .on_click(clone!([state], move || state.close()))
             .build()
     };
 
     let mut footer_items = vec![shortcuts_btn, docs_btn, spacer];
     if let Some(prev) = prev_mode {
-        let prev_state = state.clone();
-        let switch_mode = actions.switch_mode.clone();
         footer_items.push(
             icon_button(
                 WidgetIcons::builtin().chevron_left,
@@ -808,10 +801,13 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
             .size(14.0)
             .build()
             .key("view-guide-prev")
-            .on_click(move || {
-                prev_state.advance_to(prev);
-                switch_mode(prev);
-            }),
+            .on_click(clone!(
+                [state, actions.switch_mode => switch_mode],
+                move || {
+                    state.advance_to(prev);
+                    switch_mode(prev);
+                }
+            )),
         );
     }
     footer_items.push(trailing);

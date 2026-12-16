@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use lumina::{Color, FontWeight, Signal, Space, View};
+use lumina::{Color, FontWeight, Signal, Space, View, clone};
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::overlay::{Modal, ModalBackdrop};
 use lumina_ui::theme::{StyledText, TextMetrics, ThemeColors};
@@ -41,14 +41,12 @@ pub(crate) fn slider_num_row(
     let (slider_min, slider_max) = slider_range;
 
     let sig = state.signal();
-    let mut s = slider(&sig).range(slider_min, slider_max).on_change({
-        let cb = Rc::clone(&on_change);
-        let st = state.clone();
-        move |v| {
+    let mut s = slider(&sig).range(slider_min, slider_max).on_change(
+        clone!([on_change => cb, state => st], move |v| {
             st.set(v);
             cb(v);
-        }
-    });
+        }),
+    );
     if let Some(key) = slider_key {
         s = s.key(key);
     }
@@ -58,10 +56,9 @@ pub(crate) fn slider_num_row(
         .range(bounds.min, bounds.max)
         .step(step)
         .precision(precision)
-        .on_change({
-            let cb = Rc::clone(&on_change);
-            move |v| cb(v.clamp(bounds.min, bounds.max))
-        })
+        .on_change(clone!([on_change => cb], move |v| {
+            cb(v.clamp(bounds.min, bounds.max))
+        }))
         .build()
         .with_style(|s| s.width(84.0).flex_shrink(0.0));
 
@@ -134,16 +131,18 @@ pub(crate) fn copy_to_clipboard(
     toasts: &ToastHost,
     success_msg: impl Into<String>,
 ) {
-    let toasts = toasts.clone();
     let success_msg = success_msg.into();
-    lumina::clipboard::write_text(text, move |result| match result {
-        Ok(()) => {
-            toasts.info(success_msg);
-        }
-        Err(err) => {
-            toasts.error(format!("Clipboard error: {err}"));
-        }
-    });
+    lumina::clipboard::write_text(
+        text,
+        clone!([toasts], move |result| match result {
+            Ok(()) => {
+                toasts.info(success_msg);
+            }
+            Err(err) => {
+                toasts.error(format!("Clipboard error: {err}"));
+            }
+        }),
+    );
 }
 
 /// Copies `text` to the system clipboard on both desktop and `wasm32` without

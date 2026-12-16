@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{Color, CursorStyle, EventResult, FontWeight, Role, Signal, View};
+use lumina::{Color, CursorStyle, EventResult, FontWeight, Role, Signal, View, clone};
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::Space;
@@ -48,7 +48,6 @@ pub(super) fn build_artboards_manager_section(
         } else {
             Color::TRANSPARENT
         };
-        let active_sig = inspector.active_artboard.clone();
         let mut row_children = vec![
             label(format!(
                 "{} \u{00B7} {}\u{00D7}{} \u{00B7} {}",
@@ -69,10 +68,8 @@ pub(super) fn build_artboards_manager_section(
             widgets::button("Dup")
                 .variant(widgets::ButtonVariant::Ghost)
                 .build()
-                .on_click_event({
-                    let doc = doc.clone();
-                    let active_sig = inspector.active_artboard.clone();
-                    let on_fit = inspector.on_fit_canvas.clone();
+                .on_click_event(clone!(
+                    [doc, inspector.active_artboard => active_sig, inspector.on_fit_canvas => on_fit],
                     move |_| {
                         doc.update_project(move |proj| {
                             proj.materialize_artboards(screen_idx);
@@ -93,41 +90,41 @@ pub(super) fn build_artboards_manager_section(
                         }
                         EventResult::Consume
                     }
-                }),
+                )),
         ];
         if effective_abs.len() > 1 {
             row_children.push(
-                close_icon_btn(format!("Remove artboard {}", ab.name), theme).on_click_event({
-                    let doc = doc.clone();
-                    let active_sig = inspector.active_artboard.clone();
-                    let on_fit = inspector.on_fit_canvas.clone();
-                    move |_| {
-                        doc.update_project(move |proj| {
-                            if i < proj.artboards.len() && proj.artboards.len() > 1 {
-                                proj.artboards.remove(i);
-                                if proj.artboards.len() == 1
-                                    && let Some(only) = proj.artboards.first()
-                                    && let Some(s) = proj.screens.get_mut(screen_idx)
-                                {
-                                    s.width = only.width;
-                                    s.height = only.height;
+                close_icon_btn(format!("Remove artboard {}", ab.name), theme).on_click_event(
+                    clone!(
+                        [doc, inspector.active_artboard => active_sig, inspector.on_fit_canvas => on_fit],
+                        move |_| {
+                            doc.update_project(move |proj| {
+                                if i < proj.artboards.len() && proj.artboards.len() > 1 {
+                                    proj.artboards.remove(i);
+                                    if proj.artboards.len() == 1
+                                        && let Some(only) = proj.artboards.first()
+                                        && let Some(s) = proj.screens.get_mut(screen_idx)
+                                    {
+                                        s.width = only.width;
+                                        s.height = only.height;
+                                    }
                                 }
+                            });
+                            let remaining = doc
+                                .project
+                                .get_untracked()
+                                .effective_artboards(screen_idx)
+                                .len();
+                            if active_sig.get_untracked() >= remaining {
+                                active_sig.set(remaining.saturating_sub(1));
                             }
-                        });
-                        let remaining = doc
-                            .project
-                            .get_untracked()
-                            .effective_artboards(screen_idx)
-                            .len();
-                        if active_sig.get_untracked() >= remaining {
-                            active_sig.set(remaining.saturating_sub(1));
+                            if let Some(fit) = &on_fit {
+                                fit();
+                            }
+                            EventResult::Consume
                         }
-                        if let Some(fit) = &on_fit {
-                            fit();
-                        }
-                        EventResult::Consume
-                    }
-                }),
+                    ),
+                ),
             );
         }
 
@@ -142,10 +139,10 @@ pub(super) fn build_artboards_manager_section(
                         .background(row_bg)
                         .cursor(CursorStyle::Pointer)
                 })
-                .on_click_event(move |_| {
+                .on_click_event(clone!([inspector.active_artboard => active_sig], move |_| {
                     active_sig.set(i);
                     EventResult::Consume
-                }),
+                })),
         );
     }
 
@@ -166,18 +163,15 @@ pub(super) fn build_artboards_manager_section(
                 ))
                 .variant(widgets::ButtonVariant::Secondary)
                 .build()
-                .on_click_event({
-                    let doc = doc.clone();
-                    let active_sig = inspector.active_artboard.clone();
-                    let on_fit = inspector.on_fit_canvas.clone();
+                .on_click_event(clone!(
+                    [doc, inspector.active_artboard => active_sig, inspector.on_fit_canvas => on_fit],
                     move |_| {
-                        let name = ab_name.clone();
-                        doc.update_project(move |proj| {
+                        doc.update_project(clone!([ab_name => name], move |proj| {
                             proj.materialize_artboards(screen_idx);
                             let mut ab = Artboard::new(name, pw, ph);
                             ab.show_bezel = bezel;
                             proj.artboards.push(ab);
-                        });
+                        }));
                         let new_len = doc.project.get_untracked().artboards.len();
                         active_sig.set(new_len.saturating_sub(1));
                         if let Some(fit) = &on_fit {
@@ -185,7 +179,7 @@ pub(super) fn build_artboards_manager_section(
                         }
                         EventResult::Consume
                     }
-                })
+                ))
         })
         .collect();
     items.push(hstack(add_buttons).gap(Space::Xs).build().fill_width());
@@ -200,14 +194,11 @@ pub(super) fn build_artboards_manager_section(
             widgets::number_input(&gap_num)
                 .range(0.0, 500.0)
                 .step(8.0)
-                .on_change({
-                    let doc = doc.clone();
-                    move |val: f32| {
-                        doc.update_project(move |p| {
-                            p.artboard_gap = val.clamp(0.0, 500.0);
-                        });
-                    }
-                })
+                .on_change(clone!([doc], move |val: f32| {
+                    doc.update_project(move |p| {
+                        p.artboard_gap = val.clamp(0.0, 500.0);
+                    });
+                }))
                 .build()
                 .with_style(|s| s.width(72.0)),
             spacer().into(),
@@ -217,24 +208,20 @@ pub(super) fn build_artboards_manager_section(
                 widgets::button("Auto-Arrange")
                     .variant(widgets::ButtonVariant::Ghost)
                     .build()
-                    .on_click_event({
-                        let doc = doc.clone();
-                        let on_fit = inspector.on_fit_canvas.clone();
-                        move |_| {
-                            doc.update_project(|p| {
-                                for a in &mut p.artboards {
-                                    a.position = None;
-                                }
-                                if p.artboard_gap < 0.0 {
-                                    p.artboard_gap = DEFAULT_ARTBOARD_GAP;
-                                }
-                            });
-                            if let Some(fit) = &on_fit {
-                                fit();
+                    .on_click_event(clone!([doc, inspector.on_fit_canvas => on_fit], move |_| {
+                        doc.update_project(|p| {
+                            for a in &mut p.artboards {
+                                a.position = None;
                             }
-                            EventResult::Consume
+                            if p.artboard_gap < 0.0 {
+                                p.artboard_gap = DEFAULT_ARTBOARD_GAP;
+                            }
+                        });
+                        if let Some(fit) = &on_fit {
+                            fit();
                         }
-                    }),
+                        EventResult::Consume
+                    })),
             );
         }
         items.push(hstack(layout_row).gap(Space::Xs).build().fill_width());
@@ -263,15 +250,12 @@ pub(super) fn build_breakpoints_section(
         widgets::number_input(&compact_num)
             .range(100.0, (bp.expanded - 1.0).max(100.0))
             .step(10.0)
-            .on_change({
-                let doc = doc.clone();
-                move |val: f32| {
-                    doc.update_project(move |p| {
-                        let clamped = val.clamp(100.0, (p.breakpoints.expanded - 1.0).max(100.0));
-                        p.breakpoints.compact = clamped;
-                    });
-                }
-            })
+            .on_change(clone!([doc], move |val: f32| {
+                doc.update_project(move |p| {
+                    let clamped = val.clamp(100.0, (p.breakpoints.expanded - 1.0).max(100.0));
+                    p.breakpoints.compact = clamped;
+                });
+            }))
             .build()
             .fill_width(),
     ])
@@ -284,15 +268,12 @@ pub(super) fn build_breakpoints_section(
         widgets::number_input(&expanded_num)
             .range(bp.compact + 1.0, SCREEN_SIZE.max)
             .step(10.0)
-            .on_change({
-                let doc = doc.clone();
-                move |val: f32| {
-                    doc.update_project(move |p| {
-                        let clamped = val.clamp(p.breakpoints.compact + 1.0, SCREEN_SIZE.max);
-                        p.breakpoints.expanded = clamped;
-                    });
-                }
-            })
+            .on_change(clone!([doc], move |val: f32| {
+                doc.update_project(move |p| {
+                    let clamped = val.clamp(p.breakpoints.compact + 1.0, SCREEN_SIZE.max);
+                    p.breakpoints.expanded = clamped;
+                });
+            }))
             .build()
             .fill_width(),
     ])
@@ -320,15 +301,12 @@ pub(super) fn build_breakpoints_section(
             widgets::button("Reset to Defaults (600 / 1024)")
                 .variant(widgets::ButtonVariant::Ghost)
                 .build()
-                .on_click_event({
-                    let doc = doc.clone();
-                    move |_| {
-                        doc.update_project(|p| {
-                            p.breakpoints = ProjectBreakpoints::default();
-                        });
-                        EventResult::Consume
-                    }
-                }),
+                .on_click_event(clone!([doc], move |_| {
+                    doc.update_project(|p| {
+                        p.breakpoints = ProjectBreakpoints::default();
+                    });
+                    EventResult::Consume
+                })),
         );
     }
 
@@ -337,19 +315,16 @@ pub(super) fn build_breakpoints_section(
     items.push(
         widgets::checkbox(has_min, "Export min window size")
             .build()
-            .on_click_event({
-                let doc = doc.clone();
-                move |_| {
-                    doc.update_project(move |p| {
-                        if has_min {
-                            p.min_window_size = None;
-                        } else {
-                            p.min_window_size = Some([320.0, 480.0]);
-                        }
-                    });
-                    EventResult::Consume
-                }
-            }),
+            .on_click_event(clone!([doc], move |_| {
+                doc.update_project(move |p| {
+                    if has_min {
+                        p.min_window_size = None;
+                    } else {
+                        p.min_window_size = Some([320.0, 480.0]);
+                    }
+                });
+                EventResult::Consume
+            })),
     );
     if let Some([mw, mh]) = proj.min_window_size {
         let mw_num = cache.borrow_mut().number_state("__min_win_w__", mw);
@@ -359,16 +334,13 @@ pub(super) fn build_breakpoints_section(
             widgets::number_input(&mw_num)
                 .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                 .step(10.0)
-                .on_change({
-                    let doc = doc.clone();
-                    move |val: f32| {
-                        doc.update_project(move |p| {
-                            if let Some([_, h]) = p.min_window_size {
-                                p.min_window_size = Some([val, h]);
-                            }
-                        });
-                    }
-                })
+                .on_change(clone!([doc], move |val: f32| {
+                    doc.update_project(move |p| {
+                        if let Some([_, h]) = p.min_window_size {
+                            p.min_window_size = Some([val, h]);
+                        }
+                    });
+                }))
                 .build()
                 .fill_width(),
         ])
@@ -380,16 +352,13 @@ pub(super) fn build_breakpoints_section(
             widgets::number_input(&mh_num)
                 .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                 .step(10.0)
-                .on_change({
-                    let doc = doc.clone();
-                    move |val: f32| {
-                        doc.update_project(move |p| {
-                            if let Some([w, _]) = p.min_window_size {
-                                p.min_window_size = Some([w, val]);
-                            }
-                        });
-                    }
-                })
+                .on_change(clone!([doc], move |val: f32| {
+                    doc.update_project(move |p| {
+                        if let Some([w, _]) = p.min_window_size {
+                            p.min_window_size = Some([w, val]);
+                        }
+                    });
+                }))
                 .build()
                 .fill_width(),
         ])
@@ -492,26 +461,25 @@ pub(super) fn build_responsive_scope_controls(
         }
     }
 
-    let segmented_bar =
-        widgets::segmented_control_controlled(&scope_labels, Some(active_scope_idx), {
-            let sig = scope_sig.clone();
-            let expanded_sig = expanded_signal.clone();
-            move |idx: usize| {
-                if let Some(&(opt, _)) = scope_options.get(idx) {
-                    sig.set(opt);
-                    if opt.is_some() {
-                        expanded_sig.update(|set| {
-                            set.insert("Responsive Layout");
-                        });
-                    }
+    let segmented_bar = widgets::segmented_control_controlled(
+        &scope_labels,
+        Some(active_scope_idx),
+        clone!([scope_sig => sig, expanded_signal => expanded_sig], move |idx: usize| {
+            if let Some(&(opt, _)) = scope_options.get(idx) {
+                sig.set(opt);
+                if opt.is_some() {
+                    expanded_sig.update(|set| {
+                        set.insert("Responsive Layout");
+                    });
                 }
             }
-        })
-        .key("inspector-bp-scope")
-        .label("Responsive breakpoint scope")
-        .full_width(true)
-        .theme(theme)
-        .build();
+        }),
+    )
+    .key("inspector-bp-scope")
+    .label("Responsive breakpoint scope")
+    .full_width(true)
+    .theme(theme)
+    .build();
 
     let mut out = vec![
         hstack(heading_row)
@@ -726,16 +694,14 @@ pub(super) fn build_presentation_section(
     );
 
     let make_style_opt = |opt_label: &str, next: ScreenPresentation| -> SelectOption {
-        let doc = doc.clone();
-        select_option(opt_label).on_select(move || {
-            let next = next.clone();
-            doc.update_project(move |p| {
+        select_option(opt_label).on_select(clone!([doc], move || {
+            doc.update_project(clone!([next], move |p| {
                 if let Some(s) = p.screens.get_mut(screen_idx) {
                     s.presentation = next;
                     s.dismiss_on_backdrop = None;
                 }
-            });
-        })
+            }));
+        }))
     };
     let style_options = vec![
         make_style_opt("Page (Replace)", ScreenPresentation::Replace),
@@ -777,27 +743,23 @@ pub(super) fn build_presentation_section(
             let cur_mw = *max_width;
             let cur_mh = *max_height;
 
+            let default_w = (screen.width - 48.0).clamp(160.0, 420.0);
             let mw_toggle = widgets::checkbox(cur_mw.is_some(), "Max Width")
                 .build()
-                .on_click_event({
-                    let doc = doc.clone();
-                    let default_w = (screen.width - 48.0).clamp(160.0, 420.0);
-                    move |_| {
-                        doc.update_project(move |p| {
-                            if let Some(s) = p.screens.get_mut(screen_idx)
-                                && let ScreenPresentation::Modal { max_width, .. } =
-                                    &mut s.presentation
-                            {
-                                *max_width = if max_width.is_some() {
-                                    None
-                                } else {
-                                    Some(default_w)
-                                };
-                            }
-                        });
-                        EventResult::Consume
-                    }
-                });
+                .on_click_event(clone!([doc], move |_| {
+                    doc.update_project(move |p| {
+                        if let Some(s) = p.screens.get_mut(screen_idx)
+                            && let ScreenPresentation::Modal { max_width, .. } = &mut s.presentation
+                        {
+                            *max_width = if max_width.is_some() {
+                                None
+                            } else {
+                                Some(default_w)
+                            };
+                        }
+                    });
+                    EventResult::Consume
+                }));
             items.push(mw_toggle);
             if let Some(mw) = cur_mw {
                 let mw_state = cache
@@ -807,45 +769,39 @@ pub(super) fn build_presentation_section(
                     widgets::number_input(&mw_state)
                         .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                         .step(10.0)
-                        .on_change({
-                            let doc = doc.clone();
-                            move |val: f32| {
-                                doc.update_project(move |p| {
-                                    if let Some(s) = p.screens.get_mut(screen_idx)
-                                        && let ScreenPresentation::Modal { max_width, .. } =
-                                            &mut s.presentation
-                                    {
-                                        *max_width = Some(val);
-                                    }
-                                });
-                            }
-                        })
+                        .on_change(clone!([doc], move |val: f32| {
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Modal { max_width, .. } =
+                                        &mut s.presentation
+                                {
+                                    *max_width = Some(val);
+                                }
+                            });
+                        }))
                         .build()
                         .fill_width(),
                 );
             }
 
+            let default_h = (screen.height * 0.6).clamp(120.0, 520.0);
             let mh_toggle = widgets::checkbox(cur_mh.is_some(), "Max Height")
                 .build()
-                .on_click_event({
-                    let doc = doc.clone();
-                    let default_h = (screen.height * 0.6).clamp(120.0, 520.0);
-                    move |_| {
-                        doc.update_project(move |p| {
-                            if let Some(s) = p.screens.get_mut(screen_idx)
-                                && let ScreenPresentation::Modal { max_height, .. } =
-                                    &mut s.presentation
-                            {
-                                *max_height = if max_height.is_some() {
-                                    None
-                                } else {
-                                    Some(default_h)
-                                };
-                            }
-                        });
-                        EventResult::Consume
-                    }
-                });
+                .on_click_event(clone!([doc], move |_| {
+                    doc.update_project(move |p| {
+                        if let Some(s) = p.screens.get_mut(screen_idx)
+                            && let ScreenPresentation::Modal { max_height, .. } =
+                                &mut s.presentation
+                        {
+                            *max_height = if max_height.is_some() {
+                                None
+                            } else {
+                                Some(default_h)
+                            };
+                        }
+                    });
+                    EventResult::Consume
+                }));
             items.push(mh_toggle);
             if let Some(mh) = cur_mh {
                 let mh_state = cache
@@ -855,19 +811,16 @@ pub(super) fn build_presentation_section(
                     widgets::number_input(&mh_state)
                         .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                         .step(10.0)
-                        .on_change({
-                            let doc = doc.clone();
-                            move |val: f32| {
-                                doc.update_project(move |p| {
-                                    if let Some(s) = p.screens.get_mut(screen_idx)
-                                        && let ScreenPresentation::Modal { max_height, .. } =
-                                            &mut s.presentation
-                                    {
-                                        *max_height = Some(val);
-                                    }
-                                });
-                            }
-                        })
+                        .on_change(clone!([doc], move |val: f32| {
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Modal { max_height, .. } =
+                                        &mut s.presentation
+                                {
+                                    *max_height = Some(val);
+                                }
+                            });
+                        }))
                         .build()
                         .fill_width(),
                 );
@@ -884,49 +837,37 @@ pub(super) fn build_presentation_section(
             let mode_state = cache
                 .borrow_mut()
                 .select_state("__screen_sheet_detent_mode__", detent_mode);
+            let default_px = (screen.height * 0.5).round().clamp(120.0, screen.height);
             let mode_opts = vec![
-                select_option("Default (50% / 92%)").on_select({
-                    let doc = doc.clone();
-                    move || {
-                        doc.update_project(move |p| {
-                            if let Some(s) = p.screens.get_mut(screen_idx)
-                                && let ScreenPresentation::Sheet { detent, .. } =
-                                    &mut s.presentation
-                            {
-                                *detent = None;
-                            }
-                        });
-                    }
-                }),
-                select_option("Fraction (0.01\u{2013}1.0)").on_select({
-                    let doc = doc.clone();
-                    move || {
-                        doc.update_project(move |p| {
-                            if let Some(s) = p.screens.get_mut(screen_idx)
-                                && let ScreenPresentation::Sheet { detent, .. } =
-                                    &mut s.presentation
-                                && !matches!(detent, Some(SheetDetent::Fraction(_)))
-                            {
-                                *detent = Some(SheetDetent::Fraction(0.5));
-                            }
-                        });
-                    }
-                }),
-                select_option("Fixed Height (px)").on_select({
-                    let doc = doc.clone();
-                    let default_px = (screen.height * 0.5).round().clamp(120.0, screen.height);
-                    move || {
-                        doc.update_project(move |p| {
-                            if let Some(s) = p.screens.get_mut(screen_idx)
-                                && let ScreenPresentation::Sheet { detent, .. } =
-                                    &mut s.presentation
-                                && !matches!(detent, Some(SheetDetent::Height(_)))
-                            {
-                                *detent = Some(SheetDetent::Height(default_px));
-                            }
-                        });
-                    }
-                }),
+                select_option("Default (50% / 92%)").on_select(clone!([doc], move || {
+                    doc.update_project(move |p| {
+                        if let Some(s) = p.screens.get_mut(screen_idx)
+                            && let ScreenPresentation::Sheet { detent, .. } = &mut s.presentation
+                        {
+                            *detent = None;
+                        }
+                    });
+                })),
+                select_option("Fraction (0.01\u{2013}1.0)").on_select(clone!([doc], move || {
+                    doc.update_project(move |p| {
+                        if let Some(s) = p.screens.get_mut(screen_idx)
+                            && let ScreenPresentation::Sheet { detent, .. } = &mut s.presentation
+                            && !matches!(detent, Some(SheetDetent::Fraction(_)))
+                        {
+                            *detent = Some(SheetDetent::Fraction(0.5));
+                        }
+                    });
+                })),
+                select_option("Fixed Height (px)").on_select(clone!([doc], move || {
+                    doc.update_project(move |p| {
+                        if let Some(s) = p.screens.get_mut(screen_idx)
+                            && let ScreenPresentation::Sheet { detent, .. } = &mut s.presentation
+                            && !matches!(detent, Some(SheetDetent::Height(_)))
+                        {
+                            *detent = Some(SheetDetent::Height(default_px));
+                        }
+                    });
+                })),
             ];
             items.push(
                 vstack(vec![
@@ -950,22 +891,18 @@ pub(super) fn build_presentation_section(
                                 .range(DETENT_FRACTION.min, DETENT_FRACTION.max)
                                 .step(0.05)
                                 .precision(2)
-                                .on_change({
-                                    let doc = doc.clone();
-                                    move |val: f32| {
-                                        doc.update_project(move |p| {
-                                            if let Some(s) = p.screens.get_mut(screen_idx)
-                                                && let ScreenPresentation::Sheet { detent, .. } =
-                                                    &mut s.presentation
-                                            {
-                                                *detent = Some(SheetDetent::Fraction(val.clamp(
-                                                    DETENT_FRACTION.min,
-                                                    DETENT_FRACTION.max,
-                                                )));
-                                            }
-                                        });
-                                    }
-                                })
+                                .on_change(clone!([doc], move |val: f32| {
+                                    doc.update_project(move |p| {
+                                        if let Some(s) = p.screens.get_mut(screen_idx)
+                                            && let ScreenPresentation::Sheet { detent, .. } =
+                                                &mut s.presentation
+                                        {
+                                            *detent = Some(SheetDetent::Fraction(
+                                                val.clamp(DETENT_FRACTION.min, DETENT_FRACTION.max),
+                                            ));
+                                        }
+                                    });
+                                }))
                                 .build()
                                 .fill_width(),
                         ])
@@ -983,19 +920,16 @@ pub(super) fn build_presentation_section(
                             widgets::number_input(&h_state)
                                 .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                                 .step(10.0)
-                                .on_change({
-                                    let doc = doc.clone();
-                                    move |val: f32| {
-                                        doc.update_project(move |p| {
-                                            if let Some(s) = p.screens.get_mut(screen_idx)
-                                                && let ScreenPresentation::Sheet { detent, .. } =
-                                                    &mut s.presentation
-                                            {
-                                                *detent = Some(SheetDetent::Height(val));
-                                            }
-                                        });
-                                    }
-                                })
+                                .on_change(clone!([doc], move |val: f32| {
+                                    doc.update_project(move |p| {
+                                        if let Some(s) = p.screens.get_mut(screen_idx)
+                                            && let ScreenPresentation::Sheet { detent, .. } =
+                                                &mut s.presentation
+                                        {
+                                            *detent = Some(SheetDetent::Height(val));
+                                        }
+                                    });
+                                }))
                                 .build()
                                 .fill_width(),
                         ])
@@ -1009,20 +943,17 @@ pub(super) fn build_presentation_section(
             items.push(
                 widgets::checkbox(cur_grabber, "Show grab handle")
                     .build()
-                    .on_click_event({
-                        let doc = doc.clone();
-                        move |_| {
-                            doc.update_project(move |p| {
-                                if let Some(s) = p.screens.get_mut(screen_idx)
-                                    && let ScreenPresentation::Sheet { grabber, .. } =
-                                        &mut s.presentation
-                                {
-                                    *grabber = !*grabber;
-                                }
-                            });
-                            EventResult::Consume
-                        }
-                    }),
+                    .on_click_event(clone!([doc], move |_| {
+                        doc.update_project(move |p| {
+                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                && let ScreenPresentation::Sheet { grabber, .. } =
+                                    &mut s.presentation
+                            {
+                                *grabber = !*grabber;
+                            }
+                        });
+                        EventResult::Consume
+                    })),
             );
         }
         ScreenPresentation::Drawer { edge, size } => {
@@ -1035,8 +966,7 @@ pub(super) fn build_presentation_section(
                 .iter()
                 .copied()
                 .map(|e| {
-                    let doc = doc.clone();
-                    select_option(e.label()).on_select(move || {
+                    select_option(e.label()).on_select(clone!([doc], move || {
                         doc.update_project(move |p| {
                             if let Some(s) = p.screens.get_mut(screen_idx)
                                 && let ScreenPresentation::Drawer { edge, .. } = &mut s.presentation
@@ -1044,7 +974,7 @@ pub(super) fn build_presentation_section(
                                 *edge = e;
                             }
                         });
-                    })
+                    }))
                 })
                 .collect();
             items.push(
@@ -1073,19 +1003,16 @@ pub(super) fn build_presentation_section(
                     widgets::number_input(&size_state)
                         .range(SCREEN_SIZE.min, SCREEN_SIZE.max)
                         .step(10.0)
-                        .on_change({
-                            let doc = doc.clone();
-                            move |val: f32| {
-                                doc.update_project(move |p| {
-                                    if let Some(s) = p.screens.get_mut(screen_idx)
-                                        && let ScreenPresentation::Drawer { size, .. } =
-                                            &mut s.presentation
-                                    {
-                                        *size = val;
-                                    }
-                                });
-                            }
-                        })
+                        .on_change(clone!([doc], move |val: f32| {
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Drawer { size, .. } =
+                                        &mut s.presentation
+                                {
+                                    *size = val;
+                                }
+                            });
+                        }))
                         .build()
                         .fill_width(),
                 ])
@@ -1109,22 +1036,19 @@ pub(super) fn build_presentation_section(
     items.push(
         widgets::checkbox(effective_dismiss, "Dismiss on backdrop tap")
             .build()
-            .on_click_event({
-                let doc = doc.clone();
-                move |_| {
-                    doc.update_project(move |p| {
-                        if let Some(s) = p.screens.get_mut(screen_idx) {
-                            let next = !s.effective_dismiss_on_backdrop();
-                            if next == s.presentation.default_dismiss_on_backdrop() {
-                                s.dismiss_on_backdrop = None;
-                            } else {
-                                s.dismiss_on_backdrop = Some(next);
-                            }
+            .on_click_event(clone!([doc], move |_| {
+                doc.update_project(move |p| {
+                    if let Some(s) = p.screens.get_mut(screen_idx) {
+                        let next = !s.effective_dismiss_on_backdrop();
+                        if next == s.presentation.default_dismiss_on_backdrop() {
+                            s.dismiss_on_backdrop = None;
+                        } else {
+                            s.dismiss_on_backdrop = Some(next);
                         }
-                    });
-                    EventResult::Consume
-                }
-            }),
+                    }
+                });
+                EventResult::Consume
+            })),
     );
 
     // Preview-underneath screen selector (design-time only)
@@ -1148,27 +1072,27 @@ pub(super) fn build_presentation_section(
             .borrow_mut()
             .select_state("__screen_preview_underneath__", under_idx);
 
-        let mut under_opts = vec![select_option("Auto (Start screen)").on_select({
-            let doc = doc.clone();
-            move || {
-                doc.update_project(move |p| {
-                    if let Some(s) = p.screens.get_mut(screen_idx) {
-                        s.preview_underneath = None;
-                    }
-                });
-            }
-        })];
+        let mut under_opts =
+            vec![
+                select_option("Auto (Start screen)").on_select(clone!([doc], move || {
+                    doc.update_project(move |p| {
+                        if let Some(s) = p.screens.get_mut(screen_idx) {
+                            s.preview_underneath = None;
+                        }
+                    });
+                })),
+            ];
         for name in &other_screens {
-            let target = name.clone();
-            let doc = doc.clone();
-            under_opts.push(select_option(name).on_select(move || {
-                let target = target.clone();
-                doc.update_project(move |p| {
-                    if let Some(s) = p.screens.get_mut(screen_idx) {
-                        s.preview_underneath = Some(target);
-                    }
-                });
-            }));
+            under_opts.push(select_option(name).on_select(clone!(
+                [doc, name => target],
+                move || {
+                    doc.update_project(clone!([target], move |p| {
+                        if let Some(s) = p.screens.get_mut(screen_idx) {
+                            s.preview_underneath = Some(target);
+                        }
+                    }));
+                }
+            )));
         }
         items.push(
             vstack(vec![

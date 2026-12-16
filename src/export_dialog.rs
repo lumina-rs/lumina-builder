@@ -14,7 +14,9 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use lumina::{Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View};
+use lumina::{
+    Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View, clone,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{FileDialog, FileDialogConfig};
 use lumina_ui::layout::{hstack, label, vstack};
@@ -160,9 +162,8 @@ pub fn build_export_dialog(
     on_exported: OnExportedCallback,
     on_open_lint: Rc<dyn Fn(bool)>,
 ) -> View {
-    let state = state.clone();
     crate::editor_ui::builder_modal(&state.visible, "export-modal")
-        .content(move || {
+        .content(clone!([state], move || {
             let project = get_project();
             #[cfg(not(target_arch = "wasm32"))]
             let project_dir = get_project_dir();
@@ -174,7 +175,7 @@ pub fn build_export_dialog(
                 Rc::clone(&on_exported),
                 Rc::clone(&on_open_lint),
             )
-        })
+        }))
         .dismiss_on_escape(true)
         .dismiss_on_outside(true)
         .build()
@@ -245,26 +246,30 @@ fn build_dialog(
         let dir_input = widgets::text_input(&state.output_dir)
             .key("export-output-dir")
             .placeholder("/path/to/my-app")
-            .on_change({
-                let report = state.last_report.clone();
-                let err = state.last_io_error.clone();
-                let saved = state.last_saved_project_file.clone();
+            .on_change(clone!(
+                [
+                    state.last_report => report,
+                    state.last_io_error => err,
+                    state.last_saved_project_file => saved,
+                ],
                 move |_| {
                     report.set(None);
                     err.set(None);
                     saved.set(None);
                 }
-            })
+            ))
             .build()
             .flex_fill();
 
         let browse_btn = widgets::button("Browse\u{2026}")
             .variant(ButtonVariant::Secondary)
-            .on_click({
-                let output_dir = state.output_dir.clone();
-                let report = state.last_report.clone();
-                let err = state.last_io_error.clone();
-                let saved = state.last_saved_project_file.clone();
+            .on_click(clone!(
+                [
+                    state.output_dir => output_dir,
+                    state.last_report => report,
+                    state.last_io_error => err,
+                    state.last_saved_project_file => saved,
+                ],
                 move || {
                     let mut config = FileDialogConfig::new().title("Choose Export Crate Directory");
                     let cur = expand_tilde_path(&output_dir.get_untracked());
@@ -278,7 +283,7 @@ fn build_dialog(
                         saved.set(None);
                     }
                 }
-            })
+            ))
             .build();
 
         let dir_row = hstack(vec![dir_input, browse_btn])
@@ -291,14 +296,16 @@ fn build_dialog(
                 .as_ref()
                 .map(|g| g.crate_name.clone())
                 .unwrap_or_else(|_| crate_slug(&project.metadata.name));
-            let save_sig = state.save_project_in_crate.clone();
             widgets::checkbox(
                 state.save_project_in_crate.get(),
                 format!("Save {slug}.lumina in crate folder so you can reopen & re-export"),
             )
             .build()
             .key("export-save-project-checkbox")
-            .on_click(move || save_sig.update(|v| *v = !*v))
+            .on_click(clone!(
+                [state.save_project_in_crate => save_sig],
+                move || save_sig.update(|v| *v = !*v)
+            ))
         } else {
             label(
                 "Writes Cargo.toml, index.html, .gitignore, and src/. Resolves local lumina and lumina-ui paths automatically.",
@@ -536,7 +543,6 @@ fn build_dialog(
     })
     .build();
 
-    let visible_close = state.visible.clone();
     let base_w = 780.0_f32.min(900.0 / density);
     let base_h = 640.0_f32.min(740.0 / density);
 
@@ -546,7 +552,7 @@ fn build_dialog(
         .size(base_w, base_h)
         .footer_leading(foot_note)
         .cancel_label("Close")
-        .on_cancel(move || visible_close.set(false));
+        .on_cancel(clone!([state.visible => visible], move || visible.set(false)));
 
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -560,66 +566,71 @@ fn build_dialog(
         if let Ok(generated) = generation
             && can_export
         {
-            let output_dir = state.output_dir.clone();
-            let last_report = state.last_report.clone();
-            let last_cargo_serde_added = state.last_cargo_serde_added.clone();
-            let last_io_error = state.last_io_error.clone();
-            let last_saved_project_file = state.last_saved_project_file.clone();
-            let save_project_in_crate = state.save_project_in_crate.clone();
             let is_unsaved_project = project_dir.is_none();
-            let last_lint_summary = state.last_lint_summary.clone();
             let export_lint = lint_report.export_summary();
-            shell = shell.on_confirm(move || {
-                let dir = expand_tilde_path(&output_dir.get_untracked());
-                let save_lumina = is_unsaved_project && save_project_in_crate.get_untracked();
-                let lumina_path = dir.join(format!("{}.lumina", generated.crate_name));
-                if needs_overwrite_confirmation(&dir) {
-                    let confirmed = FileDialog::yes_no(
-                        "Export into Existing Directory?",
-                        &format!(
-                            "\"{}\" is not empty and does not contain a previous Lumina export.\n\n\
-                             Existing Cargo.toml, index.html, .gitignore, and src/app.rs will be \
-                             preserved, while src/ui.rs, src/main.rs, src/slots.rs, exported theme \
-                             files, and referenced assets may be overwritten. Continue?",
-                            dir.display()
-                        ),
-                    );
-                    if !confirmed {
-                        return;
+            shell = shell.on_confirm(clone!(
+                [
+                    state.output_dir => output_dir,
+                    state.last_report => last_report,
+                    state.last_cargo_serde_added => last_cargo_serde_added,
+                    state.last_io_error => last_io_error,
+                    state.last_saved_project_file => last_saved_project_file,
+                    state.save_project_in_crate => save_project_in_crate,
+                    state.last_lint_summary => last_lint_summary,
+                ],
+                move || {
+                    let dir = expand_tilde_path(&output_dir.get_untracked());
+                    let save_lumina = is_unsaved_project && save_project_in_crate.get_untracked();
+                    let lumina_path = dir.join(format!("{}.lumina", generated.crate_name));
+                    if needs_overwrite_confirmation(&dir) {
+                        let confirmed = FileDialog::yes_no(
+                            "Export into Existing Directory?",
+                            &format!(
+                                "\"{}\" is not empty and does not contain a previous Lumina export.\n\n\
+                                 Existing Cargo.toml, index.html, .gitignore, and src/app.rs will be \
+                                 preserved, while src/ui.rs, src/main.rs, src/slots.rs, exported theme \
+                                 files, and referenced assets may be overwritten. Continue?",
+                                dir.display()
+                            ),
+                        );
+                        if !confirmed {
+                            return;
+                        }
+                    }
+                    if save_lumina && lumina_path.exists() {
+                        let confirmed = FileDialog::yes_no(
+                            "Overwrite Existing Project File?",
+                            &format!(
+                                "\"{}\" already exists.\n\nOverwrite it with the current design?",
+                                lumina_path.display()
+                            ),
+                        );
+                        if !confirmed {
+                            return;
+                        }
+                    }
+                    match write_to_dir(&dir, &generated) {
+                        Ok(report) => {
+                            let serde_added =
+                                ensure_custom_theme_serde_feature(&dir, &generated)
+                                    .unwrap_or(false);
+                            let saved_project = on_exported(&dir.to_string_lossy(), save_lumina);
+                            last_io_error.set(None);
+                            last_cargo_serde_added.set(serde_added);
+                            last_saved_project_file.set(saved_project);
+                            last_lint_summary.set(Some(export_lint.clone()));
+                            last_report.set(Some(report));
+                        }
+                        Err(e) => {
+                            last_report.set(None);
+                            last_cargo_serde_added.set(false);
+                            last_saved_project_file.set(None);
+                            last_lint_summary.set(None);
+                            last_io_error.set(Some(e.to_string()));
+                        }
                     }
                 }
-                if save_lumina && lumina_path.exists() {
-                    let confirmed = FileDialog::yes_no(
-                        "Overwrite Existing Project File?",
-                        &format!(
-                            "\"{}\" already exists.\n\nOverwrite it with the current design?",
-                            lumina_path.display()
-                        ),
-                    );
-                    if !confirmed {
-                        return;
-                    }
-                }
-                match write_to_dir(&dir, &generated) {
-                    Ok(report) => {
-                        let serde_added =
-                            ensure_custom_theme_serde_feature(&dir, &generated).unwrap_or(false);
-                        let saved_project = on_exported(&dir.to_string_lossy(), save_lumina);
-                        last_io_error.set(None);
-                        last_cargo_serde_added.set(serde_added);
-                        last_saved_project_file.set(saved_project);
-                        last_lint_summary.set(Some(export_lint.clone()));
-                        last_report.set(Some(report));
-                    }
-                    Err(e) => {
-                        last_report.set(None);
-                        last_cargo_serde_added.set(false);
-                        last_saved_project_file.set(None);
-                        last_lint_summary.set(None);
-                        last_io_error.set(Some(e.to_string()));
-                    }
-                }
-            });
+            ));
         }
     }
 
@@ -702,7 +713,6 @@ fn build_lint_gate_card(
         )
     };
 
-    let vis = modal_visible.clone();
     let open_btn = widgets::button(if is_blocking {
         "Review Errors"
     } else {
@@ -711,10 +721,10 @@ fn build_lint_gate_card(
     .key("export-lint-review-btn")
     .variant(ButtonVariant::Ghost)
     .size(lumina_ui::widgets::ControlSize::Small)
-    .on_click(move || {
+    .on_click(clone!([modal_visible => vis], move || {
         vis.set(false);
         on_open_lint(is_blocking);
-    })
+    }))
     .build();
 
     // Keep non-blocking warnings to a single compact bar so the code preview
@@ -992,16 +1002,15 @@ fn build_code_preview(
                 .focusable(true)
                 .role(Role::Tab)
                 .label(*name)
-                .on_click({
-                    let tab = state.preview_tab.clone();
-                    let scroll = state.code_scroll.clone();
+                .on_click(clone!(
+                    [state.preview_tab => tab, state.code_scroll => scroll],
                     move || {
                         if tab.get_untracked() != i {
                             scroll.set(ScrollState::new());
                             tab.set(i);
                         }
                     }
-                })
+                ))
         })
         .collect();
 

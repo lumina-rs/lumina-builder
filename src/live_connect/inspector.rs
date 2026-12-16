@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use lumina::{
     AlignItems, Color, CursorStyle, Dimension, EventResult, FlexDirection, FontWeight,
-    JustifyContent, Overflow, Role, Signal, Style, View,
+    JustifyContent, Overflow, Role, Signal, Style, View, clone,
 };
 use lumina_devtools::{
     KeyStability, LiveProperty, LivePropertyField, LiveStyleSnapshot, WidgetSnapshot,
@@ -168,10 +168,7 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
             widgets::button("Reset All")
                 .variant(ButtonVariant::Ghost)
                 .size(ControlSize::Small)
-                .on_click({
-                    let state = state.clone();
-                    move || state.clear_all_properties()
-                })
+                .on_click(clone!([state], move || state.clear_all_properties()))
                 .build(),
         );
     }
@@ -181,10 +178,7 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
                 .size(12.0)
                 .color(tc.text_secondary)
                 .theme(&*theme)
-                .on_click({
-                    let state = state.clone();
-                    move || state.select_node(None)
-                })
+                .on_click(clone!([state], move || state.select_node(None)))
                 .build(),
         );
     }
@@ -428,10 +422,7 @@ fn build_override_action_bar(
         .build()
         .key("live-copy-rust-btn")
         .flex_fill()
-        .on_click({
-            let state = state.clone();
-            move || state.copy_rust_snippet()
-        });
+        .on_click(clone!([state], move || state.copy_rust_snippet()));
 
     let reset_btn = widgets::button("Reset Node")
         .variant(ButtonVariant::Ghost)
@@ -439,10 +430,7 @@ fn build_override_action_bar(
         .build()
         .key("live-reset-node-btn")
         .flex_fill()
-        .on_click({
-            let state = state.clone();
-            move || state.reset_selected_node()
-        });
+        .on_click(clone!([state], move || state.reset_selected_node()));
 
     let actions_row = hstack([copy_btn, reset_btn])
         .gap(Space::Xs)
@@ -790,10 +778,10 @@ fn build_layout_section(
     })
     .role(Role::Button)
     .label("Toggle Min and Max Constraints")
-    .on_click({
-        let sig = constraints_open.clone();
+    .on_click(clone!(
+        [constraints_open => sig],
         move || sig.set(!sig.get_untracked())
-    });
+    ));
 
     let mut rows = vec![
         width_ed,
@@ -965,14 +953,13 @@ fn build_leaf_text_section(
             None,
             theme,
         );
+        let id = style.id;
         let input = text_input(&text_state)
             .size(ControlSize::Small)
             .theme(theme)
-            .on_change({
-                let state = state.clone();
-                let id = style.id;
-                move |val| state.set_live_property(id, LiveProperty::Text(val.to_string()))
-            })
+            .on_change(clone!([state], move |val| {
+                state.set_live_property(id, LiveProperty::Text(val.to_string()))
+            }))
             .build()
             .fill_width();
         rows.push(vstack([header, input]).gap(Space::Xs).build().fill_width());
@@ -1139,13 +1126,10 @@ fn field_header(
             .color(tc.text_secondary)
             .theme(theme)
             .build()
-            .on_click_event({
-                let state = state.clone();
-                move |_| {
-                    state.clear_live_property(node_id, field);
-                    EventResult::Consume
-                }
-            }),
+            .on_click_event(clone!([state], move |_| {
+                state.clear_live_property(node_id, field);
+                EventResult::Consume
+            })),
         );
     }
     hstack(items).gap(Space::Xs).build().fill_width()
@@ -1179,16 +1163,15 @@ fn scalar_number_editor(
         None,
         theme,
     );
+    let id = style.id;
     let input = widgets::number_input(&num_state)
         .size(ControlSize::Small)
         .range(min, max)
         .step(step)
         .precision(precision)
-        .on_change({
-            let state = state.clone();
-            let id = style.id;
-            move |v: f32| state.set_live_property(id, build_prop(v.clamp(min, max)))
-        })
+        .on_change(clone!([state], move |v: f32| {
+            state.set_live_property(id, build_prop(v.clamp(min, max)))
+        }))
         .build()
         .fill_width();
 
@@ -1218,22 +1201,18 @@ fn quad_edges_editor(
         .persistent_bool(&format!("__quad_indiv_{label_text}__"), !is_uniform);
     let is_individual = indiv_sig.get();
 
+    let id = style.id;
+    let first = values[0];
     let mode_toggle = widgets::checkbox(is_individual, "Individual")
         .build()
-        .on_click_event({
-            let sig = indiv_sig.clone();
-            let state = state.clone();
-            let id = style.id;
-            let first = values[0];
-            move |_| {
-                let next = !sig.get_untracked();
-                sig.set(next);
-                if !next {
-                    state.set_live_property(id, build_prop([first; 4]));
-                }
-                EventResult::Consume
+        .on_click_event(clone!([indiv_sig => sig, state], move |_| {
+            let next = !sig.get_untracked();
+            sig.set(next);
+            if !next {
+                state.set_live_property(id, build_prop([first; 4]));
             }
-        });
+            EventResult::Consume
+        }));
 
     let header = field_header(
         state,
@@ -1257,28 +1236,23 @@ fn quad_edges_editor(
                 .range(min, max)
                 .step(1.0)
                 .precision(0)
-                .on_change({
-                    let state = state.clone();
-                    let id = style.id;
-                    let fallback = values;
-                    move |new_v: f32| {
-                        // Read fresh values from optimistic `node_style` so rapid edits
-                        // across two sides never overwrite each other.
-                        let mut current = state
-                            .node_style
-                            .with_untracked(|slot| {
-                                slot.as_ref().filter(|s| s.id == id).map(|s| match field {
-                                    LivePropertyField::Padding => s.padding,
-                                    LivePropertyField::Margin => s.margin,
-                                    LivePropertyField::CornerRadius => s.corner_radius,
-                                    _ => fallback,
-                                })
+                .on_change(clone!([state], move |new_v: f32| {
+                    // Read fresh values from optimistic `node_style` so rapid edits
+                    // across two sides never overwrite each other.
+                    let mut current = state
+                        .node_style
+                        .with_untracked(|slot| {
+                            slot.as_ref().filter(|s| s.id == id).map(|s| match field {
+                                LivePropertyField::Padding => s.padding,
+                                LivePropertyField::Margin => s.margin,
+                                LivePropertyField::CornerRadius => s.corner_radius,
+                                _ => values,
                             })
-                            .unwrap_or(fallback);
-                        current[idx] = new_v.clamp(min, max);
-                        state.set_live_property(id, build_prop(current));
-                    }
-                })
+                        })
+                        .unwrap_or(values);
+                    current[idx] = new_v.clamp(min, max);
+                    state.set_live_property(id, build_prop(current));
+                }))
                 .build()
                 .fill_width();
             cells.push(
@@ -1311,14 +1285,10 @@ fn quad_edges_editor(
             .range(min, max)
             .step(1.0)
             .precision(0)
-            .on_change({
-                let state = state.clone();
-                let id = style.id;
-                move |v: f32| {
-                    let clamped = v.clamp(min, max);
-                    state.set_live_property(id, build_prop([clamped; 4]));
-                }
-            })
+            .on_change(clone!([state], move |v: f32| {
+                let clamped = v.clamp(min, max);
+                state.set_live_property(id, build_prop([clamped; 4]));
+            }))
             .build()
             .fill_width();
         vstack([header, ni]).gap(Space::Xs).build().fill_width()
@@ -1361,32 +1331,21 @@ fn dimension_editor(
         theme,
     );
 
+    let id = style.id;
     let options: Vec<SelectOption> = vec![
-        select_option("Auto").on_select({
-            let state = state.clone();
-            let id = style.id;
-            move || state.set_live_property(id, build_prop(Dimension::Auto))
-        }),
-        select_option("Px").on_select({
-            let state = state.clone();
-            let id = style.id;
-            let vs = val_sig.clone();
-            move || {
-                let raw = vs.get_untracked().max(0.0);
-                let v = if raw < 0.001 { 100.0 } else { raw };
-                state.set_live_property(id, build_prop(Dimension::Px(v)));
-            }
-        }),
-        select_option("%").on_select({
-            let state = state.clone();
-            let id = style.id;
-            let vs = val_sig.clone();
-            move || {
-                let raw = vs.get_untracked().max(0.0);
-                let v = if raw < 0.001 { 100.0 } else { raw };
-                state.set_live_property(id, build_prop(Dimension::Percent(v)));
-            }
-        }),
+        select_option("Auto").on_select(clone!([state], move || {
+            state.set_live_property(id, build_prop(Dimension::Auto))
+        })),
+        select_option("Px").on_select(clone!([state, val_sig => vs], move || {
+            let raw = vs.get_untracked().max(0.0);
+            let v = if raw < 0.001 { 100.0 } else { raw };
+            state.set_live_property(id, build_prop(Dimension::Px(v)));
+        })),
+        select_option("%").on_select(clone!([state, val_sig => vs], move || {
+            let raw = vs.get_untracked().max(0.0);
+            let v = if raw < 0.001 { 100.0 } else { raw };
+            state.set_live_property(id, build_prop(Dimension::Percent(v)));
+        })),
     ];
 
     let mode_select = select_items_with_state(&options, &mode_state)
@@ -1401,19 +1360,14 @@ fn dimension_editor(
             .range(0.0, 10000.0)
             .step(1.0)
             .precision(0)
-            .on_change({
-                let state = state.clone();
-                let id = style.id;
-                let mode_state = mode_state.clone();
-                move |val: f32| {
-                    let dim = match mode_state.get_untracked().unwrap_or(0) {
-                        1 => Dimension::Px(val.max(0.0)),
-                        2 => Dimension::Percent(val.max(0.0)),
-                        _ => return,
-                    };
-                    state.set_live_property(id, build_prop(dim));
-                }
-            })
+            .on_change(clone!([state, mode_state], move |val: f32| {
+                let dim = match mode_state.get_untracked().unwrap_or(0) {
+                    1 => Dimension::Px(val.max(0.0)),
+                    2 => Dimension::Percent(val.max(0.0)),
+                    _ => return,
+                };
+                state.set_live_property(id, build_prop(dim));
+            }))
             .build()
             .with_style(|s| s.width(76.0).flex_shrink(0.0));
         hstack([mode_select, ni])
@@ -1453,13 +1407,13 @@ fn enum_editor(
         theme,
     );
 
+    let id = style.id;
     let options: Vec<SelectOption> = variants
         .iter()
         .map(|(name, prop)| {
-            let state = state.clone();
-            let id = style.id;
-            let prop = prop.clone();
-            select_option(*name).on_select(move || state.set_live_property(id, prop.clone()))
+            select_option(*name).on_select(clone!([state, prop], move || {
+                state.set_live_property(id, prop.clone())
+            }))
         })
         .collect();
 
@@ -1504,31 +1458,24 @@ fn color_hex_editor(
         theme,
     );
 
+    let id = style.id;
     let picker = widgets::color_swatch(&swatch_state)
         .label(label_text)
         .key(swatch_key)
-        .on_change({
-            let state = state.clone();
-            let id = style.id;
-            move |new_color: Color| {
-                state.set_live_property(id, build_prop(new_color.to_srgba()));
-            }
-        })
+        .on_change(clone!([state], move |new_color: Color| {
+            state.set_live_property(id, build_prop(new_color.to_srgba()));
+        }))
         .build();
 
     let hex_input = text_input(&hex_state)
         .size(ControlSize::Small)
         .placeholder("#RRGGBB")
         .theme(theme)
-        .on_change({
-            let state = state.clone();
-            let id = style.id;
-            move |raw| {
-                if let Some(parsed) = parse_hex_srgba(raw) {
-                    state.set_live_property(id, build_prop(parsed));
-                }
+        .on_change(clone!([state], move |raw| {
+            if let Some(parsed) = parse_hex_srgba(raw) {
+                state.set_live_property(id, build_prop(parsed));
             }
-        })
+        }))
         .build()
         .flex_fill();
 
@@ -1560,14 +1507,13 @@ fn opacity_editor(state: &LiveConnectState, style: &LiveStyleSnapshot, theme: &d
         theme,
     );
 
+    let id = style.id;
     let slider = widgets::slider(&sig)
         .key("live-opacity-slider")
         .range(0.0, 1.0)
-        .on_change({
-            let state = state.clone();
-            let id = style.id;
-            move |v: f32| state.set_live_property(id, LiveProperty::Opacity(v.clamp(0.0, 1.0)))
-        })
+        .on_change(clone!([state], move |v: f32| {
+            state.set_live_property(id, LiveProperty::Opacity(v.clamp(0.0, 1.0)))
+        }))
         .build()
         .flex_fill();
 
@@ -1576,11 +1522,9 @@ fn opacity_editor(state: &LiveConnectState, style: &LiveStyleSnapshot, theme: &d
         .range(0.0, 1.0)
         .step(0.05)
         .precision(2)
-        .on_change({
-            let state = state.clone();
-            let id = style.id;
-            move |v: f32| state.set_live_property(id, LiveProperty::Opacity(v.clamp(0.0, 1.0)))
-        })
+        .on_change(clone!([state], move |v: f32| {
+            state.set_live_property(id, LiveProperty::Opacity(v.clamp(0.0, 1.0)))
+        }))
         .build()
         .with_style(|s| s.width(68.0).flex_shrink(0.0));
 
@@ -1658,10 +1602,7 @@ fn collapsible_card(
         .with_style(|s| s.width_percent(100.0).cursor(CursorStyle::Pointer))
         .role(Role::Button)
         .label(format!("Toggle {title} section"))
-        .on_click({
-            let sig = open.clone();
-            move || sig.set(!sig.get_untracked())
-        });
+        .on_click(clone!([open => sig], move || sig.set(!sig.get_untracked())));
 
     let mut items = Vec::with_capacity(if is_open { rows.len() + 1 } else { 1 });
     items.push(header);

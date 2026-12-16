@@ -1,14 +1,13 @@
 //! Artboard composition, overlay artboard previews, and interactive artboard resize handles.
 
 use std::collections::HashSet;
-use std::rc::Rc;
 
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
 use lumina::{
     AlignItems, Color, ColorScheme, CursorStyle, EventResult, FontWeight, Overflow, Role, Style,
-    StyleOverride, View,
+    StyleOverride, View, clone,
 };
 use lumina_ui::Radius;
 use lumina_ui::layout::label;
@@ -259,15 +258,6 @@ impl CanvasState {
                     .build(),
             );
 
-        let header_move_down = Rc::clone(&self.artboard_move);
-        let header_move_move = Rc::clone(&self.artboard_move);
-        let header_move_up = Rc::clone(&self.artboard_move);
-        let header_project = self.project.clone();
-        let header_zoom = self.zoom.clone();
-        let header_undo = Rc::clone(&self.undo);
-        let header_active_ab = self.active_artboard.clone();
-        let header_sel = self.selection.clone();
-
         let mut header_children = vec![
             label(ab.name.clone())
                 .typography(small)
@@ -289,8 +279,6 @@ impl CanvasState {
                 crate::theme::accent_pill(stc.secondary, stc.background, 0.16);
             let (shell_hover_bg, _) =
                 crate::theme::accent_pill(stc.secondary, stc.background, 0.28);
-            let active_screen_sig = self.active_screen.clone();
-            let badge_sel = self.selection.clone();
             header_children.push(
                 View::new()
                     .key(format!("artboard-shell-badge-{ab_idx}"))
@@ -313,11 +301,14 @@ impl CanvasState {
                     )
                     // Consume pointer-down so clicking the badge never initiates an artboard move drag.
                     .on_pointer_down(|_| EventResult::Consume)
-                    .on_click_event(move |_| {
-                        active_screen_sig.set(shell_idx);
-                        badge_sel.set(HashSet::new());
-                        EventResult::Consume
-                    }),
+                    .on_click_event(clone!(
+                        [self.active_screen => active_screen_sig, self.selection => badge_sel],
+                        move |_| {
+                            active_screen_sig.set(shell_idx);
+                            badge_sel.set(HashSet::new());
+                            EventResult::Consume
+                        }
+                    )),
             );
         }
 
@@ -340,59 +331,65 @@ impl CanvasState {
                     .z_index(14.0),
             )
             .children(header_children)
-            .on_pointer_down(move |e| {
-                header_active_ab.set(ab_idx);
-                header_sel.set(HashSet::new());
-                if multi {
-                    *header_move_down.borrow_mut() = Some(ArtboardMoveDrag {
-                        artboard_idx: ab_idx,
-                        screen_idx,
-                        start_x: e.x,
-                        start_y: e.y,
-                        origin_x: pos_x,
-                        origin_y: pos_y,
-                        undo_pushed: false,
+            .on_pointer_down(clone!(
+                [self.active_artboard => header_active_ab, self.selection => header_sel, self.artboard_move => header_move_down],
+                move |e| {
+                    header_active_ab.set(ab_idx);
+                    header_sel.set(HashSet::new());
+                    if multi {
+                        *header_move_down.borrow_mut() = Some(ArtboardMoveDrag {
+                            artboard_idx: ab_idx,
+                            screen_idx,
+                            start_x: e.x,
+                            start_y: e.y,
+                            origin_x: pos_x,
+                            origin_y: pos_y,
+                            undo_pushed: false,
+                        });
+                        EventResult::ConsumeAndCapture
+                    } else {
+                        EventResult::Consume
+                    }
+                }
+            ))
+            .on_pointer_move(clone!(
+                [self.artboard_move => header_move_move, self.zoom => header_zoom, self.project => header_project, self.undo => header_undo],
+                move |e| {
+                    let mut guard = header_move_move.borrow_mut();
+                    let Some(ref mut drag) = *guard else {
+                        return EventResult::Propagate;
+                    };
+                    let zoom = header_zoom.get_untracked().max(0.1);
+                    let dx = (e.x - drag.start_x) / zoom;
+                    let dy = (e.y - drag.start_y) / zoom;
+                    if dx.abs() < 2.0 && dy.abs() < 2.0 && !drag.undo_pushed {
+                        return EventResult::Consume;
+                    }
+                    if !drag.undo_pushed {
+                        let snap = header_project.get_untracked();
+                        header_undo.borrow_mut().push(snap);
+                        drag.undo_pushed = true;
+                    }
+                    let new_x = (drag.origin_x + dx).round().clamp(-100_000.0, 100_000.0);
+                    let new_y = (drag.origin_y + dy).round().clamp(-100_000.0, 100_000.0);
+                    let ab_i = drag.artboard_idx;
+                    let sc_i = drag.screen_idx;
+                    header_project.update(|proj| {
+                        proj.materialize_artboards(sc_i);
+                        if let Some(a) = proj.artboards.get_mut(ab_i) {
+                            a.position = Some([new_x, new_y]);
+                        }
                     });
-                    EventResult::ConsumeAndCapture
-                } else {
                     EventResult::Consume
                 }
-            })
-            .on_pointer_move(move |e| {
-                let mut guard = header_move_move.borrow_mut();
-                let Some(ref mut drag) = *guard else {
-                    return EventResult::Propagate;
-                };
-                let zoom = header_zoom.get_untracked().max(0.1);
-                let dx = (e.x - drag.start_x) / zoom;
-                let dy = (e.y - drag.start_y) / zoom;
-                if dx.abs() < 2.0 && dy.abs() < 2.0 && !drag.undo_pushed {
-                    return EventResult::Consume;
-                }
-                if !drag.undo_pushed {
-                    let snap = header_project.get_untracked();
-                    header_undo.borrow_mut().push(snap);
-                    drag.undo_pushed = true;
-                }
-                let new_x = (drag.origin_x + dx).round().clamp(-100_000.0, 100_000.0);
-                let new_y = (drag.origin_y + dy).round().clamp(-100_000.0, 100_000.0);
-                let ab_i = drag.artboard_idx;
-                let sc_i = drag.screen_idx;
-                header_project.update(|proj| {
-                    proj.materialize_artboards(sc_i);
-                    if let Some(a) = proj.artboards.get_mut(ab_i) {
-                        a.position = Some([new_x, new_y]);
-                    }
-                });
-                EventResult::Consume
-            })
-            .on_pointer_up(move |_| {
+            ))
+            .on_pointer_up(clone!([self.artboard_move => header_move_up], move |_| {
                 if header_move_up.borrow_mut().take().is_some() {
                     EventResult::Consume
                 } else {
                     EventResult::Propagate
                 }
-            });
+            }));
 
         let border_color = if is_active && multi {
             SELECTION_COLOR.with_alpha(0.75)
@@ -545,140 +542,139 @@ impl CanvasState {
             ),
         };
 
-        let drag_down = Rc::clone(&self.artboard_resize);
-        let drag_move = Rc::clone(&self.artboard_resize);
-        let drag_up = Rc::clone(&self.artboard_resize);
-        let project_move = self.project.clone();
-        let zoom_move = self.zoom.clone();
-        let undo_move = Rc::clone(&self.undo);
-        let active_ab_down = self.active_artboard.clone();
-        let snap_move = self.snap_guide_label.clone();
-        let snap_up = self.snap_guide_label.clone();
-
         View::new()
             .key(key)
             .style(style)
             .hover_style(StyleOverride::new().background(SELECTION_COLOR.with_alpha(0.28)))
-            .on_pointer_down(move |e| {
-                active_ab_down.set(ab_idx);
-                *drag_down.borrow_mut() = Some(ArtboardResizeDrag {
-                    kind,
-                    artboard_idx: ab_idx,
-                    screen_idx,
-                    start_x: e.x,
-                    start_y: e.y,
-                    start_w: ab_w,
-                    start_h: ab_h,
-                    undo_pushed: false,
-                });
-                EventResult::ConsumeAndCapture
-            })
-            .on_pointer_move(move |e| {
-                let mut guard = drag_move.borrow_mut();
-                let Some(ref mut drag) = *guard else {
-                    return EventResult::Propagate;
-                };
-                let zoom = zoom_move.get_untracked().max(0.1);
-                let dx = (e.x - drag.start_x) / zoom;
-                let dy = (e.y - drag.start_y) / zoom;
-                if dx.abs() < 0.5 && dy.abs() < 0.5 && !drag.undo_pushed {
-                    return EventResult::Consume;
+            .on_pointer_down(clone!(
+                [self.active_artboard => active_ab_down, self.artboard_resize => drag_down],
+                move |e| {
+                    active_ab_down.set(ab_idx);
+                    *drag_down.borrow_mut() = Some(ArtboardResizeDrag {
+                        kind,
+                        artboard_idx: ab_idx,
+                        screen_idx,
+                        start_x: e.x,
+                        start_y: e.y,
+                        start_w: ab_w,
+                        start_h: ab_h,
+                        undo_pushed: false,
+                    });
+                    EventResult::ConsumeAndCapture
                 }
-                if !drag.undo_pushed {
-                    let snapshot = project_move.get_untracked();
-                    undo_move.borrow_mut().push(snapshot);
-                    drag.undo_pushed = true;
-                }
-                const SNAP_THRESHOLD: f32 = 8.0;
-                const MIN_DRAG_DIM: f32 = 160.0;
-                let max_dim = crate::validation::SCREEN_SIZE.max;
-
-                let (raw_w, raw_h) = match drag.kind {
-                    ArtboardResizeKind::Right => (
-                        (drag.start_w + dx).clamp(MIN_DRAG_DIM, max_dim),
-                        drag.start_h,
-                    ),
-                    ArtboardResizeKind::Bottom => (
-                        drag.start_w,
-                        (drag.start_h + dy).clamp(MIN_DRAG_DIM, max_dim),
-                    ),
-                    ArtboardResizeKind::Corner => (
-                        (drag.start_w + dx).clamp(MIN_DRAG_DIM, max_dim),
-                        (drag.start_h + dy).clamp(MIN_DRAG_DIM, max_dim),
-                    ),
-                };
-
-                let (new_w, new_h, guide_text) = {
-                    let proj = project_move.get_untracked();
-                    let (sw, w_snap) = if matches!(
-                        drag.kind,
-                        ArtboardResizeKind::Right | ArtboardResizeKind::Corner
-                    ) {
-                        proj.snap_artboard_width(raw_w, SNAP_THRESHOLD)
-                    } else {
-                        (raw_w, None)
+            ))
+            .on_pointer_move(clone!(
+                [self.artboard_resize => drag_move, self.project => project_move, self.zoom => zoom_move, self.undo => undo_move, self.snap_guide_label => snap_move],
+                move |e| {
+                    let mut guard = drag_move.borrow_mut();
+                    let Some(ref mut drag) = *guard else {
+                        return EventResult::Propagate;
                     };
-                    let (sh, h_snap) = if matches!(
-                        drag.kind,
-                        ArtboardResizeKind::Bottom | ArtboardResizeKind::Corner
-                    ) {
-                        proj.snap_artboard_height(raw_h, SNAP_THRESHOLD)
-                    } else {
-                        (raw_h, None)
-                    };
-                    let sw = sw.clamp(MIN_DRAG_DIM, max_dim);
-                    let sh = sh.clamp(MIN_DRAG_DIM, max_dim);
-                    let cls = proj.breakpoints.classify(sw);
-                    let snap_part = w_snap.or(h_snap);
-                    let text = match snap_part {
-                        Some(lbl) => format!(
-                            "{} \u{00D7} {} \u{00B7} {} \u{00B7} Snap: {lbl}",
-                            sw.round() as i32,
-                            sh.round() as i32,
-                            cls.label()
-                        ),
-                        None => format!(
-                            "{} \u{00D7} {} \u{00B7} {}",
-                            sw.round() as i32,
-                            sh.round() as i32,
-                            cls.label()
-                        ),
-                    };
-                    (sw, sh, text)
-                };
-
-                snap_move.set(Some(guide_text));
-                let ab_i = drag.artboard_idx;
-                let sc_i = drag.screen_idx;
-                project_move.update(|proj| {
-                    if proj.artboards.is_empty() {
-                        if let Some(s) = proj.screens.get_mut(sc_i) {
-                            s.width = new_w;
-                            s.height = new_h;
-                        }
-                    } else {
-                        if let Some(a) = proj.artboards.get_mut(ab_i) {
-                            a.width = new_w;
-                            a.height = new_h;
-                        }
-                        if ab_i == 0
-                            && let Some(s) = proj.screens.get_mut(sc_i)
-                        {
-                            s.width = new_w;
-                            s.height = new_h;
-                        }
+                    let zoom = zoom_move.get_untracked().max(0.1);
+                    let dx = (e.x - drag.start_x) / zoom;
+                    let dy = (e.y - drag.start_y) / zoom;
+                    if dx.abs() < 0.5 && dy.abs() < 0.5 && !drag.undo_pushed {
+                        return EventResult::Consume;
                     }
-                });
-                EventResult::Consume
-            })
-            .on_pointer_up(move |_| {
-                snap_up.set(None);
-                if drag_up.borrow_mut().take().is_some() {
+                    if !drag.undo_pushed {
+                        let snapshot = project_move.get_untracked();
+                        undo_move.borrow_mut().push(snapshot);
+                        drag.undo_pushed = true;
+                    }
+                    const SNAP_THRESHOLD: f32 = 8.0;
+                    const MIN_DRAG_DIM: f32 = 160.0;
+                    let max_dim = crate::validation::SCREEN_SIZE.max;
+
+                    let (raw_w, raw_h) = match drag.kind {
+                        ArtboardResizeKind::Right => (
+                            (drag.start_w + dx).clamp(MIN_DRAG_DIM, max_dim),
+                            drag.start_h,
+                        ),
+                        ArtboardResizeKind::Bottom => (
+                            drag.start_w,
+                            (drag.start_h + dy).clamp(MIN_DRAG_DIM, max_dim),
+                        ),
+                        ArtboardResizeKind::Corner => (
+                            (drag.start_w + dx).clamp(MIN_DRAG_DIM, max_dim),
+                            (drag.start_h + dy).clamp(MIN_DRAG_DIM, max_dim),
+                        ),
+                    };
+
+                    let (new_w, new_h, guide_text) = {
+                        let proj = project_move.get_untracked();
+                        let (sw, w_snap) = if matches!(
+                            drag.kind,
+                            ArtboardResizeKind::Right | ArtboardResizeKind::Corner
+                        ) {
+                            proj.snap_artboard_width(raw_w, SNAP_THRESHOLD)
+                        } else {
+                            (raw_w, None)
+                        };
+                        let (sh, h_snap) = if matches!(
+                            drag.kind,
+                            ArtboardResizeKind::Bottom | ArtboardResizeKind::Corner
+                        ) {
+                            proj.snap_artboard_height(raw_h, SNAP_THRESHOLD)
+                        } else {
+                            (raw_h, None)
+                        };
+                        let sw = sw.clamp(MIN_DRAG_DIM, max_dim);
+                        let sh = sh.clamp(MIN_DRAG_DIM, max_dim);
+                        let cls = proj.breakpoints.classify(sw);
+                        let snap_part = w_snap.or(h_snap);
+                        let text = match snap_part {
+                            Some(lbl) => format!(
+                                "{} \u{00D7} {} \u{00B7} {} \u{00B7} Snap: {lbl}",
+                                sw.round() as i32,
+                                sh.round() as i32,
+                                cls.label()
+                            ),
+                            None => format!(
+                                "{} \u{00D7} {} \u{00B7} {}",
+                                sw.round() as i32,
+                                sh.round() as i32,
+                                cls.label()
+                            ),
+                        };
+                        (sw, sh, text)
+                    };
+
+                    snap_move.set(Some(guide_text));
+                    let ab_i = drag.artboard_idx;
+                    let sc_i = drag.screen_idx;
+                    project_move.update(|proj| {
+                        if proj.artboards.is_empty() {
+                            if let Some(s) = proj.screens.get_mut(sc_i) {
+                                s.width = new_w;
+                                s.height = new_h;
+                            }
+                        } else {
+                            if let Some(a) = proj.artboards.get_mut(ab_i) {
+                                a.width = new_w;
+                                a.height = new_h;
+                            }
+                            if ab_i == 0
+                                && let Some(s) = proj.screens.get_mut(sc_i)
+                            {
+                                s.width = new_w;
+                                s.height = new_h;
+                            }
+                        }
+                    });
                     EventResult::Consume
-                } else {
-                    EventResult::Propagate
                 }
-            })
+            ))
+            .on_pointer_up(clone!(
+                [self.snap_guide_label => snap_up, self.artboard_resize => drag_up],
+                move |_| {
+                    snap_up.set(None);
+                    if drag_up.borrow_mut().take().is_some() {
+                        EventResult::Consume
+                    } else {
+                        EventResult::Propagate
+                    }
+                }
+            ))
     }
 
     /// Composites an overlay screen's editable content over a dimmed, read-only
@@ -746,7 +742,6 @@ impl CanvasState {
         // 2. Backdrop scrim — clicking outside the overlay card clears widget
         // selection so the Inspector shows the overlay Screen's Presentation settings.
         let scrim_alpha = screen.presentation.backdrop_scrim_alpha();
-        let selection_for_scrim = self.selection.clone();
         layers.push(
             View::new()
                 .key("overlay-scrim")
@@ -760,10 +755,10 @@ impl CanvasState {
                         .z_index(OVERLAY_SCRIM_Z)
                         .background(Color::BLACK.with_alpha(scrim_alpha)),
                 )
-                .on_click_event(move |_| {
+                .on_click_event(clone!([self.selection => selection_for_scrim], move |_| {
                     selection_for_scrim.update(|s| s.clear());
                     EventResult::Consume
-                }),
+                })),
         );
 
         // 3. Editable overlay chrome positioned according to ScreenPresentation.
@@ -1037,19 +1032,12 @@ impl CanvasState {
                 .pointer_events_none()
         });
 
-        let drag_state = Rc::clone(&self.overlay_resize);
-        let drag_move = Rc::clone(&self.overlay_resize);
-        let drag_up = Rc::clone(&self.overlay_resize);
-        let project_move = self.project.clone();
-        let zoom_move = self.zoom.clone();
-        let undo_move = Rc::clone(&self.undo);
-
         View::new()
             .key(key)
             .style(handle_style)
             .hover_style(StyleOverride::new().background(SELECTION_COLOR.with_alpha(0.18)))
             .child(indicator)
-            .on_pointer_down(move |e| {
+            .on_pointer_down(clone!([self.overlay_resize => drag_state], move |e| {
                 *drag_state.borrow_mut() = Some(OverlayResizeDrag {
                     kind,
                     screen_idx,
@@ -1061,85 +1049,88 @@ impl CanvasState {
                     undo_pushed: false,
                 });
                 EventResult::ConsumeAndCapture
-            })
-            .on_pointer_move(move |e| {
-                let mut guard = drag_move.borrow_mut();
-                let Some(ref mut drag) = *guard else {
-                    return EventResult::Propagate;
-                };
-                let zoom = zoom_move.get_untracked().max(0.1);
-                let dx = (e.x - drag.start_x) / zoom;
-                let dy = (e.y - drag.start_y) / zoom;
-                if dx.abs() < 0.5 && dy.abs() < 0.5 {
-                    return EventResult::Consume;
-                }
-                if !drag.undo_pushed {
-                    let snapshot = project_move.get_untracked();
-                    undo_move.borrow_mut().push(snapshot);
-                    drag.undo_pushed = true;
-                }
-                let s_idx = drag.screen_idx;
-                let sw = drag.screen_w;
-                let sh = drag.screen_h;
-                let start_val = drag.start_value;
-                let drag_kind = drag.kind;
-                project_move.update(|proj| {
-                    let Some(s) = proj.screens.get_mut(s_idx) else {
-                        return;
+            }))
+            .on_pointer_move(clone!(
+                [self.overlay_resize => drag_move, self.project => project_move, self.zoom => zoom_move, self.undo => undo_move],
+                move |e| {
+                    let mut guard = drag_move.borrow_mut();
+                    let Some(ref mut drag) = *guard else {
+                        return EventResult::Propagate;
                     };
-                    match (&mut s.presentation, drag_kind) {
-                        (
-                            ScreenPresentation::Modal { max_width, .. },
-                            OverlayResizeKind::ModalWidth,
-                        ) => {
-                            let new_w = (start_val + dx * 2.0).round().clamp(120.0, sw);
-                            *max_width = Some(new_w);
-                        }
-                        (
-                            ScreenPresentation::Modal { max_height, .. },
-                            OverlayResizeKind::ModalHeight,
-                        ) => {
-                            let new_h = (start_val + dy * 2.0).round().clamp(80.0, sh);
-                            *max_height = Some(new_h);
-                        }
-                        (
-                            ScreenPresentation::Sheet { detent, .. },
-                            OverlayResizeKind::SheetHeight,
-                        ) => {
-                            let new_h = (start_val - dy).round().clamp(80.0, sh);
-                            *detent = match *detent {
-                                Some(SheetDetent::Height(_)) => Some(SheetDetent::Height(new_h)),
-                                _ => {
-                                    let frac = ((new_h / sh.max(1.0)) * 100.0).round() / 100.0;
-                                    Some(SheetDetent::Fraction(frac.clamp(0.1, 0.98)))
-                                }
-                            };
-                        }
-                        (
-                            ScreenPresentation::Drawer { size, .. },
-                            OverlayResizeKind::DrawerSize(edge),
-                        ) => {
-                            let delta = match edge {
-                                DrawerEdgeKind::Leading => dx,
-                                DrawerEdgeKind::Trailing => -dx,
-                                DrawerEdgeKind::Top => dy,
-                                DrawerEdgeKind::Bottom => -dy,
-                            };
-                            let max_axis = if edge.is_horizontal() { sw } else { sh };
-                            *size = (start_val + delta).round().clamp(120.0, max_axis);
-                        }
-                        _ => {}
+                    let zoom = zoom_move.get_untracked().max(0.1);
+                    let dx = (e.x - drag.start_x) / zoom;
+                    let dy = (e.y - drag.start_y) / zoom;
+                    if dx.abs() < 0.5 && dy.abs() < 0.5 {
+                        return EventResult::Consume;
                     }
-                });
-                EventResult::Consume
-            })
-            .on_pointer_up(move |_| {
+                    if !drag.undo_pushed {
+                        let snapshot = project_move.get_untracked();
+                        undo_move.borrow_mut().push(snapshot);
+                        drag.undo_pushed = true;
+                    }
+                    let s_idx = drag.screen_idx;
+                    let sw = drag.screen_w;
+                    let sh = drag.screen_h;
+                    let start_val = drag.start_value;
+                    let drag_kind = drag.kind;
+                    project_move.update(|proj| {
+                        let Some(s) = proj.screens.get_mut(s_idx) else {
+                            return;
+                        };
+                        match (&mut s.presentation, drag_kind) {
+                            (
+                                ScreenPresentation::Modal { max_width, .. },
+                                OverlayResizeKind::ModalWidth,
+                            ) => {
+                                let new_w = (start_val + dx * 2.0).round().clamp(120.0, sw);
+                                *max_width = Some(new_w);
+                            }
+                            (
+                                ScreenPresentation::Modal { max_height, .. },
+                                OverlayResizeKind::ModalHeight,
+                            ) => {
+                                let new_h = (start_val + dy * 2.0).round().clamp(80.0, sh);
+                                *max_height = Some(new_h);
+                            }
+                            (
+                                ScreenPresentation::Sheet { detent, .. },
+                                OverlayResizeKind::SheetHeight,
+                            ) => {
+                                let new_h = (start_val - dy).round().clamp(80.0, sh);
+                                *detent = match *detent {
+                                    Some(SheetDetent::Height(_)) => Some(SheetDetent::Height(new_h)),
+                                    _ => {
+                                        let frac = ((new_h / sh.max(1.0)) * 100.0).round() / 100.0;
+                                        Some(SheetDetent::Fraction(frac.clamp(0.1, 0.98)))
+                                    }
+                                };
+                            }
+                            (
+                                ScreenPresentation::Drawer { size, .. },
+                                OverlayResizeKind::DrawerSize(edge),
+                            ) => {
+                                let delta = match edge {
+                                    DrawerEdgeKind::Leading => dx,
+                                    DrawerEdgeKind::Trailing => -dx,
+                                    DrawerEdgeKind::Top => dy,
+                                    DrawerEdgeKind::Bottom => -dy,
+                                };
+                                let max_axis = if edge.is_horizontal() { sw } else { sh };
+                                *size = (start_val + delta).round().clamp(120.0, max_axis);
+                            }
+                            _ => {}
+                        }
+                    });
+                    EventResult::Consume
+                }
+            ))
+            .on_pointer_up(clone!([self.overlay_resize => drag_up], move |_| {
                 if drag_up.borrow_mut().take().is_some() {
                     EventResult::Consume
                 } else {
                     EventResult::Propagate
                 }
-            })
+            }))
     }
 }
 

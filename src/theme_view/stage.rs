@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use lumina::{
     AlignItems, Color, CursorStyle, Event, EventResult, FilterResult, FontWeight, Overflow,
-    PointerEvent, Position, Radius, Role, Shadow, Space, Style, StyleOverride, View,
+    PointerEvent, Position, Radius, Role, Shadow, Space, Style, StyleOverride, View, clone,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{StyledText, TextTier, Theme, ThemeContext, with_theme};
@@ -82,39 +82,32 @@ impl ThemeViewState {
                 .on_click(move || on_toggle())
         };
 
-        let left_pane_toggle = {
-            let st = self.clone();
-            pane_toggle_btn(
-                "theme-toggle-left-pane",
-                icons.sidebar,
-                show_left,
-                if show_left {
-                    "Hide theme catalog sidebar"
-                } else {
-                    "Show theme catalog sidebar"
-                },
-                Rc::new(move || st.toggle_left_pane()),
-            )
-        };
+        let left_pane_toggle = pane_toggle_btn(
+            "theme-toggle-left-pane",
+            icons.sidebar,
+            show_left,
+            if show_left {
+                "Hide theme catalog sidebar"
+            } else {
+                "Show theme catalog sidebar"
+            },
+            Rc::new(clone!([self => st], move || st.toggle_left_pane())),
+        );
 
-        let right_pane_toggle = {
-            let st = self.clone();
-            pane_toggle_btn(
-                "theme-toggle-right-pane",
-                SIDEBAR_RIGHT_ICON,
-                show_right,
-                if show_right {
-                    "Hide theme inspector sidebar"
-                } else {
-                    "Show theme inspector sidebar"
-                },
-                Rc::new(move || st.toggle_right_pane()),
-            )
-        };
+        let right_pane_toggle = pane_toggle_btn(
+            "theme-toggle-right-pane",
+            SIDEBAR_RIGHT_ICON,
+            show_right,
+            if show_right {
+                "Hide theme inspector sidebar"
+            } else {
+                "Show theme inspector sidebar"
+            },
+            Rc::new(clone!([self => st], move || st.toggle_right_pane())),
+        );
 
         let stage_pill = |title: &str, mode: ThemeStageMode| -> View {
             let on = active_stage == mode;
-            let st = self.clone();
             View::new()
                 .style(
                     Style::new()
@@ -144,57 +137,52 @@ impl ThemeViewState {
                 )
                 .role(Role::Button)
                 .label(format!("{title} preview"))
-                .on_click(move || st.set_stage_mode(mode))
+                .on_click(clone!([self => st], move || st.set_stage_mode(mode)))
         };
 
-        let chrome_preview_toggle = {
-            let st = self.clone();
-            View::new()
-                .style(
-                    Style::new()
-                        .height(28.0)
-                        .center()
-                        .padding_edges(Space::Px(0.0), Space::Md, Space::Px(0.0), Space::Md)
-                        .corner_radius(Radius::Sm)
-                        .background(if preview_chrome_on {
+        let chrome_preview_toggle = View::new()
+            .style(
+                Style::new()
+                    .height(28.0)
+                    .center()
+                    .padding_edges(Space::Px(0.0), Space::Md, Space::Px(0.0), Space::Md)
+                    .corner_radius(Radius::Sm)
+                    .background(if preview_chrome_on {
+                        tc.primary
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .border(
+                        1.0,
+                        if preview_chrome_on {
                             tc.primary
                         } else {
-                            Color::TRANSPARENT
-                        })
-                        .border(
-                            1.0,
-                            if preview_chrome_on {
-                                tc.primary
-                            } else {
-                                tc.border
-                            },
-                        )
-                        .cursor(CursorStyle::Pointer)
-                        .flex_shrink(0.0),
-                )
-                .child(
-                    label("Preview on Builder")
-                        .caption()
-                        .weight(if preview_chrome_on {
-                            FontWeight::SemiBold
-                        } else {
-                            FontWeight::Normal
-                        })
-                        .color(if preview_chrome_on {
-                            best_ink(tc.primary)
-                        } else {
-                            tc.text_secondary
-                        })
-                        .build(),
-                )
-                .role(Role::Button)
-                .label("Preview theme on builder chrome")
-                .on_click(move || st.toggle_chrome_preview())
-        };
+                            tc.border
+                        },
+                    )
+                    .cursor(CursorStyle::Pointer)
+                    .flex_shrink(0.0),
+            )
+            .child(
+                label("Preview on Builder")
+                    .caption()
+                    .weight(if preview_chrome_on {
+                        FontWeight::SemiBold
+                    } else {
+                        FontWeight::Normal
+                    })
+                    .color(if preview_chrome_on {
+                        best_ink(tc.primary)
+                    } else {
+                        tc.text_secondary
+                    })
+                    .build(),
+            )
+            .role(Role::Button)
+            .label("Preview theme on builder chrome")
+            .on_click(clone!([self => st], move || st.toggle_chrome_preview()));
 
         let source_toggle = {
-            let sig = self.show_source_drawer.clone();
-            let max_sig = self.source_drawer_maximized.clone();
             let fmt_tag = match doc.format {
                 ThemeFileFormat::Toml => "</> TOML",
                 ThemeFileFormat::Json => "</> JSON",
@@ -227,13 +215,16 @@ impl ThemeViewState {
                 )
                 .role(Role::Button)
                 .label("Toggle live theme source")
-                .on_click(move || {
-                    let next = !sig.get_untracked();
-                    sig.set(next);
-                    if !next {
-                        max_sig.set(false);
+                .on_click(clone!(
+                    [self.show_source_drawer => sig, self.source_drawer_maximized => max_sig],
+                    move || {
+                        let next = !sig.get_untracked();
+                        sig.set(next);
+                        if !next {
+                            max_sig.set(false);
+                        }
                     }
-                })
+                ))
         };
 
         let bar_items = vec![
@@ -304,8 +295,6 @@ impl ThemeViewState {
         let mut stage_children = vec![top_bar, divider().build()];
 
         if preview_chrome_on {
-            let st_apply = self.clone();
-            let st_revert = self.clone();
             let banner = hstack([
                 label(
                     "Previewing on Builder Chrome (temporary \u{2014} reverts on workspace switch)",
@@ -317,12 +306,12 @@ impl ThemeViewState {
                 widgets::button("Apply to Builder")
                     .variant(ButtonVariant::Primary)
                     .size(ControlSize::Small)
-                    .on_click(move || st_apply.apply_to_builder_chrome())
+                    .on_click(clone!([self => st], move || st.apply_to_builder_chrome()))
                     .build(),
                 widgets::button("Revert")
                     .variant(ButtonVariant::Secondary)
                     .size(ControlSize::Small)
-                    .on_click(move || st_revert.stop_chrome_preview())
+                    .on_click(clone!([self => st], move || st.stop_chrome_preview()))
                     .build(),
             ])
             .gap(Space::Md)
@@ -337,9 +326,6 @@ impl ThemeViewState {
         if show_source {
             let source_text = doc.to_source().unwrap_or_else(|e| format!("# {e}"));
             let line_count = source_text.lines().count();
-            let max_sig = self.source_drawer_maximized.clone();
-            let close_sig = self.show_source_drawer.clone();
-            let close_max_sig = self.source_drawer_maximized.clone();
             let drawer_header = hstack([
                 label(format!(
                     "LIVE {} ({} lines)",
@@ -352,10 +338,7 @@ impl ThemeViewState {
                 widgets::button("Copy")
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Small)
-                    .on_click({
-                        let st = self.clone();
-                        move || st.copy_source()
-                    })
+                    .on_click(clone!([self => st], move || st.copy_source()))
                     .build(),
                 widgets::icon_button(
                     if source_maximized {
@@ -373,16 +356,26 @@ impl ThemeViewState {
                 .color(tc.text_secondary)
                 .build()
                 .key("theme-source-maximize")
-                .on_click(move || max_sig.set(!max_sig.get_untracked())),
+                .on_click(
+                    clone!([self.source_drawer_maximized => max_sig], move || {
+                        max_sig.set(!max_sig.get_untracked())
+                    }),
+                ),
                 widgets::icon_button(icons.close, "Close live theme source drawer")
                     .size(12.0)
                     .color(tc.text_secondary)
                     .build()
                     .key("theme-source-close")
-                    .on_click(move || {
-                        close_sig.set(false);
-                        close_max_sig.set(false);
-                    }),
+                    .on_click(clone!(
+                        [
+                            self.show_source_drawer => close_sig,
+                            self.source_drawer_maximized => close_max_sig,
+                        ],
+                        move || {
+                            close_sig.set(false);
+                            close_max_sig.set(false);
+                        }
+                    )),
             ])
             .gap(Space::Xs)
             .padding_edges(Space::Sm, Space::Px(12.0), Space::Sm, Space::Px(12.0))
@@ -459,7 +452,6 @@ impl ThemeViewState {
 
         let diff_mode_pill = |key: &'static str, title: &str, layout: SplitDiffLayout| -> View {
             let on = diff_layout == layout;
-            let sig = self.diff_layout.clone();
             interactive_surface(
                 label(title)
                     .caption()
@@ -475,7 +467,7 @@ impl ThemeViewState {
             .active(on)
             .padding_vh(Space::Px(0.0), Space::Sm)
             .label(format!("{title} diff layout"))
-            .on_click(move || sig.set(layout))
+            .on_click(clone!([self.diff_layout => sig], move || sig.set(layout)))
             .build()
             .with_style(|s| s.height(22.0).center().flex_shrink(0.0))
         };
@@ -502,12 +494,11 @@ impl ThemeViewState {
                 .background(tc.background)
         });
 
-        let diff_sig = self.diff_target.clone();
         let diff_target_select = select_with_state(DiffTarget::LABELS, &self.controls.diff_target)
             .size(ControlSize::Small)
-            .on_change(move |idx, _| {
+            .on_change(clone!([self.diff_target => diff_sig], move |idx, _| {
                 diff_sig.set(DiffTarget::from_index(idx));
-            })
+            }))
             .build()
             .with_style(|s| s.width(150.0).flex_shrink(0.0));
 
@@ -631,8 +622,6 @@ impl ThemeViewState {
                         .background(tc.primary),
                 );
 
-                let curtain_sig = self.curtain_ratio.clone();
-                let reset_sig = self.curtain_ratio.clone();
                 let handle = View::new()
                     .key("theme-diff-curtain-handle")
                     .style(
@@ -651,18 +640,21 @@ impl ThemeViewState {
                     .label("Before and after curtain divider")
                     .a11y_number(ratio as f64, 0.05..=0.95)
                     .on_pointer_down(|_: &PointerEvent| EventResult::ConsumeAndCapture)
-                    .on_pointer_move(move |e: &PointerEvent| {
-                        if e.buttons_down & 1 != 0 && e.parent_width > 0.0 {
-                            let delta = (e.local_x - e.view_width * 0.5) / e.parent_width;
-                            curtain_sig.update(|r| *r = (*r + delta).clamp(0.05, 0.95));
+                    .on_pointer_move(clone!(
+                        [self.curtain_ratio => curtain_sig],
+                        move |e: &PointerEvent| {
+                            if e.buttons_down & 1 != 0 && e.parent_width > 0.0 {
+                                let delta = (e.local_x - e.view_width * 0.5) / e.parent_width;
+                                curtain_sig.update(|r| *r = (*r + delta).clamp(0.05, 0.95));
+                            }
+                            EventResult::Propagate
                         }
-                        EventResult::Propagate
-                    })
+                    ))
                     .on_pointer_up(|_: &PointerEvent| EventResult::Release)
-                    .on_double_click(move |_| {
+                    .on_double_click(clone!([self.curtain_ratio => reset_sig], move |_| {
                         reset_sig.set(0.5);
                         EventResult::Consume
-                    });
+                    }));
 
                 View::new()
                     .key("theme-diff-curtain")
@@ -739,10 +731,10 @@ impl ThemeViewState {
         }
         if enable_inspect {
             style = style.cursor(CursorStyle::Pointer);
-            let target_sig = self.inspected_target.clone();
-            View::new().style(style).child(child).on_click(move || {
-                target_sig.set(Some((primary_role, widget)));
-            })
+            View::new().style(style).child(child).on_click(clone!(
+                [self.inspected_target => target_sig],
+                move || target_sig.set(Some((primary_role, widget)))
+            ))
         } else {
             View::new().style(style).child(child)
         }
@@ -774,21 +766,22 @@ impl ThemeViewState {
         let content = self.build_specimen_content(preview, enable_inspect, compact);
         let mut sv = scroll_view(content).controller(scroll_ctrl);
         if let Some(peer) = sync_peer {
-            let peer_scroll = peer.scroll_signal().clone();
-            let peer_bar = peer.scrollbar_signal().clone();
-            sv = sv.event_filter(move |event: &Event<'_>| {
-                if let Event::Scroll(scroll_ev) = event {
-                    let mut state = peer_scroll.get_untracked();
-                    if state.can_consume_vertical(scroll_ev) {
-                        state.apply_event_vertical(scroll_ev);
-                        peer_scroll.set(state);
-                        let mut bar = peer_bar.get_untracked();
-                        bar.on_scroll_activity();
-                        peer_bar.set(bar);
+            sv = sv.event_filter(clone!(
+                [peer.scroll_signal() => peer_scroll, peer.scrollbar_signal() => peer_bar],
+                move |event: &Event<'_>| {
+                    if let Event::Scroll(scroll_ev) = event {
+                        let mut state = peer_scroll.get_untracked();
+                        if state.can_consume_vertical(scroll_ev) {
+                            state.apply_event_vertical(scroll_ev);
+                            peer_scroll.set(state);
+                            let mut bar = peer_bar.get_untracked();
+                            bar.on_scroll_activity();
+                            peer_bar.set(bar);
+                        }
                     }
+                    FilterResult::Pass
                 }
-                FilterResult::Pass
-            });
+            ));
         }
         sv.build().with_style(move |s| {
             s.width_percent(100.0)
@@ -1187,10 +1180,9 @@ impl ThemeViewState {
                 hstack([
                     checkbox(self.controls.spec_checked.get(), "Auto-sync")
                         .build()
-                        .on_click({
-                            let sig = self.controls.spec_checked.clone();
-                            move || sig.set(!sig.get_untracked())
-                        }),
+                        .on_click(clone!([self.controls.spec_checked => sig], move || {
+                            sig.set(!sig.get_untracked())
+                        })),
                     toggle(&self.controls.spec_toggle_on, "Live").build(),
                     toggle(&self.controls.spec_toggle_off, "Muted").build(),
                 ])
@@ -1207,10 +1199,9 @@ impl ThemeViewState {
                     .flex_fill(),
                 checkbox(self.controls.spec_checked.get(), "Auto-sync")
                     .build()
-                    .on_click({
-                        let sig = self.controls.spec_checked.clone();
-                        move || sig.set(!sig.get_untracked())
-                    }),
+                    .on_click(clone!([self.controls.spec_checked => sig], move || {
+                        sig.set(!sig.get_untracked())
+                    })),
                 toggle(&self.controls.spec_toggle_on, "Live").build(),
                 toggle(&self.controls.spec_toggle_off, "Muted").build(),
             ])

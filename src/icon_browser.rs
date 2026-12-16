@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{CursorStyle, DragData, EventResult, Overflow, Signal, Style, View};
+use lumina::{CursorStyle, DragData, EventResult, Overflow, Signal, Style, View, clone};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, vstack};
@@ -108,15 +108,18 @@ impl IconBrowserState {
         });
 
         if assigns_slot && let Some(sid) = selected_id {
-            let icon_clone = icon_ref.clone();
-            let sid_clone = sid.clone();
-            if edit::commit(&self.project, &self.undo, &self.toasts, move |proj| {
-                if let Some(screen) = proj.screens.get_mut(screen_idx)
-                    && let Some(node) = screen.root.find_node_mut(&sid_clone)
-                {
-                    assign_icon_to_widget(&mut node.widget, &icon_clone);
-                }
-            }) {
+            if edit::commit(
+                &self.project,
+                &self.undo,
+                &self.toasts,
+                clone!([icon_ref => icon_clone, sid => sid_clone], move |proj| {
+                    if let Some(screen) = proj.screens.get_mut(screen_idx)
+                        && let Some(node) = screen.root.find_node_mut(&sid_clone)
+                    {
+                        assign_icon_to_widget(&mut node.widget, &icon_clone);
+                    }
+                }),
+            ) {
                 self.toasts.success(format!("Assigned icon \"{icon_ref}\""));
             }
             return;
@@ -247,11 +250,10 @@ impl IconBrowserState {
         let mut top_row_children = vec![set_picker];
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let st = self.clone();
             top_row_children.push(
                 button("+ Folder")
                     .variant(ButtonVariant::Secondary)
-                    .on_click(move || st.add_svg_folder())
+                    .on_click(clone!([self => st], move || st.add_svg_folder()))
                     .build(),
             );
         }
@@ -273,13 +275,10 @@ impl IconBrowserState {
                     .size(12.0)
                     .color(tc.text_secondary)
                     .build()
-                    .on_click_event({
-                        let search = self.search.clone();
-                        move |_| {
-                            search.set("");
-                            EventResult::Consume
-                        }
-                    });
+                    .on_click_event(clone!([self.search => search], move |_| {
+                        search.set("");
+                        EventResult::Consume
+                    }));
             hstack(vec![search_input, clear_btn])
                 .gap(Space::Xs)
                 .build()
@@ -296,8 +295,6 @@ impl IconBrowserState {
             if !summaries.is_empty() {
                 let mut folder_rows: Vec<View> = Vec::with_capacity(summaries.len());
                 for (configured, lbl, count, err) in summaries {
-                    let st = self.clone();
-                    let cfg_rm = configured.clone();
                     let detail = if err.is_some() {
                         format!("{lbl} (missing)")
                     } else {
@@ -322,10 +319,10 @@ impl IconBrowserState {
                         .size(10.0)
                         .color(tc.text_secondary)
                         .build()
-                        .on_click_event(move |_| {
-                            st.remove_svg_folder(cfg_rm.clone());
+                        .on_click_event(clone!([self => st], move |_| {
+                            st.remove_svg_folder(configured.clone());
                             EventResult::Consume
-                        }),
+                        })),
                     ])
                     .gap(Space::Xs)
                     .build()
@@ -386,7 +383,6 @@ impl IconBrowserState {
                     .map(|it| it.data.reference.clone())
                     .collect(),
             );
-            let st_activate = self.clone();
             let text_col = tc.text;
             let secondary_col = tc.text_secondary;
             let primary_col = tc.primary;
@@ -434,11 +430,11 @@ impl IconBrowserState {
             })
             .key("icon-browser-list")
             .item_height(30.0)
-            .on_activate(move |id| {
+            .on_activate(clone!([self => st_activate], move |id| {
                 if let Some(icon_ref) = refs_for_activate.get(id as usize) {
                     st_activate.apply_or_insert_icon(icon_ref.clone());
                 }
-            })
+            }))
             .build()
             .with_style(|s| {
                 s.width_percent(100.0)

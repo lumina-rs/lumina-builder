@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use lumina::{
     AlignItems, Color, CursorStyle, EventResult, FontWeight, Overflow, Role, Signal, Style,
-    StyleOverride, View,
+    StyleOverride, View, clone,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
@@ -258,10 +258,14 @@ impl TokenInspectorState {
     fn run_batch(&self, op: BatchEditOp) {
         let pole = self.active_pole.get_untracked();
         let summary_slot = Rc::new(RefCell::new(crate::tokens::BatchEditSummary::default()));
-        let slot = summary_slot.clone();
-        let ok = edit::commit(&self.project, &self.undo, &self.toasts, move |proj| {
-            *slot.borrow_mut() = apply_batch_edit(proj, pole, op);
-        });
+        let ok = edit::commit(
+            &self.project,
+            &self.undo,
+            &self.toasts,
+            clone!([summary_slot => slot], move |proj| {
+                *slot.borrow_mut() = apply_batch_edit(proj, pole, op);
+            }),
+        );
         if ok {
             self.sync_store_after_edit();
             let summary = *summary_slot.borrow();
@@ -283,13 +287,11 @@ impl TokenInspectorState {
         let num_val = self.new_token_num.get_untracked();
         let swatch_col = self.new_token_swatch.color();
         let created_ref: Rc<RefCell<Option<TokenRef>>> = Rc::new(RefCell::new(None));
-        let created_slot = created_ref.clone();
-        let raw_c = raw_name.clone();
         let ok = edit::commit(
             &self.project,
             &self.undo,
             &self.toasts,
-            move |proj| match kind {
+            clone!([created_ref => created_slot, raw_name => raw_c], move |proj| match kind {
                 0 => {
                     let _ = mutate_project_theme_doc(proj, pole, |doc, _| {
                         if let Some(key) = doc.set_palette_entry(&raw_c, swatch_col) {
@@ -315,7 +317,7 @@ impl TokenInspectorState {
                             Some(TokenRef::new(TokenCategory::Opacity, key));
                     }
                 }
-            },
+            }),
         );
         if ok {
             self.sync_store_after_edit();
@@ -341,83 +343,86 @@ impl TokenInspectorState {
             return;
         }
         let screen_idx = self.active_screen.get_untracked();
-        let tok_display_name = tok.name.clone();
-        let tok = tok.clone();
         let applied_count = Rc::new(RefCell::new(0usize));
-        let count_slot = applied_count.clone();
-        let ok = edit::commit(&self.project, &self.undo, &self.toasts, move |proj| {
-            let Some(screen) = proj.screens.get_mut(screen_idx) else {
-                return;
-            };
-            for id in &sel {
-                if let Some(node) = screen.root.find_node_mut(id) {
-                    match (tok.category, target) {
-                        (TokenCategory::Colors, "background") => {
-                            node.style.background = Some(ColorValue::token(&tok.name));
-                            *count_slot.borrow_mut() += 1;
-                        }
-                        (TokenCategory::Colors, "text") => {
-                            node.style.text_color = Some(ColorValue::token(&tok.name));
-                            *count_slot.borrow_mut() += 1;
-                        }
-                        (TokenCategory::Colors, "border") => {
-                            node.style.border_color = Some(ColorValue::token(&tok.name).into());
-                            if node.style.border_width.is_none() {
-                                node.style.border_width =
-                                    Some(crate::description::Edges::Uniform(1.0));
-                            }
-                            *count_slot.borrow_mut() += 1;
-                        }
-                        (TokenCategory::Spacing, "padding") => {
-                            node.style.tokens.padding = Some(tok.name.clone());
-                            node.style.padding = None;
-                            *count_slot.borrow_mut() += 1;
-                        }
-                        (TokenCategory::Spacing, "gap") => {
-                            node.style.tokens.gap = Some(tok.name.clone());
-                            *count_slot.borrow_mut() += 1;
-                        }
-                        (TokenCategory::Radii, "radius") => {
-                            node.style.tokens.corner_radius = Some(tok.name.clone());
-                            node.style.corner_radius = None;
-                            *count_slot.borrow_mut() += 1;
-                        }
-                        (TokenCategory::Typography, "tier") => {
-                            if supports_text_tier(&node.widget)
-                                && let Some(&tier) = DescTextTier::ALL
-                                    .iter()
-                                    .find(|&&t| typography_token_name(t) == tok.name)
-                            {
-                                node.style.text_tier = Some(tier);
-                                node.style.font_size = None;
+        let ok = edit::commit(
+            &self.project,
+            &self.undo,
+            &self.toasts,
+            clone!([tok, applied_count => count_slot], move |proj| {
+                let Some(screen) = proj.screens.get_mut(screen_idx) else {
+                    return;
+                };
+                for id in &sel {
+                    if let Some(node) = screen.root.find_node_mut(id) {
+                        match (tok.category, target) {
+                            (TokenCategory::Colors, "background") => {
+                                node.style.background = Some(ColorValue::token(&tok.name));
                                 *count_slot.borrow_mut() += 1;
                             }
-                        }
-                        (TokenCategory::Shadows, "shadow") => {
-                            if let Some(lvl) = ShadowToken::parse(&tok.name) {
-                                node.style.shadow = Some(lvl);
+                            (TokenCategory::Colors, "text") => {
+                                node.style.text_color = Some(ColorValue::token(&tok.name));
                                 *count_slot.borrow_mut() += 1;
                             }
+                            (TokenCategory::Colors, "border") => {
+                                node.style.border_color = Some(ColorValue::token(&tok.name).into());
+                                if node.style.border_width.is_none() {
+                                    node.style.border_width =
+                                        Some(crate::description::Edges::Uniform(1.0));
+                                }
+                                *count_slot.borrow_mut() += 1;
+                            }
+                            (TokenCategory::Spacing, "padding") => {
+                                node.style.tokens.padding = Some(tok.name.clone());
+                                node.style.padding = None;
+                                *count_slot.borrow_mut() += 1;
+                            }
+                            (TokenCategory::Spacing, "gap") => {
+                                node.style.tokens.gap = Some(tok.name.clone());
+                                *count_slot.borrow_mut() += 1;
+                            }
+                            (TokenCategory::Radii, "radius") => {
+                                node.style.tokens.corner_radius = Some(tok.name.clone());
+                                node.style.corner_radius = None;
+                                *count_slot.borrow_mut() += 1;
+                            }
+                            (TokenCategory::Typography, "tier") => {
+                                if supports_text_tier(&node.widget)
+                                    && let Some(&tier) = DescTextTier::ALL
+                                        .iter()
+                                        .find(|&&t| typography_token_name(t) == tok.name)
+                                {
+                                    node.style.text_tier = Some(tier);
+                                    node.style.font_size = None;
+                                    *count_slot.borrow_mut() += 1;
+                                }
+                            }
+                            (TokenCategory::Shadows, "shadow") => {
+                                if let Some(lvl) = ShadowToken::parse(&tok.name) {
+                                    node.style.shadow = Some(lvl);
+                                    *count_slot.borrow_mut() += 1;
+                                }
+                            }
+                            (TokenCategory::Opacity, "opacity") => {
+                                node.style.tokens.opacity = Some(tok.name.clone());
+                                node.style.opacity = None;
+                                *count_slot.borrow_mut() += 1;
+                            }
+                            (TokenCategory::Materials, "material") => {
+                                node.style.material = Some(MaterialRef::Named(tok.name.clone()));
+                                *count_slot.borrow_mut() += 1;
+                            }
+                            _ => {}
                         }
-                        (TokenCategory::Opacity, "opacity") => {
-                            node.style.tokens.opacity = Some(tok.name.clone());
-                            node.style.opacity = None;
-                            *count_slot.borrow_mut() += 1;
-                        }
-                        (TokenCategory::Materials, "material") => {
-                            node.style.material = Some(MaterialRef::Named(tok.name.clone()));
-                            *count_slot.borrow_mut() += 1;
-                        }
-                        _ => {}
                     }
                 }
-            }
-        });
+            }),
+        );
         if ok {
             let n = *applied_count.borrow();
             if n > 0 {
                 self.toasts.success(format!(
-                    "Bound \"{tok_display_name}\" to {n} widget{}",
+                    "Bound \"{}\" to {n} widget{}",
+                    tok.name,
                     if n == 1 { "" } else { "s" }
                 ));
             }
@@ -461,9 +466,8 @@ impl TokenInspectorState {
                 .key("token-inspector-batch-toggle")
                 .variant(ButtonVariant::Secondary)
                 .active(batch_open)
-                .on_click({
-                    let sig = self.show_batch.clone();
-                    let add_sig = self.show_add_token.clone();
+                .on_click(clone!(
+                    [self.show_batch => sig, self.show_add_token => add_sig],
                     move || {
                         let next = !sig.get_untracked();
                         sig.set(next);
@@ -471,7 +475,7 @@ impl TokenInspectorState {
                             add_sig.set(false);
                         }
                     }
-                })
+                ))
                 .build(),
         )
         .build()
@@ -490,9 +494,8 @@ impl TokenInspectorState {
                 .active(add_open)
                 .build()
                 .label("Add custom design token")
-                .on_click({
-                    let sig = self.show_add_token.clone();
-                    let batch_sig = self.show_batch.clone();
+                .on_click(clone!(
+                    [self.show_add_token => sig, self.show_batch => batch_sig],
                     move || {
                         let next = !sig.get_untracked();
                         sig.set(next);
@@ -500,14 +503,13 @@ impl TokenInspectorState {
                             batch_sig.set(false);
                         }
                     }
-                }),
+                )),
         )
         .build()
         .flex_fill();
 
         let mut action_row = vec![add_btn, batch_btn];
         if let Some(ref on_theme) = self.on_open_theme {
-            let cb = on_theme.clone();
             action_row.push(
                 Tooltip::new("Open the full Theme Editor workspace")
                     .key("token-inspector-open-theme-tip")
@@ -517,7 +519,7 @@ impl TokenInspectorState {
                         button("Theme")
                             .key("token-inspector-open-theme")
                             .variant(ButtonVariant::Ghost)
-                            .on_click(move || cb())
+                            .on_click(clone!([on_theme => cb], move || cb()))
                             .build(),
                     )
                     .build(),
@@ -549,11 +551,12 @@ impl TokenInspectorState {
 
         // ── Token TreeView (§3.1) ───────────────────────────────────────
         let tree_roots = self.build_tree_nodes(&proj, &resolved, &usage_index, &query);
-        let st_render = self.clone();
-        let selected_for_row = selected.clone();
-        let tree = tree_view(&tree_roots, move |data, _depth, _selected| {
-            st_render.render_tree_row(data, selected_for_row.as_ref())
-        })
+        let tree = tree_view(
+            &tree_roots,
+            clone!([self => st, selected], move |data, _depth, _selected| {
+                st.render_tree_row(data, selected.as_ref())
+            }),
+        )
         .a11y_label(|item| match item {
             TokenTreeItem::Category {
                 category,
@@ -661,7 +664,6 @@ impl TokenInspectorState {
 
         let step_btn =
             |lbl: &'static str, key: &'static str, tip: String, op: BatchEditOp| -> View {
-                let st = self.clone();
                 Tooltip::new(tip)
                     .key(format!("{key}-tip"))
                     .placement(OverlayAlignment::Top)
@@ -670,7 +672,7 @@ impl TokenInspectorState {
                         button(lbl)
                             .key(key)
                             .variant(ButtonVariant::Secondary)
-                            .on_click(move || st.run_batch(op))
+                            .on_click(clone!([self => st], move || st.run_batch(op)))
                             .build(),
                     )
                     .build()
@@ -694,25 +696,24 @@ impl TokenInspectorState {
 
         let border_count = border_summary.affected_count;
         let tokenize_count = tokenize_summary.affected_count;
-        let tokenize_btn = {
-            let st = self.clone();
-            Tooltip::new(format!(
-                "Bind {tokenize_count} matching raw color, spacing, gap, corner radius, and opacity values across all screens to design tokens (1 undo step)"
-            ))
-            .key("batch-tokenize-raw-tip")
-            .placement(OverlayAlignment::Top)
-            .delay_group("token-inspector")
-            .trigger(
-                button(format!("Tokenize Raw Values ({tokenize_count})"))
-                    .key("batch-tokenize-raw")
-                    .variant(ButtonVariant::Secondary)
-                    .on_click(move || st.run_batch(BatchEditOp::TokenizeRawValues))
-                    .build()
-                    .fill_width(),
-            )
-            .build()
-            .fill_width()
-        };
+        let tokenize_btn = Tooltip::new(format!(
+            "Bind {tokenize_count} matching raw color, spacing, gap, corner radius, and opacity values across all screens to design tokens (1 undo step)"
+        ))
+        .key("batch-tokenize-raw-tip")
+        .placement(OverlayAlignment::Top)
+        .delay_group("token-inspector")
+        .trigger(
+            button(format!("Tokenize Raw Values ({tokenize_count})"))
+                .key("batch-tokenize-raw")
+                .variant(ButtonVariant::Secondary)
+                .on_click(clone!([self => st], move || {
+                    st.run_batch(BatchEditOp::TokenizeRawValues)
+                }))
+                .build()
+                .fill_width(),
+        )
+        .build()
+        .fill_width();
 
         let body = vstack([
             label("BATCH EDITS (1 UNDO STEP)").caption()
@@ -823,20 +824,21 @@ impl TokenInspectorState {
         let tc = theme.colors();
         let kind = self.new_token_kind.get();
 
-        let kind_sig = self.new_token_kind.clone();
-        let num_sig = self.new_token_num.clone();
         let seg = segmented_control_controlled(
             &["Color", "Space", "Radius", "Alpha"],
             Some(kind),
-            move |idx| {
-                kind_sig.set(idx);
-                match idx {
-                    1 => num_sig.set(16.0),
-                    2 => num_sig.set(10.0),
-                    3 => num_sig.set(0.75),
-                    _ => {}
+            clone!(
+                [self.new_token_kind => kind_sig, self.new_token_num => num_sig],
+                move |idx| {
+                    kind_sig.set(idx);
+                    match idx {
+                        1 => num_sig.set(16.0),
+                        2 => num_sig.set(10.0),
+                        3 => num_sig.set(0.75),
+                        _ => {}
+                    }
                 }
-            },
+            ),
         )
         .key("token-add-kind-seg")
         .label("New token category")
@@ -848,11 +850,10 @@ impl TokenInspectorState {
             2 => "surface-radius",
             _ => "overlay-dim",
         };
-        let st_submit = self.clone();
         let name_input = text_input(&self.new_token_name)
             .key("token-add-name-input")
             .placeholder(placeholder)
-            .on_submit(move |_| st_submit.commit_add_custom_token())
+            .on_submit(clone!([self => st], move |_| st.commit_add_custom_token()))
             .build()
             .flex_fill();
 
@@ -876,11 +877,10 @@ impl TokenInspectorState {
                 .with_style(|s| s.width(68.0).flex_shrink(0.0))
         };
 
-        let st_add = self.clone();
         let add_confirm = button("Add")
             .key("token-add-confirm-btn")
             .variant(ButtonVariant::Primary)
-            .on_click(move || st_add.commit_add_custom_token())
+            .on_click(clone!([self => st], move || st.commit_add_custom_token()))
             .build();
 
         let body = vstack([
@@ -1302,8 +1302,6 @@ impl TokenInspectorState {
                 } else {
                     Color::TRANSPARENT
                 };
-                let st_click = self.clone();
-                let tok_click = token_ref.clone();
                 hstack(row_items)
                     .gap(Space::Xs)
                     .padding_edges(Space::Px(2.0), Space::Xs, Space::Px(2.0), Space::Xs)
@@ -1321,21 +1319,15 @@ impl TokenInspectorState {
                     }))
                     .role(Role::Button)
                     .label(format!("Edit token {}", token_ref.name))
-                    .on_click_event(move |_| {
-                        let next = if is_selected {
-                            None
-                        } else {
-                            Some(tok_click.clone())
-                        };
-                        st_click.select_token(next);
+                    .on_click_event(clone!([self => st, token_ref => tok], move |_| {
+                        let next = if is_selected { None } else { Some(tok.clone()) };
+                        st.select_token(next);
                         EventResult::Consume
-                    })
+                    }))
             }
 
             TokenTreeItem::Usage(usage) => {
-                let on_reveal = self.on_reveal_node.clone();
                 let sc_idx = usage.screen_idx;
-                let node_id = usage.node_id.clone();
                 hstack([
                     label(format!("{} \u{00B7} {}", usage.node_name, usage.property))
                         .caption()
@@ -1362,12 +1354,15 @@ impl TokenInspectorState {
                     "Reveal {} ({}) on {}",
                     usage.node_name, usage.property, usage.screen_name
                 ))
-                .on_click_event(move |_| {
-                    if let Some(ref cb) = on_reveal {
-                        cb(sc_idx, node_id.clone());
+                .on_click_event(clone!(
+                    [self.on_reveal_node => on_reveal, usage.node_id => node_id],
+                    move |_| {
+                        if let Some(ref cb) = on_reveal {
+                            cb(sc_idx, node_id.clone());
+                        }
+                        EventResult::Consume
                     }
-                    EventResult::Consume
-                })
+                ))
             }
         }
     }
@@ -1483,7 +1478,6 @@ impl TokenInspectorState {
         // Sync editor control values to latest resolved token state without triggering callbacks.
         self.sync_editor_controls(tok, resolved);
 
-        let st_close = self.clone();
         let header = hstack([
             label(&tok.name)
                 .tier(TextTier::Caption)
@@ -1504,7 +1498,7 @@ impl TokenInspectorState {
             )
             .size(12.0)
             .color(tc.text_secondary)
-            .on_click(move || st_close.select_token(None))
+            .on_click(clone!([self => st], move || st.select_token(None)))
             .build(),
         ])
         .gap(Space::Xs)
@@ -1520,70 +1514,63 @@ impl TokenInspectorState {
                     .resolve_color(&ColorValue::token(&tok.name))
                     .map(format_color_hex)
                     .unwrap_or_default();
-                let st_edit = self.clone();
-                let name_c = tok.name.clone();
                 let mut edit_row = vec![
                     color_swatch(&self.edit_color)
                         .key("token-inline-color-swatch")
                         .label(format!("Edit color token {}", tok.name))
-                        .on_change(move |c: Color| {
-                            let pole = st_edit.active_pole.get_untracked();
-                            let n = name_c.clone();
+                        .on_change(clone!([self => st, tok.name => name], move |c: Color| {
+                            let pole = st.active_pole.get_untracked();
                             let ok = edit::commit(
-                                &st_edit.project,
-                                &st_edit.undo,
-                                &st_edit.toasts,
-                                move |p| {
+                                &st.project,
+                                &st.undo,
+                                &st.toasts,
+                                clone!([name], move |p| {
                                     let _ = mutate_project_theme_doc(p, pole, |doc, _| {
-                                        if let Some(pal) = n.strip_prefix('$') {
+                                        if let Some(pal) = name.strip_prefix('$') {
                                             doc.set_palette_entry(pal, c);
                                         } else if let Some(role) =
-                                            crate::tokens::color_role_from_token_name(&n)
+                                            crate::tokens::color_role_from_token_name(&name)
                                         {
                                             doc.set_color_override(role, c);
                                         }
                                     });
-                                },
+                                }),
                             );
                             if ok {
-                                st_edit.sync_store_after_edit();
+                                st.sync_store_after_edit();
                             }
-                        })
+                        }))
                         .build(),
                     label(col_hex).caption().build(),
                     spacer().into(),
                 ];
                 if is_palette {
-                    let st_del = self.clone();
                     let pal_key = tok.name.trim_start_matches('$').to_string();
                     edit_row.push(
                         button("Delete")
                             .variant(ButtonVariant::Ghost)
-                            .on_click(move || {
-                                let pole = st_del.active_pole.get_untracked();
-                                let k = pal_key.clone();
+                            .on_click(clone!([self => st], move || {
+                                let pole = st.active_pole.get_untracked();
                                 if edit::commit(
-                                    &st_del.project,
-                                    &st_del.undo,
-                                    &st_del.toasts,
-                                    move |p| {
+                                    &st.project,
+                                    &st.undo,
+                                    &st.toasts,
+                                    clone!([pal_key => k], move |p| {
                                         let _ = mutate_project_theme_doc(p, pole, |doc, _| {
                                             doc.remove_palette_entry(&k);
                                         });
-                                    },
+                                    }),
                                 ) {
-                                    st_del.sync_store_after_edit();
-                                    st_del.select_token(None);
+                                    st.sync_store_after_edit();
+                                    st.select_token(None);
                                 }
-                            })
+                            }))
                             .build(),
                     );
                 }
                 rows.push(hstack(edit_row).gap(Space::Xs).build().fill_width());
                 if has_selection {
                     let bind = |lbl: &'static str, target: &'static str, tip: String| {
-                        let st = self.clone();
-                        let t = tok.clone();
                         Tooltip::new(tip)
                             .key(format!("token-bind-color-{target}-tip"))
                             .placement(OverlayAlignment::Top)
@@ -1591,9 +1578,9 @@ impl TokenInspectorState {
                             .trigger(
                                 button(lbl)
                                     .variant(ButtonVariant::Secondary)
-                                    .on_click(move || {
+                                    .on_click(clone!([self => st, tok => t], move || {
                                         st.apply_selected_token_to_selection(&t, target)
-                                    })
+                                    }))
                                     .build(),
                             )
                             .build()
@@ -1632,8 +1619,6 @@ impl TokenInspectorState {
 
             TokenCategory::Spacing => {
                 let is_custom = SpacingTokenSlot::parse(&tok.name).is_none();
-                let st_edit = self.clone();
-                let name_c = tok.name.clone();
                 let mut edit_row = vec![
                     label("Pixels").caption().build(),
                     number_input(&self.edit_scalar)
@@ -1641,15 +1626,14 @@ impl TokenInspectorState {
                         .range(NON_NEGATIVE.min, 256.0)
                         .step(1.0)
                         .precision(1)
-                        .on_change(move |val: f32| {
-                            let pole = st_edit.active_pole.get_untracked();
-                            let n = name_c.clone();
+                        .on_change(clone!([self => st, tok.name => name], move |val: f32| {
+                            let pole = st.active_pole.get_untracked();
                             let ok = edit::commit(
-                                &st_edit.project,
-                                &st_edit.undo,
-                                &st_edit.toasts,
-                                move |p| {
-                                    if let Some(slot) = SpacingTokenSlot::parse(&n) {
+                                &st.project,
+                                &st.undo,
+                                &st.toasts,
+                                clone!([name], move |p| {
+                                    if let Some(slot) = SpacingTokenSlot::parse(&name) {
                                         let _ = mutate_project_theme_doc(p, pole, |doc, _| {
                                             doc.set_nested_field(
                                                 "spacing",
@@ -1658,46 +1642,39 @@ impl TokenInspectorState {
                                             );
                                         });
                                     } else {
-                                        p.tokens.spacing.insert(n, val.max(0.0));
+                                        p.tokens.spacing.insert(name, val.max(0.0));
                                     }
-                                },
+                                }),
                             );
                             if ok {
-                                st_edit.sync_store_after_edit();
+                                st.sync_store_after_edit();
                             }
-                        })
+                        }))
                         .build()
                         .flex_fill(),
                 ];
                 if is_custom {
-                    let st_del = self.clone();
-                    let k = tok.name.clone();
                     edit_row.push(
                         button("Delete")
                             .variant(ButtonVariant::Ghost)
-                            .on_click(move || {
-                                let k = k.clone();
+                            .on_click(clone!([self => st, tok.name => k], move || {
                                 if edit::commit(
-                                    &st_del.project,
-                                    &st_del.undo,
-                                    &st_del.toasts,
-                                    move |p| {
+                                    &st.project,
+                                    &st.undo,
+                                    &st.toasts,
+                                    clone!([k], move |p| {
                                         p.tokens.spacing.remove(&k);
-                                    },
+                                    }),
                                 ) {
-                                    st_del.sync_store_after_edit();
-                                    st_del.select_token(None);
+                                    st.sync_store_after_edit();
+                                    st.select_token(None);
                                 }
-                            })
+                            }))
                             .build(),
                     );
                 }
                 rows.push(hstack(edit_row).gap(Space::Xs).build().fill_width());
                 if has_selection {
-                    let st_p = self.clone();
-                    let t_p = tok.clone();
-                    let st_g = self.clone();
-                    let t_g = tok.clone();
                     let px_str = resolved
                         .resolve_spacing(&tok.name)
                         .map(|v| format!("{v:.0}px"))
@@ -1714,9 +1691,9 @@ impl TokenInspectorState {
                             .trigger(
                                 button("Set Padding")
                                     .variant(ButtonVariant::Secondary)
-                                    .on_click(move || {
-                                        st_p.apply_selected_token_to_selection(&t_p, "padding")
-                                    })
+                                    .on_click(clone!([self => st, tok => t], move || {
+                                        st.apply_selected_token_to_selection(&t, "padding")
+                                    }))
                                     .build(),
                             )
                             .build()
@@ -1731,9 +1708,9 @@ impl TokenInspectorState {
                             .trigger(
                                 button("Set Gap")
                                     .variant(ButtonVariant::Secondary)
-                                    .on_click(move || {
-                                        st_g.apply_selected_token_to_selection(&t_g, "gap")
-                                    })
+                                    .on_click(clone!([self => st, tok => t], move || {
+                                        st.apply_selected_token_to_selection(&t, "gap")
+                                    }))
                                     .build(),
                             )
                             .build()
@@ -1748,8 +1725,6 @@ impl TokenInspectorState {
 
             TokenCategory::Radii => {
                 let is_custom = RadiusTokenSlot::parse(&tok.name).is_none();
-                let st_edit = self.clone();
-                let name_c = tok.name.clone();
                 let mut edit_row = vec![
                     label("Radius (px)").caption().build(),
                     number_input(&self.edit_scalar)
@@ -1757,15 +1732,14 @@ impl TokenInspectorState {
                         .range(NON_NEGATIVE.min, 9999.0)
                         .step(1.0)
                         .precision(1)
-                        .on_change(move |val: f32| {
-                            let pole = st_edit.active_pole.get_untracked();
-                            let n = name_c.clone();
+                        .on_change(clone!([self => st, tok.name => name], move |val: f32| {
+                            let pole = st.active_pole.get_untracked();
                             let ok = edit::commit(
-                                &st_edit.project,
-                                &st_edit.undo,
-                                &st_edit.toasts,
-                                move |p| {
-                                    if let Some(slot) = RadiusTokenSlot::parse(&n) {
+                                &st.project,
+                                &st.undo,
+                                &st.toasts,
+                                clone!([name], move |p| {
+                                    if let Some(slot) = RadiusTokenSlot::parse(&name) {
                                         let _ = mutate_project_theme_doc(p, pole, |doc, _| {
                                             doc.set_nested_field(
                                                 "radii",
@@ -1774,44 +1748,39 @@ impl TokenInspectorState {
                                             );
                                         });
                                     } else {
-                                        p.tokens.radii.insert(n, val.max(0.0));
+                                        p.tokens.radii.insert(name, val.max(0.0));
                                     }
-                                },
+                                }),
                             );
                             if ok {
-                                st_edit.sync_store_after_edit();
+                                st.sync_store_after_edit();
                             }
-                        })
+                        }))
                         .build()
                         .flex_fill(),
                 ];
                 if is_custom {
-                    let st_del = self.clone();
-                    let k = tok.name.clone();
                     edit_row.push(
                         button("Delete")
                             .variant(ButtonVariant::Ghost)
-                            .on_click(move || {
-                                let k = k.clone();
+                            .on_click(clone!([self => st, tok.name => k], move || {
                                 if edit::commit(
-                                    &st_del.project,
-                                    &st_del.undo,
-                                    &st_del.toasts,
-                                    move |p| {
+                                    &st.project,
+                                    &st.undo,
+                                    &st.toasts,
+                                    clone!([k], move |p| {
                                         p.tokens.radii.remove(&k);
-                                    },
+                                    }),
                                 ) {
-                                    st_del.sync_store_after_edit();
-                                    st_del.select_token(None);
+                                    st.sync_store_after_edit();
+                                    st.select_token(None);
                                 }
-                            })
+                            }))
                             .build(),
                     );
                 }
                 rows.push(hstack(edit_row).gap(Space::Xs).build().fill_width());
                 if has_selection {
-                    let st_b = self.clone();
-                    let t_b = tok.clone();
                     let r_str = resolved
                         .resolve_radius(&tok.name)
                         .map(|v| format!("{v:.0}px"))
@@ -1827,9 +1796,9 @@ impl TokenInspectorState {
                         .trigger(
                             button("Apply Radius to Selection")
                                 .variant(ButtonVariant::Secondary)
-                                .on_click(move || {
-                                    st_b.apply_selected_token_to_selection(&t_b, "radius")
-                                })
+                                .on_click(clone!([self => st, tok => t], move || {
+                                    st.apply_selected_token_to_selection(&t, "radius")
+                                }))
                                 .build()
                                 .fill_width(),
                         )
@@ -1844,7 +1813,6 @@ impl TokenInspectorState {
                     .iter()
                     .find(|&&t| typography_token_name(t) == tok.name)
                 {
-                    let st_edit = self.clone();
                     rows.push(
                         hstack([
                             label("Size (px)").caption().build(),
@@ -1853,12 +1821,12 @@ impl TokenInspectorState {
                                 .range(FONT_SIZE.min, FONT_SIZE.max)
                                 .step(1.0)
                                 .precision(1)
-                                .on_change(move |val: f32| {
-                                    let pole = st_edit.active_pole.get_untracked();
+                                .on_change(clone!([self => st], move |val: f32| {
+                                    let pole = st.active_pole.get_untracked();
                                     let ok = edit::commit(
-                                        &st_edit.project,
-                                        &st_edit.undo,
-                                        &st_edit.toasts,
+                                        &st.project,
+                                        &st.undo,
+                                        &st.toasts,
                                         move |p| {
                                             let _ =
                                                 mutate_project_theme_doc(p, pole, |doc, res| {
@@ -1867,9 +1835,9 @@ impl TokenInspectorState {
                                         },
                                     );
                                     if ok {
-                                        st_edit.sync_store_after_edit();
+                                        st.sync_store_after_edit();
                                     }
-                                })
+                                }))
                                 .build()
                                 .flex_fill(),
                         ])
@@ -1878,8 +1846,6 @@ impl TokenInspectorState {
                         .fill_width(),
                     );
                     if has_selection {
-                        let st_b = self.clone();
-                        let t_b = tok.clone();
                         let size_px = resolved.resolve_typography(tier).size;
                         let tip = if selection_has_text_widget {
                             format!(
@@ -1898,9 +1864,9 @@ impl TokenInspectorState {
                             .build()
                             .fill_width();
                         if selection_has_text_widget {
-                            btn = btn.on_click(move || {
-                                st_b.apply_selected_token_to_selection(&t_b, "tier")
-                            });
+                            btn = btn.on_click(clone!([self => st, tok => t], move || {
+                                st.apply_selected_token_to_selection(&t, "tier")
+                            }));
                         }
                         rows.push(
                             Tooltip::new(tip)
@@ -1917,8 +1883,6 @@ impl TokenInspectorState {
 
             TokenCategory::Shadows => {
                 if let Some(lvl) = ShadowToken::parse(&tok.name) {
-                    let st_blur = self.clone();
-                    let st_y = self.clone();
                     let cur_preset = resolved.resolve_shadow(lvl);
                     rows.push(
                         hstack([
@@ -1928,26 +1892,26 @@ impl TokenInspectorState {
                                 .range(0.0, 64.0)
                                 .step(1.0)
                                 .precision(1)
-                                .on_change(move |blur: f32| {
-                                    let pole = st_blur.active_pole.get_untracked();
+                                .on_change(clone!([self => st], move |blur: f32| {
+                                    let pole = st.active_pole.get_untracked();
                                     let mut next = cur_preset;
                                     next.softness = blur.max(0.0);
                                     if next.softness > 0.0 && next.color.a <= 0.01 {
                                         next.color = Color::BLACK.with_alpha(0.18);
                                     }
                                     if edit::commit(
-                                        &st_blur.project,
-                                        &st_blur.undo,
-                                        &st_blur.toasts,
+                                        &st.project,
+                                        &st.undo,
+                                        &st.toasts,
                                         move |p| {
                                             let _ = mutate_project_theme_doc(p, pole, |doc, _| {
                                                 set_doc_shadow_preset(doc, lvl, next);
                                             });
                                         },
                                     ) {
-                                        st_blur.sync_store_after_edit();
+                                        st.sync_store_after_edit();
                                     }
-                                })
+                                }))
                                 .build()
                                 .flex_fill(),
                             label("Y").caption().build(),
@@ -1956,23 +1920,23 @@ impl TokenInspectorState {
                                 .range(-32.0, 48.0)
                                 .step(1.0)
                                 .precision(1)
-                                .on_change(move |y: f32| {
-                                    let pole = st_y.active_pole.get_untracked();
+                                .on_change(clone!([self => st], move |y: f32| {
+                                    let pole = st.active_pole.get_untracked();
                                     let mut next = cur_preset;
                                     next.offset[1] = y;
                                     if edit::commit(
-                                        &st_y.project,
-                                        &st_y.undo,
-                                        &st_y.toasts,
+                                        &st.project,
+                                        &st.undo,
+                                        &st.toasts,
                                         move |p| {
                                             let _ = mutate_project_theme_doc(p, pole, |doc, _| {
                                                 set_doc_shadow_preset(doc, lvl, next);
                                             });
                                         },
                                     ) {
-                                        st_y.sync_store_after_edit();
+                                        st.sync_store_after_edit();
                                     }
-                                })
+                                }))
                                 .build()
                                 .flex_fill(),
                         ])
@@ -1981,8 +1945,6 @@ impl TokenInspectorState {
                         .fill_width(),
                     );
                     if has_selection {
-                        let st_b = self.clone();
-                        let t_b = tok.clone();
                         rows.push(
                             Tooltip::new(format!(
                                 "Bind the '{}' elevation shadow preset to the selected widget",
@@ -1994,9 +1956,9 @@ impl TokenInspectorState {
                             .trigger(
                                 button("Apply Shadow to Selection")
                                     .variant(ButtonVariant::Secondary)
-                                    .on_click(move || {
-                                        st_b.apply_selected_token_to_selection(&t_b, "shadow")
-                                    })
+                                    .on_click(clone!([self => st, tok => t], move || {
+                                        st.apply_selected_token_to_selection(&t, "shadow")
+                                    }))
                                     .build()
                                     .fill_width(),
                             )
@@ -2009,8 +1971,6 @@ impl TokenInspectorState {
 
             TokenCategory::Opacity => {
                 let is_custom = OpacityTokenSlot::parse(&tok.name).is_none();
-                let st_edit = self.clone();
-                let name_c = tok.name.clone();
                 let mut edit_row = vec![
                     label("Alpha").caption().build(),
                     number_input(&self.edit_scalar)
@@ -2018,50 +1978,44 @@ impl TokenInspectorState {
                         .range(UNIT.min, UNIT.max)
                         .step(0.05)
                         .precision(2)
-                        .on_change(move |val: f32| {
-                            let n = name_c.clone();
+                        .on_change(clone!([self => st, tok.name => name], move |val: f32| {
                             let ok = edit::commit(
-                                &st_edit.project,
-                                &st_edit.undo,
-                                &st_edit.toasts,
-                                move |p| {
-                                    p.tokens.opacity.insert(n, val.clamp(0.0, 1.0));
-                                },
+                                &st.project,
+                                &st.undo,
+                                &st.toasts,
+                                clone!([name], move |p| {
+                                    p.tokens.opacity.insert(name, val.clamp(0.0, 1.0));
+                                }),
                             );
                             if ok {
-                                st_edit.sync_store_after_edit();
+                                st.sync_store_after_edit();
                             }
-                        })
+                        }))
                         .build()
                         .flex_fill(),
                 ];
                 if is_custom {
-                    let st_del = self.clone();
-                    let k = tok.name.clone();
                     edit_row.push(
                         button("Delete")
                             .variant(ButtonVariant::Ghost)
-                            .on_click(move || {
-                                let k = k.clone();
+                            .on_click(clone!([self => st, tok.name => k], move || {
                                 if edit::commit(
-                                    &st_del.project,
-                                    &st_del.undo,
-                                    &st_del.toasts,
-                                    move |p| {
+                                    &st.project,
+                                    &st.undo,
+                                    &st.toasts,
+                                    clone!([k], move |p| {
                                         p.tokens.opacity.remove(&k);
-                                    },
+                                    }),
                                 ) {
-                                    st_del.sync_store_after_edit();
-                                    st_del.select_token(None);
+                                    st.sync_store_after_edit();
+                                    st.select_token(None);
                                 }
-                            })
+                            }))
                             .build(),
                     );
                 }
                 rows.push(hstack(edit_row).gap(Space::Xs).build().fill_width());
                 if has_selection {
-                    let st_b = self.clone();
-                    let t_b = tok.clone();
                     let pct = resolved
                         .resolve_opacity(&tok.name)
                         .map(|v| format!("{:.0}%", v * 100.0))
@@ -2077,9 +2031,9 @@ impl TokenInspectorState {
                         .trigger(
                             button("Apply Opacity to Selection")
                                 .variant(ButtonVariant::Secondary)
-                                .on_click(move || {
-                                    st_b.apply_selected_token_to_selection(&t_b, "opacity")
-                                })
+                                .on_click(clone!([self => st, tok => t], move || {
+                                    st.apply_selected_token_to_selection(&t, "opacity")
+                                }))
                                 .build()
                                 .fill_width(),
                         )
@@ -2092,8 +2046,6 @@ impl TokenInspectorState {
             TokenCategory::Materials => {
                 let mut btns = Vec::new();
                 if let Some(ref on_mat) = self.on_open_material {
-                    let cb = on_mat.clone();
-                    let name_c = tok.name.clone();
                     btns.push(
                         Tooltip::new(format!(
                             "Open '{}' in the Materials Studio editor",
@@ -2105,7 +2057,9 @@ impl TokenInspectorState {
                         .trigger(
                             button("Edit in Materials")
                                 .variant(ButtonVariant::Secondary)
-                                .on_click(move || cb(&name_c))
+                                .on_click(clone!([on_mat => cb, tok.name => name], move || {
+                                    cb(&name)
+                                }))
                                 .build(),
                         )
                         .build()
@@ -2113,8 +2067,6 @@ impl TokenInspectorState {
                     );
                 }
                 if has_selection && proj.materials.contains_key(&tok.name) {
-                    let st_b = self.clone();
-                    let t_b = tok.clone();
                     btns.push(
                         Tooltip::new(format!(
                             "Apply the '{}' material preset to the selected widget",
@@ -2126,9 +2078,9 @@ impl TokenInspectorState {
                         .trigger(
                             button("Apply Material")
                                 .variant(ButtonVariant::Primary)
-                                .on_click(move || {
-                                    st_b.apply_selected_token_to_selection(&t_b, "material")
-                                })
+                                .on_click(clone!([self => st, tok => t], move || {
+                                    st.apply_selected_token_to_selection(&t, "material")
+                                }))
                                 .build(),
                         )
                         .build()

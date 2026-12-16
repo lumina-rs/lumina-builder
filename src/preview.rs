@@ -11,7 +11,7 @@ use std::rc::Rc;
 use lumina::{
     AlignItems, ChildAnimation, Color, ColorScheme, CursorStyle, Dimension, EventResult,
     FontWeight, Key, Modifiers, Overflow, PanAxis, PanGesture, PanPhase, Role, ShortcutRegistry,
-    Signal, Style, StyleOverride, View, ViewTransition,
+    Signal, Style, StyleOverride, View, ViewTransition, clone,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, Theme, ThemeContext};
@@ -965,12 +965,9 @@ impl PreviewState {
                 widgets::button("\u{2190} Back")
                     .variant(UiButtonVariant::Secondary)
                     .disabled(!can_pop)
-                    .on_click({
-                        let nav = self.nav.clone();
-                        move || {
-                            nav.back();
-                        }
-                    })
+                    .on_click(clone!([self.nav => nav], move || {
+                        nav.back();
+                    }))
                     .build(),
                 label(if trail.is_empty() {
                     "Preview".to_string()
@@ -999,12 +996,11 @@ impl PreviewState {
 
             // Adaptive Light/Dark appearance toggle in Preview HUD
             if proj.is_adaptive() {
-                let dm = self.dark_mode.clone();
                 hud_items.push(
                     widgets::segmented_control_controlled(
                         &["Light", "Dark"],
                         Some(usize::from(dark)),
-                        move |idx| dm.set(idx == 1),
+                        clone!([self.dark_mode => dm], move |idx| dm.set(idx == 1)),
                     )
                     .key("preview-appearance-pole")
                     .label("Preview appearance")
@@ -1021,16 +1017,16 @@ impl PreviewState {
                         let pw = preset.width;
                         let ph = preset.height;
                         let active = (artboard_w - pw).abs() < 1.0 && (artboard_h - ph).abs() < 1.0;
-                        let vp_sig = self.viewport_size.clone();
                         widgets::button(preset.name)
                             .key(format!("preview-vp-{}", preset.name.to_ascii_lowercase()))
                             .variant(UiButtonVariant::Ghost)
                             .active(active)
-                            .on_click(move || vp_sig.set((pw, ph)))
+                            .on_click(clone!([self.viewport_size => vp_sig], move || {
+                                vp_sig.set((pw, ph))
+                            }))
                             .build()
                     })
                     .collect();
-                let vp_flip = self.viewport_size.clone();
                 let next_orient = if artboard_w > artboard_h {
                     "Portrait"
                 } else {
@@ -1050,10 +1046,12 @@ impl PreviewState {
                     .size(15.0)
                     .build()
                     .key("preview-vp-flip")
-                    .on_click(move || {
-                        let (w, h) = vp_flip.get_untracked();
-                        vp_flip.set((h, w));
-                    }),
+                    .on_click(
+                        clone!([self.viewport_size => vp_flip], move || {
+                            let (w, h) = vp_flip.get_untracked();
+                            vp_flip.set((h, w));
+                        }),
+                    ),
                 );
                 hud_items.push(hstack(vp_btns).gap(Space::Px(2.0)).build());
                 // Visual separator between viewport controls and preview session actions.
@@ -1082,20 +1080,17 @@ impl PreviewState {
                 hud_items.push(
                     widgets::button("Validate Form")
                         .variant(UiButtonVariant::Secondary)
-                        .on_click({
-                            let st = self.clone();
-                            move || {
-                                let (ok, errors) = st.validate_current_screen();
-                                if ok {
-                                    st.toasts.success("All fields are valid");
-                                } else {
-                                    st.toasts.error(format!(
-                                        "{errors} validation error{} found",
-                                        if errors == 1 { "" } else { "s" }
-                                    ));
-                                }
+                        .on_click(clone!([self => st], move || {
+                            let (ok, errors) = st.validate_current_screen();
+                            if ok {
+                                st.toasts.success("All fields are valid");
+                            } else {
+                                st.toasts.error(format!(
+                                    "{errors} validation error{} found",
+                                    if errors == 1 { "" } else { "s" }
+                                ));
                             }
-                        })
+                        }))
                         .build(),
                 );
             }
@@ -1107,12 +1102,9 @@ impl PreviewState {
                         .variant(UiButtonVariant::Secondary)
                         .build()
                         .key("preview-shortcuts-btn")
-                        .on_click({
-                            let vis = self.shortcut_overlay_visible.clone();
-                            move || {
-                                vis.set(!vis.get_untracked());
-                            }
-                        }),
+                        .on_click(clone!([self.shortcut_overlay_visible => vis], move || {
+                            vis.set(!vis.get_untracked());
+                        })),
                 );
             }
 
@@ -1120,10 +1112,7 @@ impl PreviewState {
                 hud_items.push(
                     widgets::button("\u{21BB} Replay Transition")
                         .variant(UiButtonVariant::Secondary)
-                        .on_click({
-                            let st = self.clone();
-                            move || st.replay_edge()
-                        })
+                        .on_click(clone!([self => st], move || st.replay_edge()))
                         .build(),
                 );
             }
@@ -1137,15 +1126,14 @@ impl PreviewState {
                 } else {
                     "A11y".to_string()
                 };
-                let open_sig = self.sim_bar_open.clone();
                 hud_items.push(
                     widgets::button(btn_label)
                         .key("preview-a11y-sim-btn")
                         .variant(UiButtonVariant::Secondary)
                         .active(sim_any || sim_bar_open)
-                        .on_click(move || {
+                        .on_click(clone!([self.sim_bar_open => open_sig], move || {
                             open_sig.set(!open_sig.get_untracked());
-                        })
+                        }))
                         .build(),
                 );
             }
@@ -1153,19 +1141,13 @@ impl PreviewState {
             hud_items.push(
                 widgets::button("Restart")
                     .variant(UiButtonVariant::Ghost)
-                    .on_click({
-                        let st = self.clone();
-                        move || st.restart()
-                    })
+                    .on_click(clone!([self => st], move || st.restart()))
                     .build(),
             );
             hud_items.push(
                 widgets::button("Exit Preview")
                     .variant(UiButtonVariant::Secondary)
-                    .on_click({
-                        let st = self.clone();
-                        move || st.close()
-                    })
+                    .on_click(clone!([self => st], move || st.close()))
                     .build(),
             );
             hud_items
@@ -1190,7 +1172,6 @@ impl PreviewState {
 
         // ── Real NavigationStack inside the bounded Artboard Frame ──────
         let nav_stack = {
-            let preview_state = self.clone();
             let screen_names: Vec<String> = proj.screens.iter().map(|s| s.name.clone()).collect();
             let nav_transition = if sim.reduced_motion {
                 NavTransition::None
@@ -1200,7 +1181,7 @@ impl PreviewState {
             NavigationStack::new(&self.nav)
                 .clip_to_bounds(true)
                 .transition(nav_transition)
-                .destination(move |&route_idx, _scope| {
+                .destination(clone!([self => preview_state], move |&route_idx, _scope| {
                     let live_proj = preview_state.project.get();
                     let live_dark = preview_state.dark_mode.get();
                     let live_sim = preview_state.simulation.get();
@@ -1233,7 +1214,7 @@ impl PreviewState {
                                 .overflow(Overflow::Hidden),
                         )
                         .child(body)
-                })
+                }))
                 .screen_label(move |&route_idx| {
                     screen_names
                         .get(route_idx)
@@ -1248,15 +1229,14 @@ impl PreviewState {
         if self.pending_edge_fire.replace(false)
             && let Some(replay) = *self.edge_replay.borrow()
         {
-            let nav = self.nav.clone();
-            lumina_ui::register_post_build(move |_| {
+            lumina_ui::register_post_build(clone!([self.nav => nav], move |_| {
                 apply_nav_op(
                     &nav,
                     replay.target_idx,
                     replay.mode,
                     Some(replay.transition),
                 );
-            });
+            }));
         }
 
         let mut frame_style = Style::new()
@@ -1307,7 +1287,6 @@ impl PreviewState {
         let mut frame_children = vec![root_content, overlay_host];
         // Keyboard-only pointer shield while Screen Reader simulation is active (§4.3).
         if sim.screen_reader {
-            let st_shield = self.clone();
             frame_children.push(
                 View::new()
                     .key("preview-sr-pointer-shield")
@@ -1322,12 +1301,12 @@ impl PreviewState {
                             .background(Color::TRANSPARENT)
                             .pointer_events(true),
                     )
-                    .on_pointer_down(move |_| {
+                    .on_pointer_down(clone!([self => st_shield], move |_| {
                         st_shield.toasts.info(
                             "Screen Reader mode is keyboard-only \u{2014} use Tab, Shift+Tab, Enter, or Esc",
                         );
                         EventResult::Consume
-                    }),
+                    })),
             );
         }
 
@@ -1415,60 +1394,59 @@ impl PreviewState {
             )
             .children(root_children);
 
-        let guard_theme = Rc::clone(&app_theme);
-        let st_for_guard = self.clone();
-        let shortcuts_for_overlay = proj.keyboard_shortcuts.clone();
-
-        root.modal(&self.guard_visible, move || {
-            let Some(active) = st_for_guard.active_guard.get() else {
-                return View::new();
-            };
-            let g = &active.guard;
-            match g.variant {
-                GuardVariant::Confirm => {
-                    let mut d = confirm_dialog(&g.title, &g.message)
-                        .theme(&*guard_theme)
-                        .danger(g.destructive);
-                    if let Some(ref lbl) = g.confirm_label {
-                        d = d.confirm_label(lbl);
+        root.modal(
+            &self.guard_visible,
+            clone!([app_theme => guard_theme, self => st_for_guard], move || {
+                let Some(active) = st_for_guard.active_guard.get() else {
+                    return View::new();
+                };
+                let g = &active.guard;
+                match g.variant {
+                    GuardVariant::Confirm => {
+                        let mut d = confirm_dialog(&g.title, &g.message)
+                            .theme(&*guard_theme)
+                            .danger(g.destructive);
+                        if let Some(ref lbl) = g.confirm_label {
+                            d = d.confirm_label(lbl);
+                        }
+                        if let Some(ref lbl) = g.cancel_label {
+                            d = d.cancel_label(lbl);
+                        }
+                        d.on_confirm(clone!([st_for_guard => st], move || {
+                            st.confirm_active_guard()
+                        }))
+                        .on_cancel(clone!([st_for_guard => st], move || {
+                            st.cancel_active_guard()
+                        }))
+                        .build()
                     }
-                    if let Some(ref lbl) = g.cancel_label {
-                        d = d.cancel_label(lbl);
+                    GuardVariant::Alert => {
+                        let mut d = alert_dialog(&g.title, &g.message).theme(&*guard_theme);
+                        if let Some(ref lbl) = g.confirm_label {
+                            d = d.ok_label(lbl);
+                        }
+                        d.on_confirm(clone!([st_for_guard => st], move || {
+                            st.confirm_active_guard()
+                        }))
+                        .build()
                     }
-                    d.on_confirm({
-                        let st = st_for_guard.clone();
-                        move || st.confirm_active_guard()
-                    })
-                    .on_cancel({
-                        let st = st_for_guard.clone();
-                        move || st.cancel_active_guard()
-                    })
+                }
+            }),
+        )
+        .modal(
+            &self.shortcut_overlay_visible,
+            clone!([proj.keyboard_shortcuts => shortcuts_for_overlay], move || {
+                let mut reg = ShortcutRegistry::new();
+                for sc in &shortcuts_for_overlay {
+                    if let Some(lumina_sc) = sc.to_lumina_shortcut() {
+                        reg.register(lumina_sc, sc.event.clone());
+                    }
+                }
+                shortcut_overlay(&reg)
+                    .title("App Keyboard Shortcuts")
                     .build()
-                }
-                GuardVariant::Alert => {
-                    let mut d = alert_dialog(&g.title, &g.message).theme(&*guard_theme);
-                    if let Some(ref lbl) = g.confirm_label {
-                        d = d.ok_label(lbl);
-                    }
-                    d.on_confirm({
-                        let st = st_for_guard.clone();
-                        move || st.confirm_active_guard()
-                    })
-                    .build()
-                }
-            }
-        })
-        .modal(&self.shortcut_overlay_visible, move || {
-            let mut reg = ShortcutRegistry::new();
-            for sc in &shortcuts_for_overlay {
-                if let Some(lumina_sc) = sc.to_lumina_shortcut() {
-                    reg.register(lumina_sc, sc.event.clone());
-                }
-            }
-            shortcut_overlay(&reg)
-                .title("App Keyboard Shortcuts")
-                .build()
-        })
+            }),
+        )
         .toasts(&self.toasts)
     }
 
@@ -1595,13 +1573,6 @@ impl PreviewState {
                 .on_click(on_toggle)
         };
 
-        let st_sr = self.clone();
-        let st_rm = self.clone();
-        let st_hc = self.clone();
-        let st_lt = self.clone();
-        let st_cvd = self.clone();
-        let st_reset = self.clone();
-
         let cvd_idx = ColorVisionMode::ALL
             .iter()
             .position(|m| *m == sim.color_vision)
@@ -1622,41 +1593,41 @@ impl PreviewState {
                 "preview-sim-screen-reader",
                 "Screen Reader",
                 sim.screen_reader,
-                Box::new(move || {
-                    let mut next = st_sr.simulation.get_untracked();
+                Box::new(clone!([self => st], move || {
+                    let mut next = st.simulation.get_untracked();
                     next.screen_reader = !next.screen_reader;
-                    st_sr.set_simulation(next);
-                }),
+                    st.set_simulation(next);
+                })),
             ),
             make_chip(
                 "preview-sim-reduced-motion",
                 "Reduced Motion",
                 sim.reduced_motion,
-                Box::new(move || {
-                    let mut next = st_rm.simulation.get_untracked();
+                Box::new(clone!([self => st], move || {
+                    let mut next = st.simulation.get_untracked();
                     next.reduced_motion = !next.reduced_motion;
-                    st_rm.set_simulation(next);
-                }),
+                    st.set_simulation(next);
+                })),
             ),
             make_chip(
                 "preview-sim-high-contrast",
                 "High Contrast",
                 sim.high_contrast,
-                Box::new(move || {
-                    let mut next = st_hc.simulation.get_untracked();
+                Box::new(clone!([self => st], move || {
+                    let mut next = st.simulation.get_untracked();
                     next.high_contrast = !next.high_contrast;
-                    st_hc.set_simulation(next);
-                }),
+                    st.set_simulation(next);
+                })),
             ),
             make_chip(
                 "preview-sim-large-text",
                 "200% Text",
                 sim.large_text,
-                Box::new(move || {
-                    let mut next = st_lt.simulation.get_untracked();
+                Box::new(clone!([self => st], move || {
+                    let mut next = st.simulation.get_untracked();
                     next.large_text = !next.large_text;
-                    st_lt.set_simulation(next);
-                }),
+                    st.set_simulation(next);
+                })),
             ),
             View::new().style(
                 Style::new()
@@ -1670,14 +1641,18 @@ impl PreviewState {
                 .color(stc.text_secondary)
                 .build()
                 .no_shrink(),
-            widgets::segmented_control_controlled(&cvd_labels, Some(cvd_idx), move |idx| {
-                let mut next = st_cvd.simulation.get_untracked();
-                next.color_vision = ColorVisionMode::ALL
-                    .get(idx)
-                    .copied()
-                    .unwrap_or(ColorVisionMode::Normal);
-                st_cvd.set_simulation(next);
-            })
+            widgets::segmented_control_controlled(
+                &cvd_labels,
+                Some(cvd_idx),
+                clone!([self => st], move |idx| {
+                    let mut next = st.simulation.get_untracked();
+                    next.color_vision = ColorVisionMode::ALL
+                        .get(idx)
+                        .copied()
+                        .unwrap_or(ColorVisionMode::Normal);
+                    st.set_simulation(next);
+                }),
+            )
             .key("preview-sim-cvd")
             .label("Color vision simulation")
             .theme(studio)
@@ -1690,9 +1665,9 @@ impl PreviewState {
                 widgets::button("Reset")
                     .key("preview-sim-reset")
                     .variant(UiButtonVariant::Ghost)
-                    .on_click(move || {
-                        st_reset.set_simulation(AccessibilitySimulation::default());
-                    })
+                    .on_click(clone!([self => st], move || {
+                        st.set_simulation(AccessibilitySimulation::default());
+                    }))
                     .build(),
             );
         }
@@ -1740,12 +1715,6 @@ impl PreviewState {
         let needs_warn = current
             .as_ref()
             .is_some_and(|a| a.missing_label || a.missing_role);
-
-        let st_prev = self.clone();
-        let st_next = self.clone();
-        let st_act = self.clone();
-        let st_audio = self.clone();
-        let log_sig = self.sr_log_open.clone();
 
         let make_sr_btn = |key: &'static str,
                            text: String,
@@ -1829,21 +1798,21 @@ impl PreviewState {
                     "preview-sr-prev",
                     "\u{2190} Prev".to_string(),
                     false,
-                    Box::new(move || st_prev.sr_step(true)),
+                    Box::new(clone!([self => st], move || st.sr_step(true))),
                 ),
                 make_sr_btn(
                     "preview-sr-next",
                     "Next \u{2192}".to_string(),
                     false,
-                    Box::new(move || st_next.sr_step(false)),
+                    Box::new(clone!([self => st], move || st.sr_step(false))),
                 ),
                 make_sr_btn(
                     "preview-sr-activate",
                     "Activate \u{23CE}".to_string(),
                     false,
-                    Box::new(move || {
-                        st_act.sr_activate_current();
-                    }),
+                    Box::new(clone!([self => st], move || {
+                        st.sr_activate_current();
+                    })),
                 ),
                 make_sr_btn(
                     "preview-sr-audio",
@@ -1853,19 +1822,19 @@ impl PreviewState {
                         "Audio: Off".to_string()
                     },
                     sim.screen_reader_audio,
-                    Box::new(move || {
-                        let mut next = st_audio.simulation.get_untracked();
+                    Box::new(clone!([self => st], move || {
+                        let mut next = st.simulation.get_untracked();
                         next.screen_reader_audio = !next.screen_reader_audio;
-                        st_audio.set_simulation(next);
-                    }),
+                        st.set_simulation(next);
+                    })),
                 ),
                 make_sr_btn(
                     "preview-sr-log-toggle",
                     format!("Log ({})", log.len()),
                     log_open,
-                    Box::new(move || {
+                    Box::new(clone!([self.sr_log_open => log_sig], move || {
                         log_sig.set(!log_sig.get_untracked());
-                    }),
+                    })),
                 ),
             ]);
 
@@ -1990,15 +1959,12 @@ impl PreviewState {
                 )
                 .transition_in(ViewTransition::fade())
                 .transition_out(ViewTransition::fade())
-                .on_click_event({
-                    let st = self.clone();
-                    move |_| {
-                        if dismiss_on_backdrop {
-                            st.dismiss_overlay_by_id(ov_id);
-                        }
-                        EventResult::Consume
+                .on_click_event(clone!([self => st], move |_| {
+                    if dismiss_on_backdrop {
+                        st.dismiss_overlay_by_id(ov_id);
                     }
-                });
+                    EventResult::Consume
+                }));
 
             let (layer_style, presented_card, card_transition): (Style, View, ViewTransition) =
                 match &ov.presentation {
@@ -2097,13 +2063,12 @@ impl PreviewState {
                             .overflow(Overflow::Hidden)
                             .pointer_events(true);
 
-                        let st_swipe = self.clone();
                         let sheet = View::new()
                             .key(format!("preview-ov-card-{ov_id}"))
                             .style(sheet_style)
                             .on_pan(
                                 PanGesture::new(PanAxis::Vertical),
-                                move |phase| match phase {
+                                clone!([self => st_swipe], move |phase| match phase {
                                     PanPhase::End {
                                         translation_y,
                                         velocity_y,
@@ -2118,7 +2083,7 @@ impl PreviewState {
                                         EventResult::Consume
                                     }
                                     PanPhase::Cancel => EventResult::Release,
-                                },
+                                }),
                             )
                             .children(children);
                         (
@@ -2195,32 +2160,34 @@ impl PreviewState {
                             .overflow(Overflow::Hidden)
                             .pointer_events(true);
 
-                        let st_swipe = self.clone();
                         let drawer = View::new()
                             .key(format!("preview-ov-card-{ov_id}"))
                             .style(style)
-                            .on_pan(PanGesture::new(pan_axis), move |phase| match phase {
-                                PanPhase::End {
-                                    translation_x,
-                                    translation_y,
-                                    velocity_x,
-                                    velocity_y,
-                                    ..
-                                } => {
-                                    let (t, v) = match pan_axis {
-                                        PanAxis::Horizontal => (translation_x, velocity_x),
-                                        PanAxis::Vertical => (translation_y, velocity_y),
-                                    };
-                                    if t * dismiss_sign > 60.0 || v * dismiss_sign > 400.0 {
-                                        st_swipe.dismiss_overlay_by_id(ov_id);
+                            .on_pan(
+                                PanGesture::new(pan_axis),
+                                clone!([self => st_swipe], move |phase| match phase {
+                                    PanPhase::End {
+                                        translation_x,
+                                        translation_y,
+                                        velocity_x,
+                                        velocity_y,
+                                        ..
+                                    } => {
+                                        let (t, v) = match pan_axis {
+                                            PanAxis::Horizontal => (translation_x, velocity_x),
+                                            PanAxis::Vertical => (translation_y, velocity_y),
+                                        };
+                                        if t * dismiss_sign > 60.0 || v * dismiss_sign > 400.0 {
+                                            st_swipe.dismiss_overlay_by_id(ov_id);
+                                        }
+                                        EventResult::Release
                                     }
-                                    EventResult::Release
-                                }
-                                PanPhase::Begin { .. } | PanPhase::Update { .. } => {
-                                    EventResult::Consume
-                                }
-                                PanPhase::Cancel => EventResult::Release,
-                            })
+                                    PanPhase::Begin { .. } | PanPhase::Update { .. } => {
+                                        EventResult::Consume
+                                    }
+                                    PanPhase::Cancel => EventResult::Release,
+                                }),
+                            )
                             .child(body);
                         (
                             Style::new()
@@ -2366,11 +2333,10 @@ impl PreviewState {
                 && !action.label.trim().is_empty()
                 && !action.event.trim().is_empty()
             {
-                let st = self.clone();
-                let follow_on = action.event.clone();
-                card = card
-                    .action(&action.label)
-                    .on_action(move || st.fire_named_event(&follow_on));
+                card = card.action(&action.label).on_action(clone!(
+                    [self => st, action.event => follow_on],
+                    move || st.fire_named_event(&follow_on)
+                ));
             }
             let duration = if reaction.is_sticky() {
                 std::time::Duration::ZERO
@@ -2504,15 +2470,13 @@ impl PreviewState {
         event_name: &str,
         item_ctx: Option<&PreviewRepeaterCtx>,
     ) -> Option<Rc<dyn Fn()>> {
-        let action = node.events.get(event_name)?.clone();
-        let st = self.clone();
+        let action = node.events.get(event_name)?;
         if let EventAction::Handler {
             ref name,
             ref item_args,
-        } = action
+        } = *action
             && !item_args.is_empty()
         {
-            let name = name.clone();
             let detail = item_args
                 .iter()
                 .filter(|expr| !expr.trim().is_empty())
@@ -2533,11 +2497,11 @@ impl PreviewState {
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            return Some(Rc::new(move || {
+            return Some(clone!([self => st, name], Rc::new(move || {
                 st.fire_named_event_with_detail(&name, Some(&detail));
-            }));
+            })));
         }
-        Some(Rc::new(move || st.fire_action(&action)))
+        Some(clone!([self => st, action], Rc::new(move || st.fire_action(&action))))
     }
 
     #[inline(never)]
@@ -2917,8 +2881,7 @@ impl PreviewState {
                             Some(EventAction::Handler { .. })
                         );
                     if is_primary_handler {
-                        let st = self.clone();
-                        v.on_click(move || {
+                        v.on_click(clone!([self => st], move || {
                             let (ok, errors) = st.validate_current_screen();
                             if ok {
                                 cb();
@@ -2928,7 +2891,7 @@ impl PreviewState {
                                     if errors == 1 { "" } else { "s" }
                                 ));
                             }
-                        })
+                        }))
                     } else {
                         v.on_click(move || cb())
                     }
@@ -3040,43 +3003,42 @@ impl PreviewState {
                 }
                 let change_cb = self.make_event_callback(node, "on_change", item_ctx);
                 if has_val || change_cb.is_some() {
-                    let val_state = self.validation.clone();
-                    let fid = id.clone();
-                    let rules = rules.clone();
-                    ti = ti.on_change(move |v: &str| {
-                        if has_val {
-                            val_state.on_change(&fid, trigger, v, &rules);
+                    ti = ti.on_change(clone!(
+                        [self.validation => val_state, id => fid, rules],
+                        move |v: &str| {
+                            if has_val {
+                                val_state.on_change(&fid, trigger, v, &rules);
+                            }
+                            if let Some(ref f) = change_cb {
+                                f();
+                            }
                         }
-                        if let Some(ref f) = change_cb {
-                            f();
-                        }
-                    });
+                    ));
                 }
                 if has_val {
-                    let val_state = self.validation.clone();
-                    let fid = id.clone();
-                    let rules = rules.clone();
-                    let st = state.clone();
-                    ti = ti.on_blur(move || {
-                        let current = st.get_untracked();
-                        val_state.on_blur(&fid, trigger, &current, &rules);
-                    });
+                    ti = ti.on_blur(clone!(
+                        [self.validation => val_state, id => fid, rules, state => st],
+                        move || {
+                            let current = st.get_untracked();
+                            val_state.on_blur(&fid, trigger, &current, &rules);
+                        }
+                    ));
                 }
                 let submit_cb = self.make_event_callback(node, "on_submit", item_ctx);
                 if has_val || submit_cb.is_some() {
-                    let val_state = self.validation.clone();
-                    let fid = id.clone();
-                    let rules = rules.clone();
-                    ti = ti.on_submit(move |v: &str| {
-                        let ok = if has_val {
-                            val_state.validate_field(&fid, v, &rules)
-                        } else {
-                            true
-                        };
-                        if ok && let Some(ref f) = submit_cb {
-                            f();
+                    ti = ti.on_submit(clone!(
+                        [self.validation => val_state, id => fid, rules],
+                        move |v: &str| {
+                            let ok = if has_val {
+                                val_state.validate_field(&fid, v, &rules)
+                            } else {
+                                true
+                            };
+                            if ok && let Some(ref f) = submit_cb {
+                                f();
+                            }
                         }
-                    });
+                    ));
                 }
                 ti.build()
             }
@@ -3106,27 +3068,26 @@ impl PreviewState {
                 }
                 let change_cb = self.make_event_callback(node, "on_change", item_ctx);
                 if has_val || change_cb.is_some() {
-                    let val_state = self.validation.clone();
-                    let fid = id.clone();
-                    let rules = rules.clone();
-                    ta = ta.on_change(move |v: &str| {
-                        if has_val {
-                            val_state.on_change(&fid, trigger, v, &rules);
+                    ta = ta.on_change(clone!(
+                        [self.validation => val_state, id => fid, rules],
+                        move |v: &str| {
+                            if has_val {
+                                val_state.on_change(&fid, trigger, v, &rules);
+                            }
+                            if let Some(ref f) = change_cb {
+                                f();
+                            }
                         }
-                        if let Some(ref f) = change_cb {
-                            f();
-                        }
-                    });
+                    ));
                 }
                 if has_val {
-                    let val_state = self.validation.clone();
-                    let fid = id.clone();
-                    let rules = rules.clone();
-                    let st = state.clone();
-                    ta = ta.on_blur(move || {
-                        let current = st.get_untracked();
-                        val_state.on_blur(&fid, trigger, &current, &rules);
-                    });
+                    ta = ta.on_blur(clone!(
+                        [self.validation => val_state, id => fid, rules, state => st],
+                        move || {
+                            let current = st.get_untracked();
+                            val_state.on_blur(&fid, trigger, &current, &rules);
+                        }
+                    ));
                 }
                 ta.build()
             }
@@ -3161,27 +3122,26 @@ impl PreviewState {
                 }
                 let change_cb = self.make_event_callback(node, "on_change", item_ctx);
                 if has_val || change_cb.is_some() {
-                    let val_state = self.validation.clone();
-                    let fid = id.clone();
-                    let rules = rules.clone();
-                    ni = ni.on_change(move |v: f32| {
-                        if has_val {
-                            val_state.on_change(&fid, trigger, &v.to_string(), &rules);
+                    ni = ni.on_change(clone!(
+                        [self.validation => val_state, id => fid, rules],
+                        move |v: f32| {
+                            if has_val {
+                                val_state.on_change(&fid, trigger, &v.to_string(), &rules);
+                            }
+                            if let Some(ref f) = change_cb {
+                                f();
+                            }
                         }
-                        if let Some(ref f) = change_cb {
-                            f();
-                        }
-                    });
+                    ));
                 }
                 if has_val {
-                    let val_state = self.validation.clone();
-                    let fid = id.clone();
-                    let rules = rules.clone();
-                    let st = state.clone();
-                    ni = ni.on_blur(move || {
-                        let current = st.get_untracked().to_string();
-                        val_state.on_blur(&fid, trigger, &current, &rules);
-                    });
+                    ni = ni.on_blur(clone!(
+                        [self.validation => val_state, id => fid, rules, state => st],
+                        move || {
+                            let current = st.get_untracked().to_string();
+                            val_state.on_blur(&fid, trigger, &current, &rules);
+                        }
+                    ));
                 }
                 ni.build()
             }
@@ -3207,21 +3167,19 @@ impl PreviewState {
                 let opts: Vec<SelectOption> = options
                     .iter()
                     .map(|opt| {
-                        let cb = cb.clone();
-                        let val_state = self.validation.clone();
-                        let fid = id.clone();
-                        let rules = rules.clone();
-                        let opt_text = opt.clone();
                         let mut so = select_option(opt);
                         if has_val || cb.is_some() {
-                            so = so.on_select(move || {
-                                if has_val {
-                                    val_state.on_change(&fid, trigger, &opt_text, &rules);
+                            so = so.on_select(clone!(
+                                [cb, self.validation => val_state, id => fid, rules, opt => opt_text],
+                                move || {
+                                    if has_val {
+                                        val_state.on_change(&fid, trigger, &opt_text, &rules);
+                                    }
+                                    if let Some(ref f) = cb {
+                                        f();
+                                    }
                                 }
-                                if let Some(ref f) = cb {
-                                    f();
-                                }
-                            });
+                            ));
                         }
                         so
                     })
@@ -3231,20 +3189,17 @@ impl PreviewState {
                     sel = sel.placeholder(placeholder);
                 }
                 if has_val {
-                    sel = sel.validation(self.validation.result(id));
-                    let val_state = self.validation.clone();
-                    let fid = id.clone();
-                    let rules = rules.clone();
-                    let sig_blur = sig.clone();
-                    let options_blur = options.clone();
-                    sel = sel.on_blur(move || {
-                        let current = sig_blur
-                            .get_untracked()
-                            .and_then(|i| options_blur.get(i))
-                            .map(String::as_str)
-                            .unwrap_or("");
-                        val_state.on_blur(&fid, trigger, current, &rules);
-                    });
+                    sel = sel.validation(self.validation.result(id)).on_blur(clone!(
+                        [self.validation => val_state, id => fid, rules, sig => sig_blur, options => options_blur],
+                        move || {
+                            let current = sig_blur
+                                .get_untracked()
+                                .and_then(|i| options_blur.get(i))
+                                .map(String::as_str)
+                                .unwrap_or("");
+                            val_state.on_blur(&fid, trigger, current, &rules);
+                        }
+                    ));
                 }
                 sel.build()
             }
@@ -3343,7 +3298,6 @@ impl PreviewState {
                 let rows: Vec<View> = items
                     .iter()
                     .map(|item| {
-                        let cb = cb.clone();
                         View::new()
                             .style(
                                 Style::new()
@@ -3352,12 +3306,12 @@ impl PreviewState {
                                     .corner_radius(Radius::Px(4.0))
                                     .background(tc.surface),
                             )
-                            .on_click_event(move |_| {
+                            .on_click_event(clone!([cb], move |_| {
                                 if let Some(ref f) = cb {
                                     f();
                                 }
                                 EventResult::Consume
-                            })
+                            }))
                             .child(
                                 label(item)
                                     .typography(theme.text_style(TextTier::Body))
@@ -3375,7 +3329,6 @@ impl PreviewState {
                     .iter()
                     .enumerate()
                     .map(|(i, item)| {
-                        let cb = cb.clone();
                         let lbl = label(item)
                             .typography(theme.text_style(TextTier::Body))
                             .color(tc.text)
@@ -3405,12 +3358,12 @@ impl PreviewState {
                                     .width_percent(100.0)
                                     .padding_vh(Space::Px(4.0), Space::Px(8.0)),
                             )
-                            .on_click_event(move |_| {
+                            .on_click_event(clone!([cb], move |_| {
                                 if let Some(ref f) = cb {
                                     f();
                                 }
                                 EventResult::Consume
-                            })
+                            }))
                             .child(row_content)
                     })
                     .collect();
@@ -3437,7 +3390,6 @@ impl PreviewState {
                 let cb = self.make_event_callback(node, "on_select", item_ctx);
                 let mut rows = vec![header, divider().build()];
                 for r in 0..(*row_count).min(8) {
-                    let cb = cb.clone();
                     let row = hstack(
                         columns
                             .iter()
@@ -3453,12 +3405,12 @@ impl PreviewState {
                     .gap(Space::Sm)
                     .build()
                     .with_style(|s| s.width_percent(100.0).padding(Space::Px(6.0)))
-                    .on_click_event(move |_| {
+                    .on_click_event(clone!([cb], move |_| {
                         if let Some(ref f) = cb {
                             f();
                         }
                         EventResult::Consume
-                    });
+                    }));
                     rows.push(row);
                 }
                 vstack(rows).build().with_style(|s| {
@@ -3526,8 +3478,6 @@ impl PreviewState {
                     .build(),
             );
             let make_seg = |key: String, text: String, is_active: bool, target: Option<String>| {
-                let st = self.clone();
-                let oid = owner_id.clone();
                 View::new()
                     .key(key)
                     .role(Role::Tab)
@@ -3567,7 +3517,9 @@ impl PreviewState {
                             })
                             .build(),
                     )
-                    .on_click(move || st.set_node_state(&oid, target.as_deref()))
+                    .on_click(clone!([self => st, owner_id => oid], move || {
+                        st.set_node_state(&oid, target.as_deref())
+                    }))
             };
             bar_items.push(make_seg(
                 "preview-state-pill-default".to_string(),
@@ -3589,19 +3541,18 @@ impl PreviewState {
                     .get(owner_id)
                     .map(String::as_str)
                     .unwrap_or("Default");
-                let st = self.clone();
-                let oid = owner_id.clone();
                 bar_items.push(
                     widgets::button(format!("{owner_label}: {current_label} \u{25B8}"))
                         .variant(UiButtonVariant::Secondary)
                         .build()
                         .key(format!("preview-cycle-state-{owner_id}"))
-                        .on_click(move || st.cycle_node_state(&oid)),
+                        .on_click(clone!([self => st, owner_id => oid], move || {
+                            st.cycle_node_state(&oid)
+                        })),
                 );
             }
         }
 
-        let st_cycle = self.clone();
         bar_items.push(
             Tooltip::new("Cycle states (Alt+S)")
                 .key("preview-cycle-all-tooltip")
@@ -3610,9 +3561,9 @@ impl PreviewState {
                         .variant(UiButtonVariant::Ghost)
                         .build()
                         .key("preview-cycle-states-btn")
-                        .on_click(move || {
+                        .on_click(clone!([self => st_cycle], move || {
                             st_cycle.cycle_visible_states();
-                        }),
+                        })),
                 )
                 .build(),
         );

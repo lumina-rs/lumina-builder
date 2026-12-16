@@ -1,9 +1,8 @@
 //! Style override editors: layout sizing, edges, colors, borders, typography, materials, and shadows.
 
 use std::collections::HashSet;
-use std::rc::Rc;
 
-use lumina::{Color, EventResult, Signal, Style, View};
+use lumina::{Color, EventResult, Signal, Style, View, clone};
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, TextTier};
@@ -144,20 +143,17 @@ pub(super) fn dimension_editor(
     // so the widget doesn't collapse to 0% width/height).
     let make_option =
         |name: &str, seed_if_zero: f32, dim_fn: fn(f32) -> Option<Dimension>| -> SelectOption {
-            select_option(name).on_select({
-                let handle = ctx.handle();
-                let vs = val_sig.clone();
-                move || {
-                    let raw = vs.get_untracked();
-                    let v = if raw.abs() < 0.001 && seed_if_zero > 0.0 {
-                        seed_if_zero
-                    } else {
-                        raw
-                    };
-                    let dim = dim_fn(v);
-                    handle.update_style(move |style| updater(style, dim));
-                }
-            })
+            let handle = ctx.handle();
+            select_option(name).on_select(clone!([val_sig => vs], move || {
+                let raw = vs.get_untracked();
+                let v = if raw.abs() < 0.001 && seed_if_zero > 0.0 {
+                    seed_if_zero
+                } else {
+                    raw
+                };
+                let dim = dim_fn(v);
+                handle.update_style(move |style| updater(style, dim));
+            }))
         };
 
     let options = vec![
@@ -187,22 +183,19 @@ pub(super) fn dimension_editor(
         .flex_fill();
 
     let row = if has_numeric_value {
+        let handle = ctx.handle();
         let ni = widgets::number_input(&val_num)
             .range(NUMBER.min, NUMBER.max)
             .step(1.0)
-            .on_change({
-                let handle = ctx.handle();
-                let mode_state = mode_state.clone();
-                move |val: f32| {
-                    let mode = mode_state.get_untracked().unwrap_or(0);
-                    let dim = match mode {
-                        2 => Some(Dimension::Px(val)),
-                        3 => Some(Dimension::Percent(val)),
-                        _ => return,
-                    };
-                    handle.update_style(move |style| updater(style, dim));
-                }
-            })
+            .on_change(clone!([mode_state], move |val: f32| {
+                let mode = mode_state.get_untracked().unwrap_or(0);
+                let dim = match mode {
+                    2 => Some(Dimension::Px(val)),
+                    3 => Some(Dimension::Percent(val)),
+                    _ => return,
+                };
+                handle.update_style(move |style| updater(style, dim));
+            }))
             .build()
             .with_style(|s| s.width(72.0).flex_shrink(0.0));
         hstack(vec![mode_select, ni])
@@ -225,15 +218,18 @@ fn token_select_row(
 ) -> View {
     let mut selected_idx = 0usize;
     let mut options: Vec<SelectOption> = Vec::with_capacity(entries.len() + 1);
-    let cb_clear = on_select_token.clone();
-    options.push(select_option("Custom").on_select(move || cb_clear(None)));
+    options.push(
+        select_option("Custom")
+            .on_select(clone!([on_select_token => cb_clear], move || cb_clear(None))),
+    );
     for (idx, (token_name, display)) in entries.iter().enumerate() {
         if bound.is_some_and(|b| b.eq_ignore_ascii_case(token_name)) {
             selected_idx = idx + 1;
         }
-        let cb = on_select_token.clone();
-        let name = token_name.clone();
-        options.push(select_option(display.as_str()).on_select(move || cb(Some(name.clone()))));
+        options.push(select_option(display.as_str()).on_select(clone!(
+            [on_select_token => cb, token_name => name],
+            move || cb(Some(name.clone()))
+        )));
     }
 
     let sel_state = ctx.select_state(&format!("__tok_sel_{cache_key}__"), selected_idx);
@@ -314,49 +310,46 @@ pub(super) fn edges_editor(
 
     // Anchor the Individual checkbox and optional Clear button in a fixed header
     // row so toggling between uniform and per-side modes never jumps vertically.
+    let handle_mode = ctx.handle();
+    let label_t = label_text.to_string();
+    let v_uniform = top;
     let mode_toggle = widgets::checkbox(is_individual, "Individual")
         .build()
-        .on_click_event({
-            let handle = ctx.handle();
-            let cache_ref = ctx.cache.clone();
-            let label_t = label_text.to_string();
-            let v_uniform = top;
-            move |_| {
-                if is_individual {
-                    let v = cache_ref
-                        .borrow()
-                        .numbers
-                        .get(&format!("__edges_{label_t}_0__"))
-                        .map(|s| s.get_untracked())
-                        .unwrap_or(0.0);
-                    handle.update_style(move |style| {
-                        token_updater(style, None);
-                        updater(
-                            style,
-                            if v.abs() < 0.001 {
-                                None
-                            } else {
-                                Some(Edges::Uniform(v))
-                            },
-                        );
-                    });
-                } else {
-                    handle.update_style(move |style| {
-                        token_updater(style, None);
-                        updater(
-                            style,
-                            Some(Edges::Individual {
-                                top: v_uniform,
-                                right: v_uniform,
-                                bottom: v_uniform,
-                                left: v_uniform,
-                            }),
-                        );
-                    });
-                }
-                EventResult::Consume
+        .on_click_event(clone!([ctx.cache => cache_ref], move |_| {
+            if is_individual {
+                let v = cache_ref
+                    .borrow()
+                    .numbers
+                    .get(&format!("__edges_{label_t}_0__"))
+                    .map(|s| s.get_untracked())
+                    .unwrap_or(0.0);
+                handle_mode.update_style(move |style| {
+                    token_updater(style, None);
+                    updater(
+                        style,
+                        if v.abs() < 0.001 {
+                            None
+                        } else {
+                            Some(Edges::Uniform(v))
+                        },
+                    );
+                });
+            } else {
+                handle_mode.update_style(move |style| {
+                    token_updater(style, None);
+                    updater(
+                        style,
+                        Some(Edges::Individual {
+                            top: v_uniform,
+                            right: v_uniform,
+                            bottom: v_uniform,
+                            left: v_uniform,
+                        }),
+                    );
+                });
             }
-        });
+            EventResult::Consume
+        }));
 
     let mut header_items = vec![lbl, spacer().into(), mode_toggle];
     if value.is_some() || bound_token.is_some() {
@@ -397,49 +390,46 @@ pub(super) fn edges_editor(
         let mut cells = Vec::with_capacity(4);
         for (i, (name, &val)) in names.iter().zip(vals.iter()).enumerate() {
             let num = ctx.number_state(&format!("__edges_{label_text}_{i}__"), val);
+            let handle = ctx.handle();
+            let label_t = label_text.to_string();
             let ni = widgets::number_input(&num)
                 .range(NUMBER.min, NUMBER.max)
                 .step(1.0)
-                .on_change({
-                    let handle = ctx.handle();
-                    let cache_ref = ctx.cache.clone();
-                    let label_t = label_text.to_string();
-                    move |_val: f32| {
-                        let c = cache_ref.borrow();
-                        let t = c
-                            .numbers
-                            .get(&format!("__edges_{label_t}_0__"))
-                            .map(|s| s.get_untracked())
-                            .unwrap_or(0.0);
-                        let r = c
-                            .numbers
-                            .get(&format!("__edges_{label_t}_1__"))
-                            .map(|s| s.get_untracked())
-                            .unwrap_or(0.0);
-                        let b = c
-                            .numbers
-                            .get(&format!("__edges_{label_t}_2__"))
-                            .map(|s| s.get_untracked())
-                            .unwrap_or(0.0);
-                        let l = c
-                            .numbers
-                            .get(&format!("__edges_{label_t}_3__"))
-                            .map(|s| s.get_untracked())
-                            .unwrap_or(0.0);
-                        drop(c);
-                        handle.update_style(move |style| {
-                            updater(
-                                style,
-                                Some(Edges::Individual {
-                                    top: t,
-                                    right: r,
-                                    bottom: b,
-                                    left: l,
-                                }),
-                            );
-                        });
-                    }
-                })
+                .on_change(clone!([ctx.cache => cache_ref], move |_val: f32| {
+                    let c = cache_ref.borrow();
+                    let t = c
+                        .numbers
+                        .get(&format!("__edges_{label_t}_0__"))
+                        .map(|s| s.get_untracked())
+                        .unwrap_or(0.0);
+                    let r = c
+                        .numbers
+                        .get(&format!("__edges_{label_t}_1__"))
+                        .map(|s| s.get_untracked())
+                        .unwrap_or(0.0);
+                    let b = c
+                        .numbers
+                        .get(&format!("__edges_{label_t}_2__"))
+                        .map(|s| s.get_untracked())
+                        .unwrap_or(0.0);
+                    let l = c
+                        .numbers
+                        .get(&format!("__edges_{label_t}_3__"))
+                        .map(|s| s.get_untracked())
+                        .unwrap_or(0.0);
+                    drop(c);
+                    handle.update_style(move |style| {
+                        updater(
+                            style,
+                            Some(Edges::Individual {
+                                top: t,
+                                right: r,
+                                bottom: b,
+                                left: l,
+                            }),
+                        );
+                    });
+                }))
                 .build()
                 .fill_width();
             let name_lbl = label(*name).caption().build();
@@ -649,10 +639,6 @@ pub(super) fn inline_contrast_badge(
         && (!info.passes_aa || info.other_pole_fail.is_some())
         && let Some(ref fix) = info.fix
     {
-        let fix_clone = fix.clone();
-        let proj = ctx.doc.project.clone();
-        let undo = ctx.doc.undo.clone();
-        let toasts = ctx.doc.toasts.clone();
         let btn_label = fix.label();
         row_items.push(
             widgets::button(btn_label)
@@ -660,12 +646,15 @@ pub(super) fn inline_contrast_badge(
                 .variant(lumina_ui::widgets::ButtonVariant::Ghost)
                 .theme(ctx.theme)
                 .build()
-                .on_click_event(move |_| {
-                    crate::edit::commit(&proj, &undo, &toasts, |p| {
-                        fix_clone.apply(p);
-                    });
-                    EventResult::Consume
-                }),
+                .on_click_event(clone!(
+                    [fix => fix_clone, ctx.doc.project => proj, ctx.doc.undo => undo, ctx.doc.toasts => toasts],
+                    move |_| {
+                        crate::edit::commit(&proj, &undo, &toasts, |p| {
+                            fix_clone.apply(p);
+                        });
+                        EventResult::Consume
+                    }
+                )),
         );
     }
 
@@ -974,11 +963,10 @@ pub(super) fn collapsible_style_section(
 
     let body_view = vstack(build_body()).gap(Space::Sm).build().fill_width();
 
-    let sig = expanded_signal.clone();
     let mut group = disclosure_group_controlled(
         name,
         is_expanded,
-        move || {
+        clone!([expanded_signal => sig], move || {
             sig.update(|set| {
                 if set.contains(name) {
                     set.remove(name);
@@ -986,7 +974,7 @@ pub(super) fn collapsible_style_section(
                     set.insert(name);
                 }
             });
-        },
+        }),
         move || body_view,
     )
     .theme(theme);
@@ -1075,16 +1063,15 @@ pub(super) fn material_picker_row(
         if matches!(current, Some(MaterialRef::Named(n)) if n == name) {
             selected_idx = idx;
         }
-        options.push(select_option(format!("{name} (Project)")).on_select({
-            let handle = ctx.handle();
-            let mat_name = name.clone();
+        let handle = ctx.handle();
+        options.push(select_option(format!("{name} (Project)")).on_select(clone!(
+            [name => mat_name],
             move || {
-                let mat_name = mat_name.clone();
-                handle.update_style(move |s| {
+                handle.update_style(clone!([mat_name], move |s| {
                     s.material = Some(MaterialRef::Named(mat_name));
-                });
+                }));
             }
-        }));
+        )));
     }
 
     // Built-in engine presets
@@ -1121,13 +1108,14 @@ pub(super) fn material_picker_row(
     if let Some(mat_ref) = current {
         let mut actions: Vec<View> = Vec::new();
         if let Some(on_edit) = on_edit_material {
-            let cb = Rc::clone(on_edit);
-            let mat_clone = mat_ref.clone();
             let id = ctx.node_id.to_string();
             actions.push(
                 widgets::button("Edit in Materials")
                     .variant(widgets::ButtonVariant::Secondary)
-                    .on_click(move || cb(&mat_clone, screen_idx, &id))
+                    .on_click(clone!(
+                        [on_edit => cb, mat_ref => mat_clone],
+                        move || cb(&mat_clone, screen_idx, &id)
+                    ))
                     .build(),
             );
         }
@@ -1162,30 +1150,32 @@ pub(super) fn material_picker_row(
                 }
             }
             MaterialRef::Inline(def) => {
-                let project_sig = ctx.doc.project.clone();
-                let undo = ctx.doc.undo.clone();
-                let toasts = ctx.doc.toasts.clone();
                 let id = ctx.node_id.to_string();
-                let def = (**def).clone();
                 actions.push(
                     widgets::button("Save as Named")
                         .variant(widgets::ButtonVariant::Ghost)
-                        .on_click(move || {
-                            let id = id.clone();
-                            let def = def.clone();
-                            edit::commit(&project_sig, &undo, &toasts, move |proj| {
-                                let base = def
-                                    .base_preset
-                                    .map_or("Custom Material", MaterialPreset::label);
-                                let name = unique_material_name(&proj.materials, base);
-                                proj.materials.insert(name.clone(), def);
-                                if let Some(screen) = proj.screens.get_mut(screen_idx)
-                                    && let Some(node) = screen.root.find_node_mut(&id)
-                                {
-                                    node.style.material = Some(MaterialRef::Named(name));
-                                }
-                            });
-                        })
+                        .on_click(clone!(
+                            [ctx.doc.project => project_sig, ctx.doc.undo => undo, ctx.doc.toasts => toasts, **def => def],
+                            move || {
+                                edit::commit(
+                                    &project_sig,
+                                    &undo,
+                                    &toasts,
+                                    clone!([id, def], move |proj| {
+                                        let base = def
+                                            .base_preset
+                                            .map_or("Custom Material", MaterialPreset::label);
+                                        let name = unique_material_name(&proj.materials, base);
+                                        proj.materials.insert(name.clone(), def);
+                                        if let Some(screen) = proj.screens.get_mut(screen_idx)
+                                            && let Some(node) = screen.root.find_node_mut(&id)
+                                        {
+                                            node.style.material = Some(MaterialRef::Named(name));
+                                        }
+                                    }),
+                                );
+                            }
+                        ))
                         .build(),
                 );
             }

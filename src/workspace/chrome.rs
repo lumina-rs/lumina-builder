@@ -5,7 +5,7 @@ use std::rc::Rc;
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
-use lumina::{AlignItems, CursorStyle, Role, Style, StyleOverride, View};
+use lumina::{AlignItems, CursorStyle, Role, Style, StyleOverride, View, clone};
 use lumina_ui::Radius;
 use lumina_ui::component;
 use lumina_ui::icons::WidgetIcons;
@@ -33,19 +33,17 @@ impl Workspace {
     pub(super) fn build_recovery_modal(&self) -> View {
         use crate::recovery_dialog::{RecoveryDialogActions, build_recovery_dialog};
 
-        let ws_recover = self.clone();
-        let ws_discard = self.clone();
-        let ws_discard_all = self.clone();
-        let ws_dismiss = self.clone();
         let actions = RecoveryDialogActions {
-            recover: Rc::new(move |entry| ws_recover.recover_entry(entry)),
-            discard_entry: Rc::new(move |entry| ws_discard.discard_recovery_entry(entry)),
-            discard_all: Rc::new(move || ws_discard_all.discard_all_recovery()),
-            on_dismiss: Rc::new(move || {
-                if ws_dismiss.recovery_dialog.take_open_welcome_on_close() {
-                    ws_dismiss.welcome.visible.set(true);
+            recover: Rc::new(clone!([self => ws], move |entry| ws.recover_entry(entry))),
+            discard_entry: Rc::new(clone!([self => ws], move |entry| {
+                ws.discard_recovery_entry(entry)
+            })),
+            discard_all: Rc::new(clone!([self => ws], move || ws.discard_all_recovery())),
+            on_dismiss: Rc::new(clone!([self => ws], move || {
+                if ws.recovery_dialog.take_open_welcome_on_close() {
+                    ws.welcome.visible.set(true);
                 }
-            }),
+            })),
         };
         build_recovery_dialog(&self.recovery_dialog, &actions)
     }
@@ -56,14 +54,16 @@ impl Workspace {
     pub(super) fn build_version_history_modal(&self) -> View {
         use crate::version_history_dialog::{VersionHistoryActions, build_version_history};
 
-        let restore_ws = self.clone();
-        let list_file = self.file.clone();
         let actions = VersionHistoryActions {
-            restore: Rc::new(move |project: Project| restore_ws.restore_snapshot(project)),
-            list_snapshots: Rc::new(move || match list_file.borrow().path.as_ref() {
-                Some(p) => crate::version_history::list_snapshots(p),
-                None => Vec::new(),
-            }),
+            restore: Rc::new(clone!([self => ws], move |project: Project| {
+                ws.restore_snapshot(project)
+            })),
+            list_snapshots: Rc::new(clone!([self.file => file], move || {
+                match file.borrow().path.as_ref() {
+                    Some(p) => crate::version_history::list_snapshots(p),
+                    None => Vec::new(),
+                }
+            })),
         };
 
         build_version_history(&self.version_history, &actions)
@@ -76,36 +76,28 @@ impl Workspace {
     pub(super) fn build_welcome_modal(&self) -> View {
         use crate::welcome::{self, WelcomeActions};
 
-        let new_ws = self.clone();
-        let sample_ws = self.clone();
-        #[cfg(not(target_arch = "wasm32"))]
-        let open_ws = self.clone();
-        #[cfg(not(target_arch = "wasm32"))]
-        let path_ws = self.clone();
-        #[cfg(not(target_arch = "wasm32"))]
-        let forget_ws = self.clone();
-        let recent_settings = self.settings.clone();
-        let startup_settings = self.settings.clone();
-        let set_startup_ws = self.clone();
-
         let actions = WelcomeActions {
-            new_project: Rc::new(move || new_ws.new_project()),
+            new_project: Rc::new(clone!([self => ws], move || ws.new_project())),
             #[cfg(not(target_arch = "wasm32"))]
-            open_project: Rc::new(move || open_ws.open_project()),
+            open_project: Rc::new(clone!([self => ws], move || ws.open_project())),
             #[cfg(not(target_arch = "wasm32"))]
-            open_path: Rc::new(move |p: std::path::PathBuf| path_ws.open_path(&p)),
+            open_path: Rc::new(clone!([self => ws], move |p: std::path::PathBuf| {
+                ws.open_path(&p)
+            })),
             #[cfg(not(target_arch = "wasm32"))]
-            forget_recent: Rc::new(move |p: std::path::PathBuf| forget_ws.forget_recent(&p)),
-            open_sample: Rc::new(move || sample_ws.open_sample()),
-            recent_projects: Rc::new(move || {
-                recent_settings.borrow().project.recent_projects.clone()
-            }),
-            show_on_startup: Rc::new(move || {
-                startup_settings.borrow().project.show_welcome_on_startup
-            }),
-            set_show_on_startup: Rc::new(move |show| {
-                set_startup_ws.set_show_welcome_on_startup(show);
-            }),
+            forget_recent: Rc::new(clone!([self => ws], move |p: std::path::PathBuf| {
+                ws.forget_recent(&p)
+            })),
+            open_sample: Rc::new(clone!([self => ws], move || ws.open_sample())),
+            recent_projects: Rc::new(clone!([self.settings => settings], move || {
+                settings.borrow().project.recent_projects.clone()
+            })),
+            show_on_startup: Rc::new(clone!([self.settings => settings], move || {
+                settings.borrow().project.show_welcome_on_startup
+            })),
+            set_show_on_startup: Rc::new(clone!([self => ws], move |show| {
+                ws.set_show_welcome_on_startup(show);
+            })),
             settings_revision: self.settings_revision.clone(),
         };
 
@@ -119,35 +111,30 @@ impl Workspace {
 
     /// Builds the Export Crate modal overlay.
     pub(super) fn build_export_modal(&self) -> View {
-        let proj = self.project.clone();
-        #[cfg(not(target_arch = "wasm32"))]
-        let file = self.file.clone();
-        let ws = self.clone();
-        let lp = self.lint_panel.clone();
         crate::export_dialog::build_export_dialog(
             &self.export_dialog,
-            Rc::new(move || proj.get_untracked()),
+            Rc::new(clone!([self.project => proj], move || proj.get_untracked())),
             #[cfg(not(target_arch = "wasm32"))]
-            Rc::new(move || {
+            Rc::new(clone!([self.file => file], move || {
                 file.borrow()
                     .path
                     .as_deref()
                     .and_then(|p| p.parent())
                     .map(|p| p.to_path_buf())
-            }),
+            })),
             #[cfg(not(target_arch = "wasm32"))]
-            Rc::new(move |dir, save_in_dir| ws.complete_export(dir, save_in_dir)),
+            Rc::new(clone!([self => ws], move |dir, save_in_dir| {
+                ws.complete_export(dir, save_in_dir)
+            })),
             #[cfg(target_arch = "wasm32")]
-            Rc::new(move |dir| {
-                let _ = (&ws, dir);
-            }),
-            Rc::new(move |errors_only| {
+            Rc::new(|_dir| {}),
+            Rc::new(clone!([self.lint_panel => lp], move |errors_only| {
                 if errors_only {
                     lp.open_errors();
                 } else {
                     lp.open_all();
                 }
-            }),
+            })),
         )
     }
 
@@ -170,15 +157,6 @@ impl Workspace {
 
         let mb = menu_bar(vec![
             menu_bar_item("File", {
-                let ws_new = self.clone();
-                let ws_open = self.clone();
-                #[cfg(not(target_arch = "wasm32"))]
-                let ws_open_folder = self.clone();
-                let ws_save = self.clone();
-                let ws_save_as = self.clone();
-                let ws_export = self.clone();
-                let welcome_visible = self.welcome.visible.clone();
-
                 let recent_entries: Vec<MenuEntry> = {
                     let recent = self.settings.borrow().project.recent_projects.clone();
                     if recent.is_empty() {
@@ -187,49 +165,53 @@ impl Workspace {
                         recent
                             .iter()
                             .map(|entry| {
-                                let path = entry.path.clone();
-                                let label = std::path::Path::new(&path)
+                                let label = std::path::Path::new(&entry.path)
                                     .file_stem()
                                     .and_then(|s| s.to_str())
-                                    .unwrap_or(&path)
+                                    .unwrap_or(&entry.path)
                                     .to_string();
-                                let ws = self.clone();
                                 menu_item(&label)
-                                    .action(move || {
+                                    .action(clone!([self => ws, entry.path => path], move || {
                                         #[cfg(not(target_arch = "wasm32"))]
                                         {
                                             ws.open_path(std::path::Path::new(&path));
                                         }
                                         #[cfg(target_arch = "wasm32")]
                                         let _ = (&ws, &path);
-                                    })
+                                    }))
                                     .into()
                             })
                             .collect()
                     }
                 };
 
+                let recover_label = if recoverable_count > 0 {
+                    format!("Recover Unsaved Work ({recoverable_count})\u{2026}")
+                } else {
+                    "Recover Unsaved Work\u{2026}".to_string()
+                };
+
                 #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                 let mut file_entries = vec![
                     menu_item("New")
                         .shortcut_opt(actions.shortcut(keybindings::FILE_NEW))
-                        .action(move || {
-                            ws_new.new_project();
-                        })
+                        .action(clone!([self => ws], move || {
+                            ws.new_project();
+                        }))
                         .into(),
                     menu_item("Open\u{2026}")
                         .shortcut_opt(actions.shortcut(keybindings::FILE_OPEN))
-                        .action(move || {
-                            ws_open.open_project();
-                        })
+                        .action(clone!([self => ws], move || {
+                            ws.open_project();
+                        }))
                         .into(),
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
                 file_entries.push(
                     menu_item("Open Folder\u{2026}")
-                        .action(move || {
-                            ws_open_folder.open_folder();
-                        })
+                        .action(clone!([self => ws], move || {
+                            ws.open_folder();
+                        }))
                         .into(),
                 );
                 file_entries.extend([
@@ -237,71 +219,56 @@ impl Workspace {
                     menu_separator(),
                     menu_item("Save")
                         .shortcut_opt(actions.shortcut(keybindings::FILE_SAVE))
-                        .action(move || {
-                            ws_save.save();
-                        })
+                        .action(clone!([self => ws], move || {
+                            ws.save();
+                        }))
                         .into(),
                     menu_item("Save As\u{2026}")
                         .shortcut_opt(actions.shortcut(keybindings::FILE_SAVE_AS))
-                        .action(move || {
-                            ws_save_as.save_as();
-                        })
+                        .action(clone!([self => ws], move || {
+                            ws.save_as();
+                        }))
                         .into(),
                     menu_separator(),
-                    {
-                        let ws_history = self.clone();
-                        menu_item("Version History\u{2026}")
-                            .action(move || {
-                                #[cfg(not(target_arch = "wasm32"))]
-                                ws_history.show_version_history();
-                                // Suppress unused warning on wasm.
-                                #[cfg(target_arch = "wasm32")]
-                                let _ = &ws_history;
-                            })
-                            .into()
-                    },
-                    {
-                        let ws_recover = self.clone();
-                        let recover_label = if recoverable_count > 0 {
-                            format!("Recover Unsaved Work ({recoverable_count})\u{2026}")
-                        } else {
-                            "Recover Unsaved Work\u{2026}".to_string()
-                        };
-                        menu_item(&recover_label)
-                            .disabled(recoverable_count == 0)
-                            .action(move || ws_recover.show_recovery_dialog())
-                            .into()
-                    },
+                    menu_item("Version History\u{2026}")
+                        .action(clone!([self => ws], move || {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            ws.show_version_history();
+                            // Suppress unused warning on wasm.
+                            #[cfg(target_arch = "wasm32")]
+                            let _ = &ws;
+                        }))
+                        .into(),
+                    menu_item(&recover_label)
+                        .disabled(recoverable_count == 0)
+                        .action(clone!([self => ws], move || ws.show_recovery_dialog()))
+                        .into(),
                     menu_item("Welcome\u{2026}")
-                        .action(move || welcome_visible.set(true))
+                        .action(clone!([self.welcome.visible => visible], move || {
+                            visible.set(true)
+                        }))
                         .into(),
                     menu_separator(),
-                    {
-                        let ws_import_theme = self.clone();
-                        menu_item("Import App Theme\u{2026}")
-                            .action(move || {
-                                #[cfg(not(target_arch = "wasm32"))]
-                                ws_import_theme.import_app_theme();
-                                #[cfg(target_arch = "wasm32")]
-                                let _ = &ws_import_theme;
-                            })
-                            .into()
-                    },
-                    {
-                        let ws_export_theme = self.clone();
-                        menu_item("Export App Theme\u{2026}")
-                            .action(move || {
-                                #[cfg(not(target_arch = "wasm32"))]
-                                ws_export_theme.export_app_theme();
-                                #[cfg(target_arch = "wasm32")]
-                                let _ = &ws_export_theme;
-                            })
-                            .into()
-                    },
+                    menu_item("Import App Theme\u{2026}")
+                        .action(clone!([self => ws], move || {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            ws.import_app_theme();
+                            #[cfg(target_arch = "wasm32")]
+                            let _ = &ws;
+                        }))
+                        .into(),
+                    menu_item("Export App Theme\u{2026}")
+                        .action(clone!([self => ws], move || {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            ws.export_app_theme();
+                            #[cfg(target_arch = "wasm32")]
+                            let _ = &ws;
+                        }))
+                        .into(),
                     menu_separator(),
                     menu_item("Export\u{2026}")
                         .shortcut_opt(actions.shortcut(keybindings::FILE_EXPORT))
-                        .action(move || ws_export.open_export())
+                        .action(clone!([self => ws], move || ws.open_export()))
                         .into(),
                 ]);
                 file_entries
@@ -309,97 +276,77 @@ impl Workspace {
             menu_bar_item("Edit", {
                 let can_undo = self.undo.borrow().can_undo();
                 let can_redo = self.undo.borrow().can_redo();
-                let ws_undo = self.clone();
-                let ws_redo = self.clone();
-                let ws_find = self.clone();
-                let canvas_cut = self.canvas.clone();
-                let canvas_copy = self.canvas.clone();
-                let canvas_paste = self.canvas.clone();
-                let canvas_dup = self.canvas.clone();
-                let canvas_del = self.canvas.clone();
-                let canvas_wrap = self.canvas.clone();
-                let canvas_unwrap = self.canvas.clone();
                 vec![
                     menu_item("Undo")
                         .shortcut_opt(actions.shortcut(keybindings::EDIT_UNDO))
                         .disabled(!can_undo)
-                        .action(move || ws_undo.undo())
+                        .action(clone!([self => ws], move || ws.undo()))
                         .into(),
                     menu_item("Redo")
                         .shortcut_opt(actions.shortcut(keybindings::EDIT_REDO))
                         .disabled(!can_redo)
-                        .action(move || ws_redo.redo())
+                        .action(clone!([self => ws], move || ws.redo()))
                         .into(),
                     menu_separator(),
                     menu_item("Cut")
                         .shortcut_opt(actions.shortcut(keybindings::EDIT_CUT))
                         .disabled(!has_selection)
-                        .action(move || canvas_cut.cut_selected())
+                        .action(clone!([self.canvas => canvas], move || canvas.cut_selected()))
                         .into(),
                     menu_item("Copy")
                         .shortcut_opt(actions.shortcut(keybindings::EDIT_COPY))
                         .disabled(!has_selection)
-                        .action(move || canvas_copy.copy_selected())
+                        .action(clone!([self.canvas => canvas], move || canvas.copy_selected()))
                         .into(),
                     menu_item("Paste")
                         .shortcut_opt(actions.shortcut(keybindings::EDIT_PASTE))
                         .disabled(!has_clipboard)
-                        .action(move || canvas_paste.paste())
+                        .action(clone!([self.canvas => canvas], move || canvas.paste()))
                         .into(),
                     menu_item("Duplicate")
                         .shortcut_opt(actions.shortcut(keybindings::EDIT_DUPLICATE))
                         .disabled(!has_selection)
-                        .action(move || canvas_dup.duplicate_selected())
+                        .action(
+                            clone!([self.canvas => canvas], move || canvas.duplicate_selected()),
+                        )
                         .into(),
                     menu_item("Delete")
                         .shortcut_opt(actions.shortcut(keybindings::EDIT_DELETE))
                         .disabled(!has_selection)
-                        .action(move || canvas_del.delete_selected())
+                        .action(clone!([self.canvas => canvas], move || canvas.delete_selected()))
                         .into(),
                     menu_separator(),
                     menu_item("Wrap in VStack")
                         .shortcut_opt(actions.shortcut(keybindings::CANVAS_WRAP))
                         .disabled(!has_selection)
-                        .action(move || canvas_wrap.wrap_selected())
+                        .action(clone!([self.canvas => canvas], move || canvas.wrap_selected()))
                         .into(),
                     menu_item("Unwrap")
                         .shortcut_opt(actions.shortcut(keybindings::CANVAS_UNWRAP))
                         .disabled(!has_selection)
-                        .action(move || canvas_unwrap.unwrap_selected())
+                        .action(clone!([self.canvas => canvas], move || canvas.unwrap_selected()))
                         .into(),
                     menu_separator(),
                     menu_item("Find\u{2026}")
                         .shortcut_opt(actions.shortcut(keybindings::CANVAS_SEARCH))
-                        .action(move || ws_find.open_search())
+                        .action(clone!([self => ws], move || ws.open_search()))
                         .into(),
                     menu_separator(),
                     menu_item("Preferences\u{2026}")
                         .shortcut_opt(actions.shortcut(keybindings::APP_PREFERENCES))
-                        .action({
-                            let visible = self.prefs.visible.clone();
-                            move || visible.set(true)
-                        })
+                        .action(clone!([self.prefs.visible => visible], move || {
+                            visible.set(true)
+                        }))
                         .into(),
                 ]
             }),
             menu_bar_item("View", {
-                let c_in = self.canvas.clone();
-                let c_out = self.canvas.clone();
-                let c_fit = self.canvas.clone();
-                let c_sel = self.canvas.clone();
-                let c_focus = self.canvas.clone();
                 let focus_on = self.canvas.focus_overlay.get();
                 let focus_menu_label = if focus_on {
                     "Hide Keyboard Navigation Overlay"
                 } else {
                     "Show Keyboard Navigation Overlay"
                 };
-                let ws_screens = self.clone();
-                let ws_flow = self.clone();
-                let ws_theme = self.clone();
-                let ws_materials = self.clone();
-                let ws_distribute = self.clone();
-                let ws_preview = self.clone();
                 let active_mode = self.mode.get();
                 #[cfg(not(target_arch = "wasm32"))]
                 let live_active = self.live_connect.view_active.get();
@@ -410,33 +357,43 @@ impl Workspace {
                 let mut view_items = vec![
                     menu_item("Screens Workspace")
                         .disabled(!live_active && active_mode == WorkspaceMode::Screens)
-                        .action(move || ws_screens.switch_mode(WorkspaceMode::Screens))
+                        .action(clone!([self => ws], move || {
+                            ws.switch_mode(WorkspaceMode::Screens)
+                        }))
                         .into(),
                     menu_item("Flow Workspace")
                         .disabled(!live_active && active_mode == WorkspaceMode::Flow)
-                        .action(move || ws_flow.switch_mode(WorkspaceMode::Flow))
+                        .action(clone!([self => ws], move || {
+                            ws.switch_mode(WorkspaceMode::Flow)
+                        }))
                         .into(),
                     menu_item("Theme Workspace")
                         .disabled(!live_active && active_mode == WorkspaceMode::Theme)
-                        .action(move || ws_theme.switch_mode(WorkspaceMode::Theme))
+                        .action(clone!([self => ws], move || {
+                            ws.switch_mode(WorkspaceMode::Theme)
+                        }))
                         .into(),
                     menu_item("Materials Workspace")
                         .disabled(!live_active && active_mode == WorkspaceMode::Materials)
-                        .action(move || ws_materials.switch_mode(WorkspaceMode::Materials))
+                        .action(clone!([self => ws], move || {
+                            ws.switch_mode(WorkspaceMode::Materials)
+                        }))
                         .into(),
                     menu_item("Distribute Workspace")
                         .disabled(!live_active && active_mode == WorkspaceMode::Distribute)
-                        .action(move || ws_distribute.switch_mode(WorkspaceMode::Distribute))
+                        .action(clone!([self => ws], move || {
+                            ws.switch_mode(WorkspaceMode::Distribute)
+                        }))
                         .into(),
                     menu_separator(),
                     menu_item("Live Preview")
                         .shortcut_opt(actions.shortcut(keybindings::CANVAS_PREVIEW))
-                        .action(move || ws_preview.toggle_preview())
+                        .action(clone!([self => ws], move || ws.toggle_preview()))
                         .into(),
                     menu_item(focus_menu_label)
                         .shortcut_opt(actions.shortcut(keybindings::VIEW_FOCUS_OVERLAY))
                         .disabled(not_screens)
-                        .action(move || c_focus.toggle_focus_overlay())
+                        .action(clone!([self.canvas => c], move || c.toggle_focus_overlay()))
                         .into(),
                     menu_item(if self.lint_panel.open.get() {
                         "Hide Design Lint"
@@ -444,10 +401,7 @@ impl Workspace {
                         "Design Lint"
                     })
                     .shortcut_opt(actions.shortcut(keybindings::VIEW_DESIGN_LINT))
-                    .action({
-                        let lp = self.lint_panel.clone();
-                        move || lp.toggle()
-                    })
+                    .action(clone!([self.lint_panel => lp], move || lp.toggle()))
                     .into(),
                     menu_item(if self.canvas.lint_badges_visible.get() {
                         "Hide Canvas Lint Badges"
@@ -456,16 +410,10 @@ impl Workspace {
                     })
                     .shortcut_opt(actions.shortcut(keybindings::VIEW_LINT_BADGES))
                     .disabled(not_screens)
-                    .action({
-                        let ws_badges = self.clone();
-                        move || ws_badges.toggle_lint_badges()
-                    })
+                    .action(clone!([self => ws], move || ws.toggle_lint_badges()))
                     .into(),
                     menu_item("Accessibility Audit Report\u{2026}")
-                        .action({
-                            let dlg = self.a11y_report_dialog.clone();
-                            move || dlg.open()
-                        })
+                        .action(clone!([self.a11y_report_dialog => dlg], move || dlg.open()))
                         .into(),
                     menu_separator(),
                     menu_item(if self.canvas.a11y_simulation.get().high_contrast {
@@ -474,12 +422,9 @@ impl Workspace {
                         "Simulate High Contrast"
                     })
                     .disabled(not_screens)
-                    .action({
-                        let sim_sig = self.canvas.a11y_simulation.clone();
-                        move || {
-                            sim_sig.update(|s| s.high_contrast = !s.high_contrast);
-                        }
-                    })
+                    .action(clone!([self.canvas.a11y_simulation => sim_sig], move || {
+                        sim_sig.update(|s| s.high_contrast = !s.high_contrast);
+                    }))
                     .into(),
                     menu_item(if self.canvas.a11y_simulation.get().large_text {
                         "\u{2713} Simulate Large Text (200%)"
@@ -487,20 +432,14 @@ impl Workspace {
                         "Simulate Large Text (200%)"
                     })
                     .disabled(not_screens)
-                    .action({
-                        let sim_sig = self.canvas.a11y_simulation.clone();
-                        move || {
-                            sim_sig.update(|s| s.large_text = !s.large_text);
-                        }
-                    })
+                    .action(clone!([self.canvas.a11y_simulation => sim_sig], move || {
+                        sim_sig.update(|s| s.large_text = !s.large_text);
+                    }))
                     .into(),
                     menu_item("Cycle Color Vision")
                         .shortcut_opt(actions.shortcut(keybindings::VIEW_CYCLE_COLOR_VISION))
                         .disabled(not_screens)
-                        .action({
-                            let ws_cvd = self.clone();
-                            move || ws_cvd.cycle_color_vision()
-                        })
+                        .action(clone!([self => ws], move || ws.cycle_color_vision()))
                         .into(),
                     menu_item({
                         let cvd = self.canvas.a11y_simulation.get().color_vision;
@@ -517,11 +456,11 @@ impl Workspace {
                                 } else {
                                     mode.label().to_string()
                                 };
-                                let sim_sig = self.canvas.a11y_simulation.clone();
                                 menu_item(text)
-                                    .action(move || {
-                                        sim_sig.update(|s| s.color_vision = mode);
-                                    })
+                                    .action(clone!(
+                                        [self.canvas.a11y_simulation => sim_sig],
+                                        move || sim_sig.update(|s| s.color_vision = mode)
+                                    ))
                                     .into()
                             })
                             .collect(),
@@ -531,69 +470,63 @@ impl Workspace {
                     menu_item("Zoom In")
                         .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_IN))
                         .disabled(not_screens)
-                        .action(move || c_in.zoom_in())
+                        .action(clone!([self.canvas => c], move || c.zoom_in()))
                         .into(),
                     menu_item("Zoom Out")
                         .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_OUT))
                         .disabled(not_screens)
-                        .action(move || c_out.zoom_out())
+                        .action(clone!([self.canvas => c], move || c.zoom_out()))
                         .into(),
                     menu_separator(),
                     menu_item("Zoom to Fit")
                         .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_FIT))
                         .disabled(not_screens)
-                        .action(move || c_fit.zoom_to_fit())
+                        .action(clone!([self.canvas => c], move || c.zoom_to_fit()))
                         .into(),
                     menu_item("Zoom to Selection")
                         .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_SELECTION))
                         .disabled(not_screens || !has_selection)
-                        .action(move || c_sel.zoom_to_selection())
+                        .action(clone!([self.canvas => c], move || c.zoom_to_selection()))
                         .into(),
                     menu_separator(),
                     menu_item("Cycle Artboard Size Preset")
                         .shortcut_opt(actions.shortcut(keybindings::VIEW_CYCLE_ARTBOARD_PRESET))
                         .disabled(not_screens)
-                        .action({
-                            let c = self.canvas.clone();
-                            move || c.cycle_preset()
-                        })
+                        .action(clone!([self.canvas => c], move || c.cycle_preset()))
                         .into(),
                     menu_item("Flip Artboard Orientation")
                         .shortcut_opt(actions.shortcut(keybindings::VIEW_FLIP_ARTBOARD_ORIENTATION))
                         .disabled(not_screens)
-                        .action({
-                            let c = self.canvas.clone();
-                            move || c.flip_active_artboard_orientation()
-                        })
+                        .action(clone!([self.canvas => c], move || {
+                            c.flip_active_artboard_orientation()
+                        }))
                         .into(),
                     menu_item("Fit Artboard to Content")
                         .disabled(not_screens)
-                        .action({
-                            let c = self.canvas.clone();
-                            move || c.fit_active_artboard_to_content()
-                        })
+                        .action(clone!([self.canvas => c], move || {
+                            c.fit_active_artboard_to_content()
+                        }))
                         .into(),
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    let lc = self.live_connect.clone();
-                    let lc_label = if lc.is_connected() {
+                    let lc_label = if self.live_connect.is_connected() {
                         "Live Connect (Connected)\u{2026}"
                     } else {
                         "Live Connect\u{2026}"
                     };
                     view_items.push(menu_separator());
-                    view_items.push(menu_item(lc_label).action(move || lc.open_dialog()).into());
+                    view_items.push(
+                        menu_item(lc_label)
+                            .action(clone!([self.live_connect => lc], move || lc.open_dialog()))
+                            .into(),
+                    );
                 }
                 view_items
             }),
             menu_bar_item("Help", {
-                let kbd = self.keyboard_directory.clone();
                 let active_mode = self.mode.get();
                 let guide_open = self.view_guide.is_open();
-                let vg_toggle = self.view_guide.clone();
-                let ws_mode_docs = self.clone();
-                let ws_home_docs = self.clone();
                 let toggle_label = if guide_open {
                     format!("Hide {} Guide", active_mode.label())
                 } else {
@@ -603,18 +536,20 @@ impl Workspace {
                 vec![
                     menu_item(&toggle_label)
                         .shortcut_opt(actions.shortcut(keybindings::APP_VIEW_GUIDE))
-                        .action(move || vg_toggle.toggle(active_mode))
+                        .action(clone!([self.view_guide => vg], move || vg.toggle(active_mode)))
                         .into(),
                     menu_item(&mode_manual_label)
-                        .action(move || ws_mode_docs.open_manual_for(Some(active_mode)))
+                        .action(clone!([self => ws], move || {
+                            ws.open_manual_for(Some(active_mode))
+                        }))
                         .into(),
                     menu_item("Builder Manual\u{2026}")
-                        .action(move || ws_home_docs.open_manual_for(None))
+                        .action(clone!([self => ws], move || ws.open_manual_for(None)))
                         .into(),
                     menu_separator(),
                     menu_item("Keyboard Shortcuts\u{2026}")
                         .shortcut_opt(actions.shortcut(keybindings::APP_KEYBOARD_DIRECTORY))
-                        .action(move || kbd.open())
+                        .action(clone!([self.keyboard_directory => kbd], move || kbd.open()))
                         .into(),
                 ]
             }),
@@ -629,21 +564,21 @@ impl Workspace {
 
     #[inline(never)]
     pub(super) fn build_left_sidebar(&self) -> View {
-        let screen_list = component("screen_list", {
-            let ws = self.clone();
-            move || {
+        let screen_list = component(
+            "screen_list",
+            clone!([self => ws], move || {
                 #[cfg(feature = "profiler")]
                 let start = Instant::now();
                 let v = ws.build_screen_list();
                 #[cfg(feature = "profiler")]
                 lumina_ui::record_build_phase("workspace:screen_list", start.elapsed());
                 v
-            }
-        });
-        let layers = component("layers", {
-            let tree_panel = self.tree_panel.clone();
-            move || tree_panel.build()
-        });
+            }),
+        );
+        let layers = component(
+            "layers",
+            clone!([self.tree_panel => tree_panel], move || tree_panel.build()),
+        );
         let bottom_panel = self.build_left_bottom_panel();
 
         let layers_palette_split = split_view(layers, bottom_panel)
@@ -673,25 +608,29 @@ impl Workspace {
         // `sync_components`.
         let active_tab = self.left_bottom_tab.get();
 
-        let tab_bar = component("left_bottom_tabs", {
-            let ws = self.clone();
-            move || ws.build_left_bottom_tabs()
-        });
+        let tab_bar = component(
+            "left_bottom_tabs",
+            clone!([self => ws], move || ws.build_left_bottom_tabs()),
+        );
 
         let body = match active_tab {
-            LeftBottomTab::Widgets => component("palette_widgets", {
-                let palette = self.palette.clone();
-                move || palette.build()
-            }),
+            LeftBottomTab::Widgets => component(
+                "palette_widgets",
+                clone!([self.palette => palette], move || palette.build()),
+            ),
             LeftBottomTab::Icons => self.icon_browser.build(),
-            LeftBottomTab::Assets => component("asset_sidebar", {
-                let asset_sidebar = self.asset_sidebar.clone();
-                move || asset_sidebar.build()
-            }),
-            LeftBottomTab::Tokens => component("token_inspector", {
-                let token_inspector = self.token_inspector.clone();
-                move || token_inspector.build()
-            }),
+            LeftBottomTab::Assets => component(
+                "asset_sidebar",
+                clone!([self.asset_sidebar => asset_sidebar], move || {
+                    asset_sidebar.build()
+                }),
+            ),
+            LeftBottomTab::Tokens => component(
+                "token_inspector",
+                clone!([self.token_inspector => token_inspector], move || {
+                    token_inspector.build()
+                }),
+            ),
         };
 
         vstack(vec![tab_bar, divider().build(), body])
@@ -735,8 +674,6 @@ impl Workspace {
 
         let make_tab = |tab: LeftBottomTab, text: String, warn: bool| -> View {
             let is_active = active_tab == tab;
-            let sig = self.left_bottom_tab.clone();
-            let clear_hl = self.token_inspector.store.highlighted_token.clone();
             let text_col = if is_active {
                 tc.text
             } else if warn {
@@ -783,12 +720,18 @@ impl Workspace {
                         .build()
                         .with_style(|s| s.pointer_events(false)),
                 )
-                .on_click(move || {
-                    sig.set(tab);
-                    if tab != LeftBottomTab::Tokens {
-                        clear_hl.set(None);
+                .on_click(clone!(
+                    [
+                        self.left_bottom_tab => sig,
+                        self.token_inspector.store.highlighted_token => clear_hl,
+                    ],
+                    move || {
+                        sig.set(tab);
+                        if tab != LeftBottomTab::Tokens {
+                            clear_hl.set(None);
+                        }
                     }
-                })
+                ))
         };
 
         let assets_label = if broken_count > 0 {
@@ -816,21 +759,21 @@ impl Workspace {
     #[inline(never)]
     pub(super) fn build_main_area(&self) -> View {
         let left_sidebar = self.build_left_sidebar();
-        let canvas_view = component("canvas", {
-            let canvas = self.canvas.clone();
-            move || {
+        let canvas_view = component(
+            "canvas",
+            clone!([self.canvas => canvas], move || {
                 // Track selection so the canvas rebuilds with updated
                 // highlights when nodes are selected from the tree panel.
                 // render_node reads selection via get_untracked, so without
                 // this explicit read the canvas Effect wouldn't subscribe.
                 let _ = canvas.selection.get();
                 canvas.build_active()
-            }
-        });
-        let inspector_panel = component("inspector", {
-            let inspector = self.inspector.clone();
-            move || inspector.build()
-        });
+            }),
+        );
+        let inspector_panel = component(
+            "inspector",
+            clone!([self.inspector => inspector], move || inspector.build()),
+        );
 
         let inner_split = split_view(canvas_view, inspector_panel)
             .ratio(&self.inner_ratio)
@@ -892,10 +835,9 @@ impl Workspace {
                 .corner_radius(Radius::Px(btn_radius))
                 .background(bg)
                 .label(lbl)
-                .on_click({
-                    let tool_mode = self.canvas.tool_mode.clone();
-                    move || tool_mode.set(mode)
-                })
+                .on_click(clone!([self.canvas.tool_mode => tool_mode], move || {
+                    tool_mode.set(mode)
+                }))
                 .build()
                 .with_style(|s| s.width(btn_size).height(btn_size).center());
 
@@ -950,7 +892,6 @@ impl Workspace {
                 lumina::Color::TRANSPARENT
             };
             let fg = if is_on { tc.text } else { tc.text_secondary };
-            let ws_switch = self.clone();
             let slug = target.label().to_lowercase();
             let pill = interactive_surface(
                 label(lbl)
@@ -969,7 +910,7 @@ impl Workspace {
             .corner_radius(Radius::Px(btn_radius))
             .background(bg)
             .label(format!("{lbl} workspace"))
-            .on_click(move || ws_switch.switch_mode(target))
+            .on_click(clone!([self => ws], move || ws.switch_mode(target)))
             .build()
             .with_style(|s| s.height(btn_size).center());
             Tooltip::new(tip)
@@ -1020,18 +961,13 @@ impl Workspace {
                 active_bg,
             },
             crate::view_guide::GuideActions {
-                switch_mode: {
-                    let ws_switch = self.clone();
-                    Rc::new(move |next| ws_switch.switch_mode(next))
-                },
-                open_shortcuts: {
-                    let kbd = self.keyboard_directory.clone();
-                    Rc::new(move || kbd.open())
-                },
-                open_docs: {
-                    let ws_docs = self.clone();
-                    Rc::new(move |mode| ws_docs.open_manual_for(Some(mode)))
-                },
+                switch_mode: Rc::new(clone!([self => ws], move |next| ws.switch_mode(next))),
+                open_shortcuts: Rc::new(clone!([self.keyboard_directory => kbd], move || {
+                    kbd.open()
+                })),
+                open_docs: Rc::new(clone!([self => ws], move |mode| {
+                    ws.open_manual_for(Some(mode))
+                })),
             },
         ));
 
@@ -1047,10 +983,7 @@ impl Workspace {
                     widgets::button("\u{25B6} Preview")
                         .variant(widgets::ButtonVariant::Secondary)
                         .size(widgets::ControlSize::Small)
-                        .on_click({
-                            let ws = self.clone();
-                            move || ws.toggle_preview()
-                        })
+                        .on_click(clone!([self => ws], move || ws.toggle_preview()))
                         .build(),
                 )
                 .placement(OverlayAlignment::Bottom)
@@ -1094,10 +1027,11 @@ impl Workspace {
 
         if let Some(wi) = widget_icons {
             items.push(
-                ToolbarItem::icon(wi.zoom_in, "Zoom in", {
-                    let canvas = self.canvas.clone();
-                    move || canvas.zoom_in()
-                })
+                ToolbarItem::icon(
+                    wi.zoom_in,
+                    "Zoom in",
+                    clone!([self.canvas => canvas], move || canvas.zoom_in()),
+                )
                 .with_tooltip(keybindings::tooltip_with_shortcut(
                     "Zoom in",
                     actions,
@@ -1105,10 +1039,11 @@ impl Workspace {
                 )),
             );
             items.push(
-                ToolbarItem::icon(wi.zoom_out, "Zoom out", {
-                    let canvas = self.canvas.clone();
-                    move || canvas.zoom_out()
-                })
+                ToolbarItem::icon(
+                    wi.zoom_out,
+                    "Zoom out",
+                    clone!([self.canvas => canvas], move || canvas.zoom_out()),
+                )
                 .with_tooltip(keybindings::tooltip_with_shortcut(
                     "Zoom out",
                     actions,
@@ -1116,10 +1051,11 @@ impl Workspace {
                 )),
             );
             items.push(
-                ToolbarItem::icon(wi.fullscreen, "Zoom to fit", {
-                    let canvas = self.canvas.clone();
-                    move || canvas.zoom_to_fit()
-                })
+                ToolbarItem::icon(
+                    wi.fullscreen,
+                    "Zoom to fit",
+                    clone!([self.canvas => canvas], move || canvas.zoom_to_fit()),
+                )
                 .with_tooltip(keybindings::tooltip_with_shortcut(
                     "Zoom to fit",
                     actions,
@@ -1133,10 +1069,11 @@ impl Workspace {
                 keybindings::VIEW_ZOOM_SELECTION,
             );
             items.push(if has_selection {
-                ToolbarItem::icon(wi.fullscreen_exit, "Zoom to selection", {
-                    let canvas = self.canvas.clone();
-                    move || canvas.zoom_to_selection()
-                })
+                ToolbarItem::icon(
+                    wi.fullscreen_exit,
+                    "Zoom to selection",
+                    clone!([self.canvas => canvas], move || canvas.zoom_to_selection()),
+                )
                 .with_tooltip(zoom_sel_tip)
             } else {
                 ToolbarItem::icon_disabled(wi.fullscreen_exit, "Zoom to selection")
@@ -1152,10 +1089,13 @@ impl Workspace {
 
             let align_btn =
                 |source: IconSource, lbl: &str, tip: &str, action: AlignAction| -> ToolbarItem {
-                    ToolbarItem::icon(source, lbl, {
-                        let canvas = self.canvas.clone();
-                        move || canvas.align_selected(action)
-                    })
+                    ToolbarItem::icon(
+                        source,
+                        lbl,
+                        clone!([self.canvas => canvas], move || {
+                            canvas.align_selected(action)
+                        }),
+                    )
                     .with_tooltip(tip)
                 };
 
@@ -1248,14 +1188,15 @@ impl Workspace {
                 .size(icon_size)
                 .color(color)
                 .build();
-            let canvas = self.canvas.clone();
             let btn = interactive_surface(icon_view)
                 .key("tb-focus-overlay-btn")
                 .active(focus_on)
                 .corner_radius(Radius::Px(btn_radius))
                 .background(bg)
                 .label("Keyboard navigation overlay")
-                .on_click(move || canvas.toggle_focus_overlay())
+                .on_click(clone!([self.canvas => canvas], move || {
+                    canvas.toggle_focus_overlay()
+                }))
                 .build()
                 .with_style(|s| s.width(btn_size).height(btn_size).center());
             ToolbarItem::custom(
@@ -1323,7 +1264,6 @@ impl Workspace {
                     .color(if live_active { tc.text } else { tc.success })
                     .weight(lumina::FontWeight::SemiBold)
                     .build();
-                let lc = self.live_connect.clone();
                 let pill = interactive_surface(
                     lumina_ui::layout::hstack([dot, text])
                         .gap(Space::Xs)
@@ -1339,13 +1279,13 @@ impl Workspace {
                 } else {
                     "Open Live Connect view"
                 })
-                .on_click(move || {
+                .on_click(clone!([self.live_connect => lc], move || {
                     if live_active {
                         lc.open_dialog();
                     } else {
                         lc.view_active.set(true);
                     }
-                })
+                }))
                 .build()
                 .with_style(|s| s.height(btn_size).center());
                 let tip = if live_active {
@@ -1361,34 +1301,28 @@ impl Workspace {
                         .build(),
                 )
             }
-            ConnectionStatus::Connecting { .. } => {
-                let lc = self.live_connect.clone();
-                ToolbarItem::custom(
-                    widgets::button("Connecting\u{2026}")
-                        .variant(widgets::ButtonVariant::Secondary)
-                        .size(widgets::ControlSize::Small)
-                        .build()
-                        .key("tb-live-connect-btn")
-                        .on_click(move || lc.open_dialog()),
-                )
-            }
-            ConnectionStatus::Disconnected | ConnectionStatus::Error { .. } => {
-                let lc = self.live_connect.clone();
-                ToolbarItem::custom(
-                    Tooltip::new("Inspect a running Lumina app over WebSocket")
-                        .key("tb-live-connect-tip")
-                        .trigger(
-                            widgets::button("Connect")
-                                .variant(widgets::ButtonVariant::Secondary)
-                                .size(widgets::ControlSize::Small)
-                                .build()
-                                .key("tb-live-connect-btn")
-                                .on_click(move || lc.open_dialog()),
-                        )
-                        .placement(OverlayAlignment::Bottom)
-                        .build(),
-                )
-            }
+            ConnectionStatus::Connecting { .. } => ToolbarItem::custom(
+                widgets::button("Connecting\u{2026}")
+                    .variant(widgets::ButtonVariant::Secondary)
+                    .size(widgets::ControlSize::Small)
+                    .build()
+                    .key("tb-live-connect-btn")
+                    .on_click(clone!([self.live_connect => lc], move || lc.open_dialog())),
+            ),
+            ConnectionStatus::Disconnected | ConnectionStatus::Error { .. } => ToolbarItem::custom(
+                Tooltip::new("Inspect a running Lumina app over WebSocket")
+                    .key("tb-live-connect-tip")
+                    .trigger(
+                        widgets::button("Connect")
+                            .variant(widgets::ButtonVariant::Secondary)
+                            .size(widgets::ControlSize::Small)
+                            .build()
+                            .key("tb-live-connect-btn")
+                            .on_click(clone!([self.live_connect => lc], move || lc.open_dialog())),
+                    )
+                    .placement(OverlayAlignment::Bottom)
+                    .build(),
+            ),
         }
     }
 
@@ -1464,109 +1398,115 @@ impl Workspace {
                 }
             });
 
-        let sim_sig = self.canvas.a11y_simulation.clone();
-        let actions_for_pop = actions.clone();
         let popover = Popover::new(&self.a11y_sim_popover_open)
             .key("tb-a11y-sim-popover")
             .placement(OverlayAlignment::BottomEnd)
             .offset(6.0)
             .trap_focus(true)
             .trigger(trigger)
-            .content(move || {
-                let theme = ThemeContext::current_theme();
-                let density = theme.density().scale;
-                let cur = sim_sig.get();
-                let _ = actions_for_pop.revision().get();
+            .content(clone!(
+                [self.canvas.a11y_simulation => sim_sig, actions => actions_for_pop],
+                move || {
+                    let theme = ThemeContext::current_theme();
+                    let density = theme.density().scale;
+                    let cur = sim_sig.get();
+                    let _ = actions_for_pop.revision().get();
 
-                let mut header_items = vec![
-                    label("Accessibility Simulation")
-                        .body()
-                        .weight(lumina::FontWeight::SemiBold)
-                        .build()
-                        .with_style(|s| s.flex_grow(1.0)),
-                ];
-                if cur.is_canvas_simulation_active() {
-                    let s_reset = sim_sig.clone();
-                    header_items.push(
-                        widgets::button("Reset")
-                            .variant(widgets::ButtonVariant::Ghost)
-                            .size(widgets::ControlSize::Small)
+                    let mut header_items = vec![
+                        label("Accessibility Simulation")
+                            .body()
+                            .weight(lumina::FontWeight::SemiBold)
                             .build()
-                            .key("a11y-sim-popover-reset")
-                            .on_click(move || s_reset.set(AccessibilitySimulation::default())),
-                    );
-                }
-                let header = lumina_ui::layout::hstack(header_items)
-                    .gap(Space::Sm)
-                    .build()
-                    .fill_width();
+                            .with_style(|s| s.flex_grow(1.0)),
+                    ];
+                    if cur.is_canvas_simulation_active() {
+                        header_items.push(
+                            widgets::button("Reset")
+                                .variant(widgets::ButtonVariant::Ghost)
+                                .size(widgets::ControlSize::Small)
+                                .build()
+                                .key("a11y-sim-popover-reset")
+                                .on_click(clone!([sim_sig], move || {
+                                    sim_sig.set(AccessibilitySimulation::default())
+                                })),
+                        );
+                    }
+                    let header = lumina_ui::layout::hstack(header_items)
+                        .gap(Space::Sm)
+                        .build()
+                        .fill_width();
 
-                let cvd_labels: Vec<&str> = ColorVisionMode::ALL
-                    .iter()
-                    .map(|m| m.short_label())
-                    .collect();
-                let cvd_idx = ColorVisionMode::ALL
-                    .iter()
-                    .position(|m| *m == cur.color_vision)
-                    .unwrap_or(0);
-                let s_cvd = sim_sig.clone();
-                let cvd_picker =
-                    widgets::segmented_control_controlled(&cvd_labels, Some(cvd_idx), move |idx| {
-                        let mode = ColorVisionMode::ALL
-                            .get(idx)
-                            .copied()
-                            .unwrap_or(ColorVisionMode::Normal);
-                        s_cvd.update(|s| s.color_vision = mode);
-                    })
+                    let cvd_labels: Vec<&str> = ColorVisionMode::ALL
+                        .iter()
+                        .map(|m| m.short_label())
+                        .collect();
+                    let cvd_idx = ColorVisionMode::ALL
+                        .iter()
+                        .position(|m| *m == cur.color_vision)
+                        .unwrap_or(0);
+                    let cvd_picker = widgets::segmented_control_controlled(
+                        &cvd_labels,
+                        Some(cvd_idx),
+                        clone!([sim_sig], move |idx| {
+                            let mode = ColorVisionMode::ALL
+                                .get(idx)
+                                .copied()
+                                .unwrap_or(ColorVisionMode::Normal);
+                            sim_sig.update(|s| s.color_vision = mode);
+                        }),
+                    )
                     .key("a11y-sim-popover-cvd")
                     .size(widgets::ControlSize::Small)
                     .full_width(true)
                     .build()
                     .key("a11y-sim-popover-cvd");
 
-                let sc_hint = actions_for_pop
-                    .shortcut(keybindings::VIEW_CYCLE_COLOR_VISION)
-                    .map(|sc| sc.display());
-                let mut cvd_header_items = vec![
-                    label("Color Vision")
-                        .caption()
-                        .weight(lumina::FontWeight::SemiBold)
+                    let sc_hint = actions_for_pop
+                        .shortcut(keybindings::VIEW_CYCLE_COLOR_VISION)
+                        .map(|sc| sc.display());
+                    let mut cvd_header_items = vec![
+                        label("Color Vision")
+                            .caption()
+                            .weight(lumina::FontWeight::SemiBold)
+                            .build()
+                            .with_style(|s| s.flex_grow(1.0)),
+                    ];
+                    if let Some(ref sc) = sc_hint {
+                        cvd_header_items
+                            .push(label(format!("{sc} to cycle")).caption().tertiary().build());
+                    }
+                    let cvd_header = lumina_ui::layout::hstack(cvd_header_items)
+                        .gap(Space::Sm)
                         .build()
-                        .with_style(|s| s.flex_grow(1.0)),
-                ];
-                if let Some(ref sc) = sc_hint {
-                    cvd_header_items
-                        .push(label(format!("{sc} to cycle")).caption().tertiary().build());
-                }
-                let cvd_header = lumina_ui::layout::hstack(cvd_header_items)
+                        .fill_width();
+
+                    let hc_toggle = widgets::checkbox(cur.high_contrast, "High Contrast")
+                        .build()
+                        .key("a11y-sim-popover-hc")
+                        .on_click(clone!([sim_sig], move || {
+                            sim_sig.update(|s| s.high_contrast = !s.high_contrast)
+                        }));
+
+                    let lt_toggle = widgets::checkbox(cur.large_text, "Large Text (200%)")
+                        .build()
+                        .key("a11y-sim-popover-lt")
+                        .on_click(clone!([sim_sig], move || {
+                            sim_sig.update(|s| s.large_text = !s.large_text)
+                        }));
+
+                    vstack(vec![
+                        header,
+                        cvd_header,
+                        cvd_picker,
+                        divider().build(),
+                        hc_toggle,
+                        lt_toggle,
+                    ])
                     .gap(Space::Sm)
                     .build()
-                    .fill_width();
-
-                let s_hc = sim_sig.clone();
-                let hc_toggle = widgets::checkbox(cur.high_contrast, "High Contrast")
-                    .build()
-                    .key("a11y-sim-popover-hc")
-                    .on_click(move || s_hc.update(|s| s.high_contrast = !s.high_contrast));
-
-                let s_lt = sim_sig.clone();
-                let lt_toggle = widgets::checkbox(cur.large_text, "Large Text (200%)")
-                    .build()
-                    .key("a11y-sim-popover-lt")
-                    .on_click(move || s_lt.update(|s| s.large_text = !s.large_text));
-
-                vstack(vec![
-                    header,
-                    cvd_header,
-                    cvd_picker,
-                    divider().build(),
-                    hc_toggle,
-                    lt_toggle,
-                ])
-                .gap(Space::Sm)
-                .build()
-                .with_style(move |s| s.width((284.0 * density).round()).padding(Space::Md))
-            })
+                    .with_style(move |s| s.width((284.0 * density).round()).padding(Space::Md))
+                }
+            ))
             .build();
 
         let base_tip = if sim_active {
@@ -1637,12 +1577,14 @@ impl Workspace {
         }
         let theme_select = widgets::select_with_state(&theme_names, &self.app_theme)
             .in_status_bar()
-            .on_change({
-                let project = self.project.clone();
-                let theme_state = self.app_theme.clone();
-                let undo = self.undo.clone();
-                let toasts = self.toasts.clone();
-                let ws_tpl = self.clone();
+            .on_change(clone!(
+                [
+                    self.project => project,
+                    self.app_theme => theme_state,
+                    self.undo => undo,
+                    self.toasts => toasts,
+                    self => ws_tpl,
+                ],
                 move |idx: usize, _label: &str| {
                     theme_state.set(Some(idx));
                     edit::commit(&project, &undo, &toasts, |p| {
@@ -1651,7 +1593,7 @@ impl Workspace {
                     let updated = project.get_untracked();
                     ws_tpl.record_project_template(&updated, ws_tpl.active_screen.get_untracked());
                 }
-            })
+            ))
             .build();
 
         let actions = &self.keyboard_directory.actions;
@@ -1665,10 +1607,7 @@ impl Workspace {
                     .padding_vh(Space::Px(1.0), Space::Px(4.0))
                     .corner_radius(Radius::Px(3.0))
                     .label(format!("Zoom {zoom_pct}% — click to fit"))
-                    .on_click({
-                        let canvas = self.canvas.clone();
-                        move || canvas.zoom_to_fit()
-                    })
+                    .on_click(clone!([self.canvas => canvas], move || canvas.zoom_to_fit()))
                     .build(),
             )
             .placement(OverlayAlignment::Top)
@@ -1689,7 +1628,6 @@ impl Workspace {
         {
             match self.build_runner.state.get() {
                 crate::ship::BuildState::Running { stage, .. } => {
-                    let ws_open = self.clone();
                     let (build_bg, build_fg) =
                         crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
                     let status_pill = interactive_surface(
@@ -1703,17 +1641,20 @@ impl Workspace {
                     .background(build_bg)
                     .corner_radius(Radius::Px(4.0))
                     .label("Open Distribute build progress")
-                    .on_click(move || ws_open.switch_mode(WorkspaceMode::Distribute))
+                    .on_click(clone!([self => ws], move || {
+                        ws.switch_mode(WorkspaceMode::Distribute)
+                    }))
                     .build();
 
-                    let runner_cancel = self.build_runner.clone();
                     let cancel_pill =
                         interactive_surface(label("Cancel").caption().color(tc.error).build())
                             .padding_vh(Space::Px(1.0), Space::Px(5.0))
                             .background(tc.error.with_alpha(0.12))
                             .corner_radius(Radius::Px(4.0))
                             .label("Cancel active build")
-                            .on_click(move || runner_cancel.cancel())
+                            .on_click(clone!([self.build_runner => runner], move || {
+                                runner.cancel()
+                            }))
                             .build();
 
                     center_items.push(
@@ -1738,7 +1679,6 @@ impl Workspace {
                 lc_status,
                 crate::live_connect::ConnectionStatus::Connected { .. }
             ) {
-                let lc = self.live_connect.clone();
                 let live_pill = interactive_surface(
                     label(format!("\u{25CF} Live \u{00B7} {}", lc_status.pill_label()))
                         .caption()
@@ -1750,7 +1690,9 @@ impl Workspace {
                 .background(tc.success.with_alpha(0.14))
                 .corner_radius(Radius::Px(4.0))
                 .label("Return to Live Connect")
-                .on_click(move || lc.view_active.set(true))
+                .on_click(clone!([self.live_connect => lc], move || {
+                    lc.view_active.set(true)
+                }))
                 .build();
                 center_items.push(live_pill);
             }
@@ -1760,7 +1702,6 @@ impl Workspace {
         {
             let sim = self.canvas.a11y_simulation.get();
             if sim.is_canvas_simulation_active() {
-                let sim_sig = self.canvas.a11y_simulation.clone();
                 let summary = sim.active_summary();
                 let (sim_bg, sim_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
                 right_items.push(
@@ -1779,9 +1720,9 @@ impl Workspace {
                             .background(sim_bg)
                             .corner_radius(Radius::Px(4.0))
                             .label("Reset canvas accessibility simulation")
-                            .on_click(move || {
+                            .on_click(clone!([self.canvas.a11y_simulation => sim_sig], move || {
                                 sim_sig.set(crate::a11y_audit::AccessibilitySimulation::default());
-                            })
+                            }))
                             .build(),
                         )
                         .build(),
@@ -1836,7 +1777,6 @@ impl Workspace {
                 &self.keyboard_directory.actions,
                 keybindings::VIEW_DESIGN_LINT,
             );
-            let lp_toggle = self.lint_panel.clone();
             right_items.push(
                 Tooltip::new(&lint_tip)
                     .key("sb-lint-tip")
@@ -1857,7 +1797,7 @@ impl Workspace {
                         .background(pill_bg)
                         .corner_radius(Radius::Px(4.0))
                         .label("Toggle Design Lint panel")
-                        .on_click(move || lp_toggle.toggle())
+                        .on_click(clone!([self.lint_panel => lp], move || lp.toggle()))
                         .build(),
                     )
                     .placement(OverlayAlignment::Top)
@@ -1883,7 +1823,6 @@ impl Workspace {
             } else {
                 "Preview Dark mode on canvas"
             };
-            let pole_sig = self.theme_view.active_pole.clone();
             let (app_bg, app_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
             Tooltip::new(tip_text)
                 .key("sb-appearance-tip")
@@ -1899,7 +1838,9 @@ impl Workspace {
                     .background(app_bg)
                     .corner_radius(Radius::Px(4.0))
                     .label(tip_text)
-                    .on_click(move || pole_sig.set(next_pole))
+                    .on_click(clone!([self.theme_view.active_pole => pole_sig], move || {
+                        pole_sig.set(next_pole)
+                    }))
                     .build(),
                 )
                 .placement(OverlayAlignment::Top)
@@ -1909,7 +1850,6 @@ impl Workspace {
                 lumina::ColorScheme::Dark => "Dark only",
                 lumina::ColorScheme::Light => "Light only",
             };
-            let ws_theme = self.clone();
             Tooltip::new("Open Theme workspace to configure app appearance")
                 .key("sb-appearance-tip")
                 .trigger(
@@ -1919,7 +1859,9 @@ impl Workspace {
                         .border(0.75, tc.border)
                         .corner_radius(Radius::Px(4.0))
                         .label("Open Theme workspace to configure app appearance")
-                        .on_click(move || ws_theme.switch_mode(WorkspaceMode::Theme))
+                        .on_click(clone!([self => ws], move || {
+                            ws.switch_mode(WorkspaceMode::Theme)
+                        }))
                         .build(),
                 )
                 .placement(OverlayAlignment::Top)
@@ -1964,10 +1906,7 @@ impl Workspace {
                         .padding_vh(Space::Px(1.0), Space::Px(5.0))
                         .corner_radius(Radius::Px(3.0))
                         .label("Artboard dimensions and size class — click to cycle size preset")
-                        .on_click({
-                            let canvas = self.canvas.clone();
-                            move || canvas.cycle_preset()
-                        })
+                        .on_click(clone!([self.canvas => canvas], move || canvas.cycle_preset()))
                         .build(),
                 )
                 .placement(OverlayAlignment::Top)
@@ -2039,7 +1978,6 @@ impl Workspace {
         if let Some(id) = selected_id {
             right_items.push(label(format!("Selected #{id}")).caption().build());
         }
-        let lc_disconnect = self.live_connect.clone();
         right_items.push(
             interactive_surface(
                 label("Disconnect")
@@ -2052,7 +1990,7 @@ impl Workspace {
             .background(tc.error.with_alpha(0.12))
             .corner_radius(Radius::Px(4.0))
             .label("Disconnect Live Connect")
-            .on_click(move || lc_disconnect.disconnect())
+            .on_click(clone!([self.live_connect => lc], move || lc.disconnect()))
             .build(),
         );
 

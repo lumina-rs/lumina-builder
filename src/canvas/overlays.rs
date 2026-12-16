@@ -6,6 +6,7 @@ use std::rc::Rc;
 use lumina::{
     AlignItems, Color, CursorStyle, EventResult, FontWeight, JustifyContent, Overflow,
     OverlayFocus, OverlayLayer, Rect, Signal, Style, Transition, View, ViewTransition, ViewTree,
+    clone,
 };
 use lumina_ui::Radius;
 use lumina_ui::layout::label;
@@ -681,9 +682,6 @@ pub(super) fn build_lint_overlay(
         let left = (rx + item.rect.width - pill_w * 0.6).max(2.0);
         let top = (ry - pill_h * 0.45).max(2.0);
 
-        let nid = item.node_id.clone();
-        let sel = selection.clone();
-        let cb = on_click_cb.clone();
         let a11y_label = format!(
             "{} design lint {} — click to inspect",
             item.count,
@@ -718,16 +716,19 @@ pub(super) fn build_lint_overlay(
                         .build()
                         .with_style(|s| s.pointer_events(false)),
                 )
-                .on_click_event(move |_| {
-                    sel.update(|s| {
-                        s.clear();
-                        s.insert(nid.clone());
-                    });
-                    if let Some(ref f) = cb {
-                        f(nid.clone());
+                .on_click_event(clone!(
+                    [item.node_id => nid, selection => sel, on_click_cb => cb],
+                    move |_| {
+                        sel.update(|s| {
+                            s.clear();
+                            s.insert(nid.clone());
+                        });
+                        if let Some(ref f) = cb {
+                            f(nid.clone());
+                        }
+                        EventResult::Consume
                     }
-                    EventResult::Consume
-                }),
+                )),
         );
     }
 

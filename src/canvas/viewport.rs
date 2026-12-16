@@ -7,7 +7,7 @@ use web_time::Instant;
 
 use lumina::{
     AlignItems, Color, CursorStyle, EventResult, FontWeight, GesturePhase, JustifyContent,
-    Overflow, Rect, Signal, Style, StyleOverride, View,
+    Overflow, Rect, Signal, Style, StyleOverride, View, clone,
 };
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label};
@@ -222,10 +222,6 @@ impl CanvasState {
             ))
         });
 
-        let prev_canvas = self.clone();
-        let next_canvas = self.clone();
-        let bt_canvas = self.clone();
-        let close_canvas = self.clone();
         let on_report = self.on_open_audit_report.clone().map(|cb| {
             let b: Box<dyn Fn() + 'static> = Box::new(move || cb());
             b
@@ -236,11 +232,14 @@ impl CanvasState {
                 selected_node_id: selected_node_id.as_deref(),
                 selected_announcement,
                 backtrack_count,
-                on_prev: Box::new(move || prev_canvas.step_focus_stop(true)),
-                on_next: Box::new(move || next_canvas.step_focus_stop(false)),
-                on_jump_backtrack: Some(Box::new(move || bt_canvas.jump_to_next_backtrack())),
+                on_prev: Box::new(clone!([self => c], move || c.step_focus_stop(true))),
+                on_next: Box::new(clone!([self => c], move || c.step_focus_stop(false))),
+                on_jump_backtrack: Some(Box::new(clone!(
+                    [self => c],
+                    move || c.jump_to_next_backtrack()
+                ))),
                 on_open_audit_report: on_report,
-                on_close: Box::new(move || close_canvas.set_focus_overlay(false)),
+                on_close: Box::new(clone!([self => c], move || c.set_focus_overlay(false))),
             },
             &*theme,
         ))
@@ -531,8 +530,6 @@ impl CanvasState {
 
         let make_seg =
             |key: String, text: String, is_active: bool, target_state: Option<String>| {
-                let canvas = self.clone();
-                let owner_id = owner_id.clone();
                 let bg = if is_active {
                     tc.primary
                 } else {
@@ -575,9 +572,9 @@ impl CanvasState {
                             })
                             .build(),
                     )
-                    .on_click(move || {
+                    .on_click(clone!([self => canvas, owner_id], move || {
                         canvas.set_node_state(&owner_id, target_state.as_deref());
-                    })
+                    }))
             };
 
         segments.push(make_seg(
@@ -661,15 +658,11 @@ impl CanvasState {
         let stable_menu_id = format!("canvas-ctx-menu-{}", self.ctx_visible.get_untracked() as u8);
         let stable_highlighted: Signal<Option<usize>> = Signal::new(None);
 
-        let ctx_content: Rc<dyn Fn() -> View> = {
-            let canvas = self.clone();
-            let close_signal = self.ctx_visible.clone();
-            let stable_id = stable_menu_id;
-            let stable_hl = stable_highlighted;
-            Rc::new(move || {
+        let ctx_content: Rc<dyn Fn() -> View> = Rc::new(clone!(
+            [self => canvas, self.ctx_visible => close_signal],
+            move || {
                 let target = canvas.ctx_target.get_untracked();
                 let has_clipboard = !canvas.clipboard.get_untracked().nodes.is_empty();
-                let c = canvas.clone();
 
                 let items: Vec<MenuEntry> = if let Some(ref nid) = target {
                     // Right-clicked on a node — full context menu
@@ -695,126 +688,88 @@ impl CanvasState {
                     };
                     let lock_label = if is_locked { "Unlock" } else { "Lock" };
                     let hide_label = if is_hidden { "Show" } else { "Hide" };
-                    let nid = nid.clone();
 
-                    let _ = c.actions.revision().get();
+                    let _ = canvas.actions.revision().get();
                     vec![
                         menu_item("Cut")
-                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_CUT))
-                            .action({
-                                let c = c.clone();
-                                move || c.cut_selected()
-                            })
+                            .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_CUT))
+                            .action(clone!([canvas => c], move || c.cut_selected()))
                             .into(),
                         menu_item("Copy")
-                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_COPY))
-                            .action({
-                                let c = c.clone();
-                                move || c.copy_selected()
-                            })
+                            .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_COPY))
+                            .action(clone!([canvas => c], move || c.copy_selected()))
                             .into(),
                         menu_item("Paste")
-                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_PASTE))
+                            .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_PASTE))
                             .disabled(!has_clipboard)
-                            .action({
-                                let c = c.clone();
-                                move || c.paste()
-                            })
+                            .action(clone!([canvas => c], move || c.paste()))
                             .into(),
                         menu_item("Duplicate")
-                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_DUPLICATE))
-                            .action({
-                                let c = c.clone();
-                                move || c.duplicate_selected()
-                            })
+                            .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_DUPLICATE))
+                            .action(clone!([canvas => c], move || c.duplicate_selected()))
                             .into(),
                         menu_item("Delete")
-                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_DELETE))
-                            .action({
-                                let c = c.clone();
-                                move || c.delete_selected()
-                            })
+                            .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_DELETE))
+                            .action(clone!([canvas => c], move || c.delete_selected()))
                             .into(),
                         menu_separator(),
                         menu_item("Wrap in VStack")
-                            .shortcut_opt(c.actions.shortcut(keybindings::CANVAS_WRAP))
-                            .action({
-                                let c = c.clone();
-                                move || c.wrap_selected_in(Widget::VStack { gap: Some(8.0) })
-                            })
+                            .shortcut_opt(canvas.actions.shortcut(keybindings::CANVAS_WRAP))
+                            .action(clone!([canvas => c], move || {
+                                c.wrap_selected_in(Widget::VStack { gap: Some(8.0) })
+                            }))
                             .into(),
                         menu_item("Wrap in HStack")
-                            .action({
-                                let c = c.clone();
-                                move || c.wrap_selected_in(Widget::HStack { gap: Some(8.0) })
-                            })
+                            .action(clone!([canvas => c], move || {
+                                c.wrap_selected_in(Widget::HStack { gap: Some(8.0) })
+                            }))
                             .into(),
                         menu_item("Wrap in ZStack")
-                            .action({
-                                let c = c.clone();
-                                move || c.wrap_selected_in(Widget::ZStack)
-                            })
+                            .action(clone!([canvas => c], move || {
+                                c.wrap_selected_in(Widget::ZStack)
+                            }))
                             .into(),
                         menu_item("Wrap in Panel")
-                            .action({
-                                let c = c.clone();
-                                move || c.wrap_selected_in(Widget::Panel { glass: None })
-                            })
+                            .action(clone!([canvas => c], move || {
+                                c.wrap_selected_in(Widget::Panel { glass: None })
+                            }))
                             .into(),
                         menu_item("Unwrap")
-                            .shortcut_opt(c.actions.shortcut(keybindings::CANVAS_UNWRAP))
+                            .shortcut_opt(canvas.actions.shortcut(keybindings::CANVAS_UNWRAP))
                             .disabled(!is_container)
-                            .action({
-                                let c = c.clone();
-                                move || c.unwrap_selected()
-                            })
+                            .action(clone!([canvas => c], move || c.unwrap_selected()))
                             .into(),
                         menu_item(repeater_label)
                             .disabled(!is_container)
-                            .action({
-                                let c = c.clone();
-                                let nid = nid.clone();
-                                move || c.toggle_repeater(&nid)
-                            })
+                            .action(clone!([canvas => c, nid], move || c.toggle_repeater(&nid)))
                             .into(),
                         menu_separator(),
                         menu_item(lock_label)
-                            .action({
-                                let c = c.clone();
-                                let nid = nid.clone();
-                                move || c.toggle_lock(&nid)
-                            })
+                            .action(clone!([canvas => c, nid], move || c.toggle_lock(&nid)))
                             .into(),
                         menu_item(hide_label)
-                            .action({
-                                let c = c.clone();
-                                let nid = nid.clone();
-                                move || c.toggle_hide(&nid)
-                            })
+                            .action(clone!([canvas => c, nid], move || c.toggle_hide(&nid)))
                             .into(),
                     ]
                 } else {
                     // Right-clicked on empty canvas — paste only
-                    let _ = c.actions.revision().get();
+                    let _ = canvas.actions.revision().get();
                     vec![
                         menu_item("Paste")
-                            .shortcut_opt(c.actions.shortcut(keybindings::EDIT_PASTE))
+                            .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_PASTE))
                             .disabled(!has_clipboard)
-                            .action({
-                                let c = c.clone();
-                                move || c.paste()
-                            })
+                            .action(clone!([canvas => c], move || c.paste()))
                             .into(),
                     ]
                 };
 
                 menu(items)
-                    .stable_id(stable_id.clone())
-                    .stable_highlighted(stable_hl.clone())
+                    .stable_id(stable_menu_id.clone())
+                    .stable_highlighted(stable_highlighted.clone())
                     .close_signal(&close_signal)
                     .build()
-            })
-        };
+            }
+        ));
 
         OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
             self.ctx_visible.clone(),
@@ -831,12 +786,8 @@ impl CanvasState {
         screen_height: f32,
     ) -> View {
         viewport
-            .on_scroll({
-                let zoom_sig = self.zoom.clone();
-                let pan_x = self.pan_x.clone();
-                let pan_y = self.pan_y.clone();
-                let cursor = self.cursor_local.clone();
-                let viewport = self.viewport_size.clone();
+            .on_scroll(clone!(
+                [self.zoom => zoom_sig, self.pan_x => pan_x, self.pan_y => pan_y, self.cursor_local => cursor, self.viewport_size => viewport],
                 move |event| {
                     if event.modifiers.meta || event.modifiers.ctrl {
                         let [cx, cy] = cursor.get_untracked();
@@ -867,13 +818,9 @@ impl CanvasState {
                     }
                     EventResult::Consume
                 }
-            })
-            .on_magnify({
-                let zoom_sig = self.zoom.clone();
-                let pan_x = self.pan_x.clone();
-                let pan_y = self.pan_y.clone();
-                let cursor = self.cursor_local.clone();
-                let viewport = self.viewport_size.clone();
+            ))
+            .on_magnify(clone!(
+                [self.zoom => zoom_sig, self.pan_x => pan_x, self.pan_y => pan_y, self.cursor_local => cursor, self.viewport_size => viewport],
                 move |event| {
                     let [cx, cy] = cursor.get_untracked();
                     let factor = 1.0 + event.delta;
@@ -893,14 +840,9 @@ impl CanvasState {
                     }
                     EventResult::Consume
                 }
-            })
-            .on_pointer_down({
-                let selection = self.selection.clone();
-                let marquee = self.marquee.clone();
-                let space_held = self.space_held.clone();
-                let tool_mode = self.tool_mode.clone();
-                let pan_dragging = self.pan_dragging.clone();
-                let pan_drag_last = self.pan_drag_last.clone();
+            ))
+            .on_pointer_down(clone!(
+                [self.selection => selection, self.marquee => marquee, self.space_held => space_held, self.tool_mode => tool_mode, self.pan_dragging => pan_dragging, self.pan_drag_last => pan_drag_last],
                 move |event| {
                     // Pan mode (Space held or Pan tool): start pan-drag
                     if space_held.get_untracked() || tool_mode.get_untracked() == ToolMode::Pan {
@@ -928,16 +870,9 @@ impl CanvasState {
                     // (widget clicks are consumed by widget wrappers first).
                     EventResult::ConsumeAndCapture
                 }
-            })
-            .on_pointer_move({
-                let marquee = self.marquee.clone();
-                let cursor = self.cursor_local.clone();
-                let viewport_size = self.viewport_size.clone();
-                let pan_dragging = self.pan_dragging.clone();
-                let pan_drag_last = self.pan_drag_last.clone();
-                let pan_x = self.pan_x.clone();
-                let pan_y = self.pan_y.clone();
-                let zoom_sig = self.zoom.clone();
+            ))
+            .on_pointer_move(clone!(
+                [self.marquee => marquee, self.cursor_local => cursor, self.viewport_size => viewport_size, self.pan_dragging => pan_dragging, self.pan_drag_last => pan_drag_last, self.pan_x => pan_x, self.pan_y => pan_y, self.zoom => zoom_sig],
                 move |event| {
                     // Track cursor for zoom-toward-pointer
                     cursor.set([event.local_x, event.local_y]);
@@ -977,15 +912,9 @@ impl CanvasState {
                     }
                     EventResult::Propagate
                 }
-            })
-            .on_pointer_up({
-                let marquee = self.marquee.clone();
-                let selection = self.selection.clone();
-                let project = self.project.clone();
-                let active_screen = self.active_screen.clone();
-                let active_states = self.active_states.clone();
-                let pan_dragging = self.pan_dragging.clone();
-                let last_node_bounds = self.last_node_bounds.clone();
+            ))
+            .on_pointer_up(clone!(
+                [self.marquee => marquee, self.selection => selection, self.project => project, self.active_screen => active_screen, self.active_states => active_states, self.pan_dragging => pan_dragging, self.last_node_bounds => last_node_bounds],
                 move |_event| {
                     // End pan-drag if active
                     if pan_dragging.get_untracked() {
@@ -1045,12 +974,9 @@ impl CanvasState {
                     }
                     EventResult::Propagate
                 }
-            })
-            .on_context_menu({
-                let selection = self.selection.clone();
-                let ctx_target = self.ctx_target.clone();
-                let ctx_visible = self.ctx_visible.clone();
-                let ctx_position = self.ctx_position.clone();
+            ))
+            .on_context_menu(clone!(
+                [self.selection => selection, self.ctx_target => ctx_target, self.ctx_visible => ctx_visible, self.ctx_position => ctx_position],
                 move |e| {
                     selection.update(|s| s.clear());
                     ctx_target.set(None);
@@ -1058,6 +984,6 @@ impl CanvasState {
                     ctx_visible.set(true);
                     EventResult::Consume
                 }
-            })
+            ))
     }
 }

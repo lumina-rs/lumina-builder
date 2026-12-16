@@ -1,6 +1,6 @@
 //! Reusable inspector field editors: text, numeric, enum, boolean, color, icon, string list, and table column editors.
 
-use lumina::{AlignItems, AlignItems as LuminaAlignItems, Color, EventResult, Style, View};
+use lumina::{AlignItems, AlignItems as LuminaAlignItems, Color, EventResult, Style, View, clone};
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier};
@@ -79,12 +79,11 @@ pub(super) fn icon_preview_row(ctx: NodeEditorCtx<'_>, icon_name: &str) -> View 
             .flex_fill(),
     );
     if let Some(ref open_cb) = ctx.doc.on_open_icon_browser {
-        let cb = open_cb.clone();
         row_children.push(
             button("Icons")
                 .variant(UiButtonVariant::Secondary)
                 .theme(ctx.theme)
-                .on_click(move || cb())
+                .on_click(clone!([open_cb => cb], move || cb()))
                 .build(),
         );
     }
@@ -130,12 +129,11 @@ pub(super) fn item_icons_editor(
 
     let mut header_children = vec![label(title).caption().build().flex_fill()];
     if let Some(ref open_cb) = ctx.doc.on_open_icon_browser {
-        let cb = open_cb.clone();
         header_children.push(
             button("Browse")
                 .variant(UiButtonVariant::Ghost)
                 .theme(ctx.theme)
-                .on_click(move || cb())
+                .on_click(clone!([open_cb => cb], move || cb()))
                 .build(),
         );
     }
@@ -175,15 +173,15 @@ pub(super) fn item_icons_editor(
                 ))
         };
         let handle = ctx.handle();
-        let setter_clone = setter.clone();
         let input = text_input(&state)
             .placeholder(format!("Icon for {item_label}"))
             .theme(ctx.theme)
-            .on_change(move |val| {
-                let s = setter_clone.clone();
+            .on_change(clone!([setter => setter_clone], move |val| {
                 let owned = val.to_string();
-                handle.update_node(move |n| s(&mut n.widget, idx, owned));
-            })
+                handle.update_node(clone!([setter_clone => s], move |n| {
+                    s(&mut n.widget, idx, owned)
+                }));
+            }))
             .build()
             .flex_fill();
 
@@ -443,12 +441,12 @@ pub(super) fn string_list_editor(
     let can_remove = items.len() > min_items;
     let items_owned: Vec<String> = items.to_vec();
 
+    let handle = ctx.handle();
     for (i, item) in items.iter().enumerate() {
         let state = ctx.text_state(&format!("__list_{cache_prefix}_{i}__"), item);
         let input = text_input(&state)
-            .on_change({
-                let handle = ctx.handle();
-                let snapshot = items_owned.clone();
+            .on_change(clone!(
+                [handle, items_owned => snapshot],
                 move |new_text: &str| {
                     let mut next = snapshot.clone();
                     if let Some(slot) = next.get_mut(i) {
@@ -456,15 +454,14 @@ pub(super) fn string_list_editor(
                     }
                     handle.update_node(move |node| updater(&mut node.widget, next));
                 }
-            })
+            ))
             .build()
             .flex_fill();
 
         let mut row_children = vec![input];
         if can_remove {
-            let remove = close_icon_btn("Remove option", ctx.theme).on_click_event({
-                let handle = ctx.handle();
-                let snapshot = items_owned.clone();
+            let remove = close_icon_btn("Remove option", ctx.theme).on_click_event(clone!(
+                [handle, items_owned => snapshot],
                 move |_| {
                     let mut next = snapshot.clone();
                     if i < next.len() {
@@ -473,7 +470,7 @@ pub(super) fn string_list_editor(
                     handle.update_node(move |node| updater(&mut node.widget, next));
                     EventResult::Consume
                 }
-            });
+            ));
             row_children.push(remove);
         }
 

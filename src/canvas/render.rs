@@ -8,6 +8,7 @@ use web_time::Instant;
 
 use lumina::{
     ColorScheme, Dimension, DragData, EventResult, Overflow, Signal, Style, StyleOverride, View,
+    clone,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{Rect, ViewTree};
@@ -357,10 +358,8 @@ impl CanvasState {
             .key(node_key)
             .style(wrapper_style)
             .child(widget_view)
-            .on_pointer_down({
-                let selection = self.selection.clone();
-                let active_artboard = self.active_artboard.clone();
-                let id = id.clone();
+            .on_pointer_down(clone!(
+                [self.selection => selection, self.active_artboard => active_artboard, id],
                 move |event| {
                     active_artboard.set(artboard_idx);
                     selection.update(|s| {
@@ -377,7 +376,7 @@ impl CanvasState {
                     });
                     EventResult::Consume
                 }
-            });
+            ));
         if !is_root {
             wrapper = wrapper
                 .hover_style(StyleOverride::new().outline(1.0, SELECTION_COLOR.with_alpha(0.45)));
@@ -418,26 +417,19 @@ impl CanvasState {
                     || data.get::<crate::assets::IconDragPayload>().is_some()
                     || data.get::<crate::assets::ImageDragPayload>().is_some()
             })
-            .on_drop({
-                let project = self.project.clone();
-                let active_screen = self.active_screen.clone();
-                let selection = self.selection.clone();
-                let undo = self.undo.clone();
-                let toasts = self.toasts.clone();
-                let assets = self.assets.clone();
-                #[cfg(not(target_arch = "wasm32"))]
-                let project_file = self.project_file.clone();
-                let container_id = id;
-                move |data, _x, _y| {
-                    if let Some(payload) = data.get::<CanvasDragPayload>() {
-                        let dragged_id = payload.node_id.clone();
-                        if dragged_id == container_id {
-                            return EventResult::Propagate;
-                        }
-                        let idx = active_screen.get_untracked();
-                        let target_id = container_id.clone();
-                        let sel_id = dragged_id.clone();
-                        let moved = edit::commit(&project, &undo, &toasts, move |proj| {
+            .on_drop(clone!([self => canvas], move |data, _x, _y| {
+                let container_id = &id;
+                if let Some(payload) = data.get::<CanvasDragPayload>() {
+                    let dragged_id = payload.node_id.clone();
+                    if dragged_id == *container_id {
+                        return EventResult::Propagate;
+                    }
+                    let idx = canvas.active_screen.get_untracked();
+                    let moved = edit::commit(
+                        &canvas.project,
+                        &canvas.undo,
+                        &canvas.toasts,
+                        clone!([dragged_id, container_id => target_id], move |proj| {
                             let Some(screen) = proj.screens.get_mut(idx) else {
                                 return;
                             };
@@ -474,127 +466,132 @@ impl CanvasState {
                             if let Some(target) = screen.root.find_node_mut(&target_id) {
                                 target.children.push(removed);
                             }
+                        }),
+                    );
+                    if moved {
+                        canvas.selection.update(|s| {
+                            s.clear();
+                            s.insert(dragged_id);
                         });
-                        if moved {
-                            selection.update(|s| {
-                                s.clear();
-                                s.insert(sel_id);
-                            });
-                        }
-                    } else if let Some(payload) = data.get::<PaletteDragPayload>() {
-                        let new_node = payload.to_node();
-                        let new_id = new_node.id.0.clone();
-                        let idx = active_screen.get_untracked();
-                        let target_id = container_id.clone();
-                        if edit::commit(&project, &undo, &toasts, move |proj| {
-                            if let Some(screen) = proj.screens.get_mut(idx)
-                                && let Some(target) = screen.root.find_node_mut(&target_id)
-                            {
-                                target.children.push(new_node);
-                            }
-                        }) {
-                            selection.update(|s| {
-                                s.clear();
-                                s.insert(new_id);
-                            });
-                        }
-                    } else if let Some(payload) = data.get::<crate::assets::IconDragPayload>() {
-                        let new_node = WidgetNode::new(Widget::Icon {
-                            name: payload.icon_name.clone(),
-                            size: Some(24.0),
-                            color: None,
-                        });
-                        let new_id = new_node.id.0.clone();
-                        let idx = active_screen.get_untracked();
-                        let target_id = container_id.clone();
-                        if edit::commit(&project, &undo, &toasts, move |proj| {
-                            if let Some(screen) = proj.screens.get_mut(idx)
-                                && let Some(target) = screen.root.find_node_mut(&target_id)
-                            {
-                                target.children.push(new_node);
-                            }
-                        }) {
-                            selection.update(|s| {
-                                s.clear();
-                                s.insert(new_id);
-                            });
-                        }
-                    } else if let Some(payload) = data.get::<crate::assets::ImageDragPayload>() {
-                        let alt = payload
-                            .source
-                            .rsplit(['/', '\\'])
-                            .next()
-                            .unwrap_or("Image")
-                            .split('.')
-                            .next()
-                            .unwrap_or("Image")
-                            .to_string();
-                        let idx = active_screen.get_untracked();
-                        let max_extent = project
-                            .get_untracked()
-                            .screens
-                            .get(idx)
-                            .map(|s| {
-                                (
-                                    (s.width - 48.0).clamp(120.0, 360.0),
-                                    (s.height - 48.0).clamp(120.0, 360.0),
-                                )
-                            })
-                            .unwrap_or((360.0, 360.0));
-                        #[cfg(not(target_arch = "wasm32"))]
-                        let img_dims = {
-                            let dir = project_file.as_ref().and_then(|pf| {
-                                pf.borrow()
-                                    .path
-                                    .as_deref()
-                                    .and_then(|p| p.parent())
-                                    .map(|p| p.to_path_buf())
-                            });
-                            match assets
-                                .borrow_mut()
-                                .load_image(&payload.source, dir.as_deref())
-                            {
-                                crate::assets::ImageAssetStatus::Loaded(l) => l.dimensions,
-                                _ => None,
-                            }
-                        };
-                        #[cfg(target_arch = "wasm32")]
-                        let img_dims = {
-                            let _ = &assets;
-                            None
-                        };
-                        let (init_w, init_h) =
-                            crate::assets::image_initial_dimensions(img_dims, max_extent);
-                        let new_node = WidgetNode::new(Widget::Image {
-                            source: payload.source.clone(),
-                            fit: Some(crate::description::ImageFit::Contain),
-                            alt,
-                            tint: None,
-                            corner_radius: None,
-                        })
-                        .with_style(NodeStyle {
-                            width: Some(crate::description::Dimension::Px(init_w)),
-                            height: Some(crate::description::Dimension::Px(init_h)),
-                            ..Default::default()
-                        });
-                        let new_id = new_node.id.0.clone();
-                        let target_id = container_id.clone();
-                        if edit::commit(&project, &undo, &toasts, move |proj| {
-                            if let Some(screen) = proj.screens.get_mut(idx)
-                                && let Some(target) = screen.root.find_node_mut(&target_id)
-                            {
-                                target.children.push(new_node);
-                            }
-                        }) {
-                            selection.update(|s| {
-                                s.clear();
-                                s.insert(new_id);
-                            });
-                        }
                     }
-                    EventResult::Consume
+                } else if let Some(payload) = data.get::<PaletteDragPayload>() {
+                    let new_node = payload.to_node();
+                    let new_id = new_node.id.0.clone();
+                    let idx = canvas.active_screen.get_untracked();
+                    if edit::commit(
+                        &canvas.project,
+                        &canvas.undo,
+                        &canvas.toasts,
+                        clone!([container_id => target_id], move |proj| {
+                            if let Some(screen) = proj.screens.get_mut(idx)
+                                && let Some(target) = screen.root.find_node_mut(&target_id)
+                            {
+                                target.children.push(new_node);
+                            }
+                        }),
+                    ) {
+                        canvas.selection.update(|s| {
+                            s.clear();
+                            s.insert(new_id);
+                        });
+                    }
+                } else if let Some(payload) = data.get::<crate::assets::IconDragPayload>() {
+                    let new_node = WidgetNode::new(Widget::Icon {
+                        name: payload.icon_name.clone(),
+                        size: Some(24.0),
+                        color: None,
+                    });
+                    let new_id = new_node.id.0.clone();
+                    let idx = canvas.active_screen.get_untracked();
+                    if edit::commit(
+                        &canvas.project,
+                        &canvas.undo,
+                        &canvas.toasts,
+                        clone!([container_id => target_id], move |proj| {
+                            if let Some(screen) = proj.screens.get_mut(idx)
+                                && let Some(target) = screen.root.find_node_mut(&target_id)
+                            {
+                                target.children.push(new_node);
+                            }
+                        }),
+                    ) {
+                        canvas.selection.update(|s| {
+                            s.clear();
+                            s.insert(new_id);
+                        });
+                    }
+                } else if let Some(payload) = data.get::<crate::assets::ImageDragPayload>() {
+                    let alt = payload
+                        .source
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .unwrap_or("Image")
+                        .split('.')
+                        .next()
+                        .unwrap_or("Image")
+                        .to_string();
+                    let idx = canvas.active_screen.get_untracked();
+                    let max_extent = canvas
+                        .project
+                        .get_untracked()
+                        .screens
+                        .get(idx)
+                        .map(|s| {
+                            (
+                                (s.width - 48.0).clamp(120.0, 360.0),
+                                (s.height - 48.0).clamp(120.0, 360.0),
+                            )
+                        })
+                        .unwrap_or((360.0, 360.0));
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let img_dims = {
+                        let dir = canvas.project_dir();
+                        match canvas
+                            .assets
+                            .borrow_mut()
+                            .load_image(&payload.source, dir.as_deref())
+                        {
+                            crate::assets::ImageAssetStatus::Loaded(l) => l.dimensions,
+                            _ => None,
+                        }
+                    };
+                    #[cfg(target_arch = "wasm32")]
+                    let img_dims = None;
+                    let (init_w, init_h) =
+                        crate::assets::image_initial_dimensions(img_dims, max_extent);
+                    let new_node = WidgetNode::new(Widget::Image {
+                        source: payload.source.clone(),
+                        fit: Some(crate::description::ImageFit::Contain),
+                        alt,
+                        tint: None,
+                        corner_radius: None,
+                    })
+                    .with_style(NodeStyle {
+                        width: Some(crate::description::Dimension::Px(init_w)),
+                        height: Some(crate::description::Dimension::Px(init_h)),
+                        ..Default::default()
+                    });
+                    let new_id = new_node.id.0.clone();
+                    if edit::commit(
+                        &canvas.project,
+                        &canvas.undo,
+                        &canvas.toasts,
+                        clone!([container_id => target_id], move |proj| {
+                            if let Some(screen) = proj.screens.get_mut(idx)
+                                && let Some(target) = screen.root.find_node_mut(&target_id)
+                            {
+                                target.children.push(new_node);
+                            }
+                        }),
+                    ) {
+                        canvas.selection.update(|s| {
+                            s.clear();
+                            s.insert(new_id);
+                        });
+                    }
                 }
-            })
+                EventResult::Consume
+            }))
             .highlight_style(drop_highlight)
             .build()
     }
@@ -607,37 +604,34 @@ impl CanvasState {
 
         drop_zone(wrapper)
             .accepts_fn(|data| data.get::<crate::assets::IconDragPayload>().is_some())
-            .on_drop({
-                let project = self.project.clone();
-                let active_screen = self.active_screen.clone();
-                let selection = self.selection.clone();
-                let undo = self.undo.clone();
-                let toasts = self.toasts.clone();
-                let target_id = id;
-                move |data, _x, _y| {
-                    let Some(payload) = data.get::<crate::assets::IconDragPayload>() else {
-                        return EventResult::Propagate;
-                    };
-                    let icon_name = payload.icon_name.clone();
-                    let idx = active_screen.get_untracked();
-                    let tid = target_id.clone();
-                    let assigned = edit::commit(&project, &undo, &toasts, move |proj| {
+            .on_drop(clone!([self => canvas], move |data, _x, _y| {
+                let Some(payload) = data.get::<crate::assets::IconDragPayload>() else {
+                    return EventResult::Propagate;
+                };
+                let idx = canvas.active_screen.get_untracked();
+                let assigned = edit::commit(
+                    &canvas.project,
+                    &canvas.undo,
+                    &canvas.toasts,
+                    clone!([payload.icon_name => icon_name, id => tid], move |proj| {
                         if let Some(screen) = proj.screens.get_mut(idx)
                             && let Some(node) = screen.root.find_node_mut(&tid)
                         {
                             crate::assets::assign_icon_to_widget(&mut node.widget, &icon_name);
                         }
+                    }),
+                );
+                if assigned {
+                    canvas.selection.update(|s| {
+                        s.clear();
+                        s.insert(id.clone());
                     });
-                    if assigned {
-                        selection.update(|s| {
-                            s.clear();
-                            s.insert(target_id.clone());
-                        });
-                        toasts.success(format!("Assigned icon \"{}\"", payload.icon_name));
-                    }
-                    EventResult::Consume
+                    canvas
+                        .toasts
+                        .success(format!("Assigned icon \"{}\"", payload.icon_name));
                 }
-            })
+                EventResult::Consume
+            }))
             .highlight_style(drop_highlight)
             .build()
     }
@@ -650,37 +644,32 @@ impl CanvasState {
 
         drop_zone(wrapper)
             .accepts_fn(|data| data.get::<crate::assets::ImageDragPayload>().is_some())
-            .on_drop({
-                let project = self.project.clone();
-                let active_screen = self.active_screen.clone();
-                let selection = self.selection.clone();
-                let undo = self.undo.clone();
-                let toasts = self.toasts.clone();
-                let target_id = id;
-                move |data, _x, _y| {
-                    let Some(payload) = data.get::<crate::assets::ImageDragPayload>() else {
-                        return EventResult::Propagate;
-                    };
-                    let new_source = payload.source.clone();
-                    let idx = active_screen.get_untracked();
-                    let tid = target_id.clone();
-                    let updated = edit::commit(&project, &undo, &toasts, move |proj| {
+            .on_drop(clone!([self => canvas], move |data, _x, _y| {
+                let Some(payload) = data.get::<crate::assets::ImageDragPayload>() else {
+                    return EventResult::Propagate;
+                };
+                let idx = canvas.active_screen.get_untracked();
+                let updated = edit::commit(
+                    &canvas.project,
+                    &canvas.undo,
+                    &canvas.toasts,
+                    clone!([payload.source => new_source, id => tid], move |proj| {
                         if let Some(screen) = proj.screens.get_mut(idx)
                             && let Some(node) = screen.root.find_node_mut(&tid)
                             && let Widget::Image { source, .. } = &mut node.widget
                         {
                             *source = new_source;
                         }
+                    }),
+                );
+                if updated {
+                    canvas.selection.update(|s| {
+                        s.clear();
+                        s.insert(id.clone());
                     });
-                    if updated {
-                        selection.update(|s| {
-                            s.clear();
-                            s.insert(target_id.clone());
-                        });
-                    }
-                    EventResult::Consume
                 }
-            })
+                EventResult::Consume
+            }))
             .highlight_style(drop_highlight)
             .build()
     }
@@ -690,11 +679,8 @@ impl CanvasState {
         // ── Context menu (right-click) ──────────────────────────────────
         // Each node writes to the shared context menu signals. The single
         // ContextMenuRegistration on the viewport builds items dynamically.
-        wrapper.on_context_menu({
-            let selection = self.selection.clone();
-            let ctx_target = self.ctx_target.clone();
-            let ctx_visible = self.ctx_visible.clone();
-            let ctx_position = self.ctx_position.clone();
+        wrapper.on_context_menu(clone!(
+            [self.selection => selection, self.ctx_target => ctx_target, self.ctx_visible => ctx_visible, self.ctx_position => ctx_position],
             move |e| {
                 // Select this node if not already in the selection
                 selection.update(|s| {
@@ -708,7 +694,7 @@ impl CanvasState {
                 ctx_visible.set(true);
                 EventResult::Consume
             }
-        })
+        ))
     }
 }
 

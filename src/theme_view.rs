@@ -11,7 +11,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use lumina::{Color, Signal, Style, View};
+use lumina::{Color, Signal, Style, View, clone};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
 use lumina_ui::widgets::{
     ColorSwatchState, MenuEntry, NumberInputState, ScrollController, SelectState, TextFieldState,
@@ -1201,10 +1201,9 @@ impl ThemeViewState {
     }
 
     fn build_context_menu_registration(&self) -> OverlayRegistration {
-        let content: Rc<dyn Fn() -> View> = {
-            let st = self.clone();
-            Rc::new(move || st.build_context_menu_content())
-        };
+        let content: Rc<dyn Fn() -> View> = Rc::new(clone!([self => st], move || {
+            st.build_context_menu_content()
+        }));
         OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
             self.ctx_visible.clone(),
             self.ctx_position.clone(),
@@ -1228,13 +1227,11 @@ impl ThemeViewState {
                 let overridden = doc.has_color_override(role);
                 let pal_ref = doc.color_palette_ref(role).map(str::to_string);
 
-                let copy_hex = hex.clone();
-                let copy_toasts = self.toasts.clone();
                 let mut entries: Vec<MenuEntry> = vec![
                     menu_item(format!("Copy Hex ({hex})"))
-                        .action(move || {
-                            copy_text_to_clipboard(&copy_hex, &copy_toasts, role.label());
-                        })
+                        .action(clone!([hex, self.toasts => toasts], move || {
+                            copy_text_to_clipboard(&hex, &toasts, role.label());
+                        }))
                         .into(),
                 ];
 
@@ -1243,39 +1240,34 @@ impl ThemeViewState {
                         .palette
                         .keys()
                         .map(|pal_name| {
-                            let st = self.clone();
-                            let key = pal_name.clone();
                             menu_item(format!("${pal_name}"))
                                 .checked(pal_ref.as_deref() == Some(pal_name.as_str()))
-                                .action(move || {
-                                    let k = key.clone();
-                                    st.edit_doc(|d, _| d.set_color_palette_ref(role, &k));
-                                })
+                                .action(clone!([self => st, pal_name => key], move || {
+                                    st.edit_doc(|d, _| d.set_color_palette_ref(role, &key));
+                                }))
                                 .into()
                         })
                         .collect();
                     if pal_ref.is_some() {
                         pal_entries.push(menu_separator());
-                        let st_unlink = self.clone();
                         pal_entries.push(
                             menu_item("Unlink (Keep Color)")
-                                .action(move || {
-                                    st_unlink.edit_doc(|d, _| d.set_color_override(role, color));
-                                })
+                                .action(clone!([self => st], move || {
+                                    st.edit_doc(|d, _| d.set_color_override(role, color));
+                                }))
                                 .into(),
                         );
                     }
                     entries.push(menu_item("Bind to Palette").submenu(pal_entries).into());
                 }
 
-                let st_reset = self.clone();
                 entries.push(menu_separator());
                 entries.push(
                     menu_item("Reset to Base")
                         .disabled(!overridden)
-                        .action(move || {
-                            st_reset.edit_doc(|d, _| d.clear_color_override(role));
-                        })
+                        .action(clone!([self => st], move || {
+                            st.edit_doc(|d, _| d.clear_color_override(role));
+                        }))
                         .into(),
                 );
                 entries
@@ -1284,15 +1276,12 @@ impl ThemeViewState {
                 let mut entries: Vec<MenuEntry> = Vec::new();
                 if is_custom {
                     let is_base = doc.base == slug;
-                    let st_base = self.clone();
-                    let slug_base = slug.clone();
                     entries.push(
                         menu_item("Use as Base Theme")
                             .disabled(is_base)
-                            .action(move || {
-                                let s = slug_base.clone();
-                                st_base.edit_doc(|d, _| d.base = s);
-                            })
+                            .action(clone!([self => st, slug], move || {
+                                st.edit_doc(|d, _| d.base = slug.clone());
+                            }))
                             .into(),
                     );
                     entries.push(menu_separator());
@@ -1301,43 +1290,39 @@ impl ThemeViewState {
                     let is_light_slot = target_app.as_ref() == Some(&project.app_theme);
                     let is_dark_slot =
                         target_app.as_ref() == Some(&project.effective_dark_app_theme());
-                    let st_light = self.clone();
-                    let st_dark = self.clone();
-                    let slug_light = slug.clone();
-                    let slug_dark = slug.clone();
                     entries.push(
                         menu_item("Use as Light Slot")
                             .disabled(is_light_slot)
-                            .action(move || {
-                                st_light.select_builtin_for_pole(&slug_light, ThemePole::Light)
-                            })
+                            .action(clone!([self => st, slug], move || {
+                                st.select_builtin_for_pole(&slug, ThemePole::Light)
+                            }))
                             .into(),
                     );
                     entries.push(
                         menu_item("Use as Dark Slot")
                             .disabled(is_dark_slot)
-                            .action(move || {
-                                st_dark.select_builtin_for_pole(&slug_dark, ThemePole::Dark)
-                            })
+                            .action(clone!([self => st, slug], move || {
+                                st.select_builtin_for_pole(&slug, ThemePole::Dark)
+                            }))
                             .into(),
                     );
                     entries.push(menu_separator());
                 }
 
-                let st_diff = self.clone();
-                let slug_diff = slug.clone();
                 entries.push(
                     menu_item("Compare in Split Diff")
-                        .action(move || st_diff.compare_in_split_diff(&slug_diff))
+                        .action(clone!([self => st, slug], move || {
+                            st.compare_in_split_diff(&slug)
+                        }))
                         .into(),
                 );
 
                 if !is_custom {
-                    let st_fork = self.clone();
-                    let slug_fork = slug;
                     entries.push(
                         menu_item("Fork to Custom Theme")
-                            .action(move || st_fork.fork_builtin_to_custom(&slug_fork))
+                            .action(clone!([self => st], move || {
+                                st.fork_builtin_to_custom(&slug)
+                            }))
                             .into(),
                     );
                 }
@@ -1347,32 +1332,23 @@ impl ThemeViewState {
                 if let Some(&color) = doc.palette.get(&name) {
                     let hex = format_color_hex(color);
                     let ref_text = format!("${name}");
-                    let copy_hex = hex.clone();
-                    let copy_ref = ref_text.clone();
-                    let toasts_hex = self.toasts.clone();
-                    let toasts_ref = self.toasts.clone();
-                    let label_hex = ref_text.clone();
-                    let label_ref = ref_text.clone();
-                    let st_del = self.clone();
-                    let del_name = name;
 
                     vec![
                         menu_item(format!("Copy Hex ({hex})"))
-                            .action(move || {
-                                copy_text_to_clipboard(&copy_hex, &toasts_hex, &label_hex);
-                            })
+                            .action(clone!([hex, self.toasts => toasts, ref_text], move || {
+                                copy_text_to_clipboard(&hex, &toasts, &ref_text);
+                            }))
                             .into(),
                         menu_item(format!("Copy Reference ({ref_text})"))
-                            .action(move || {
-                                copy_text_to_clipboard(&copy_ref, &toasts_ref, &label_ref);
-                            })
+                            .action(clone!([ref_text, self.toasts => toasts], move || {
+                                copy_text_to_clipboard(&ref_text, &toasts, &ref_text);
+                            }))
                             .into(),
                         menu_separator(),
                         menu_item("Delete")
-                            .action(move || {
-                                let k = del_name.clone();
-                                st_del.edit_doc(|d, _| d.remove_palette_entry(&k));
-                            })
+                            .action(clone!([self => st], move || {
+                                st.edit_doc(|d, _| d.remove_palette_entry(&name));
+                            }))
                             .into(),
                     ]
                 } else {
