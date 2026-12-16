@@ -35,8 +35,10 @@ use crate::keybindings;
 // Constants
 // =============================================================================
 
-/// Size of action icons (eye, lock) in tree rows.
+/// Visual size of action icons (eye, lock) in tree rows.
 const ACTION_ICON_SIZE: f32 = 14.0;
+/// Hit target size for row action buttons (WCAG 2.2 SC 2.5.8 24×24 minimum).
+const ACTION_HIT_SIZE: f32 = 24.0;
 
 // =============================================================================
 // Node Data
@@ -496,8 +498,20 @@ impl TreePanelState {
                     },
                 );
 
-                let eye_btn = eye_icon
-                    .with_style(|s| s.cursor(CursorStyle::Pointer))
+                let wrap_action = |glyph: View| {
+                    View::new()
+                        .style(
+                            Style::new()
+                                .width(ACTION_HIT_SIZE)
+                                .height(ACTION_HIT_SIZE)
+                                .center()
+                                .flex_shrink(0.0)
+                                .cursor(CursorStyle::Pointer),
+                        )
+                        .child(glyph.with_style(|s| s.pointer_events(false)))
+                };
+
+                let eye_btn = wrap_action(eye_icon)
                     .on_click_event(clone!([canvas, data.node_id => id], move |_| {
                         canvas.toggle_hide(&id);
                         EventResult::Consume
@@ -505,8 +519,7 @@ impl TreePanelState {
                     .role(Role::Button)
                     .label(if data.hidden { "Show" } else { "Hide" });
 
-                let lock_btn = lock_icon
-                    .with_style(|s| s.cursor(CursorStyle::Pointer))
+                let lock_btn = wrap_action(lock_icon)
                     .on_click_event(clone!([canvas, data.node_id => id], move |_| {
                         canvas.toggle_lock(&id);
                         EventResult::Consume
@@ -1484,14 +1497,44 @@ mod tests {
 
         let mut card_row = None;
         let mut card_toggle = None;
+        let mut action_buttons = Vec::new();
         tree.for_each_view(|v| {
             let a11y = v.a11y();
             if a11y.role == Role::TreeItem && a11y.label.as_deref() == Some("Card") {
                 card_row = Some(v.id());
             } else if a11y.role == Role::Button && a11y.label.as_deref() == Some("Collapse Card") {
                 card_toggle = Some(v.id());
+            } else if a11y.role == Role::Button
+                && matches!(
+                    a11y.label.as_deref(),
+                    Some("Hide" | "Show" | "Lock" | "Unlock")
+                )
+            {
+                action_buttons.push((a11y.label.clone().unwrap_or_default(), v.id()));
             }
         });
+
+        let card_toggle_id = card_toggle.expect("Collapse Card chevron");
+        let toggle_bounds = tree.get_bounds(card_toggle_id).expect("chevron bounds");
+        assert!(
+            toggle_bounds.width >= 24.0 && toggle_bounds.height >= 24.0,
+            "disclosure chevron must be at least 24x24px, got {}x{}",
+            toggle_bounds.width,
+            toggle_bounds.height
+        );
+        assert!(
+            !action_buttons.is_empty(),
+            "expected Hide/Lock action buttons on layer rows"
+        );
+        for (lbl, id) in action_buttons {
+            let b = tree.get_bounds(id).expect("action button bounds");
+            assert!(
+                b.width >= 24.0 && b.height >= 24.0,
+                "layer action button '{lbl}' must be at least 24x24px, got {}x{}",
+                b.width,
+                b.height
+            );
+        }
 
         let click = |tree: &mut ViewTree, id: lumina::ViewId| {
             let b = tree.get_bounds(id).expect("view bounds");
@@ -1514,7 +1557,7 @@ mod tests {
         );
 
         // Clicking its disclosure chevron closes it while preserving selection.
-        click(&mut tree, card_toggle.expect("Collapse Card chevron"));
+        click(&mut tree, card_toggle_id);
         assert!(
             !state.expanded.get_untracked().contains(&card_hash),
             "clicking the disclosure chevron must close the parent layer"
