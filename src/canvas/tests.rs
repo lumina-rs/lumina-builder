@@ -3228,3 +3228,28 @@ fn canvas_control_size_cascades_from_container_and_allows_child_override() {
         "expected small ({small_h}) < regular ({reg_h}) < large ({large_h})"
     );
 }
+
+#[test]
+fn default_pasteboard_darkens_in_linear_space_without_crushing_dark_themes() {
+    use super::viewport::resolve_pasteboard_color;
+    use crate::preferences::CanvasBackground;
+    use lumina_ui::theme::{FrostedTheme, GlassTheme, Theme};
+
+    let glass_bg = GlassTheme::new().colors().background;
+    let glass_pb = resolve_pasteboard_color(glass_bg, &CanvasBackground::ThemeDefault);
+    let [r, g, b, a] = glass_pb.to_rgba8();
+    assert_eq!(a, 255);
+    assert!(
+        r >= 8 && g >= 8 && b >= 11 && b > r,
+        "GlassTheme pasteboard should be a dark slate near #09090D, not double-gamma #010101: got ({r}, {g}, {b})"
+    );
+    assert!(
+        glass_pb.luminance() < glass_bg.luminance(),
+        "pasteboard should remain darker than the artboard background"
+    );
+
+    let light_bg = FrostedTheme::new().colors().background;
+    let light_pb = resolve_pasteboard_color(light_bg, &CanvasBackground::ThemeDefault);
+    assert!(light_pb.luminance() < light_bg.luminance());
+    assert!((light_pb.r - light_bg.r * 0.65).abs() < 1e-5);
+}

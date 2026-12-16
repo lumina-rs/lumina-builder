@@ -25,6 +25,18 @@ use super::artboard::{build_artboard, build_canvas_surface_units};
 use super::overlays::collect_selectable_ids;
 use super::{CanvasState, MarqueeState, SELECTION_COLOR, ToolMode, apply_zoom_at, clamp_pan};
 
+/// Resolves the canvas pasteboard color from the user's preference and the
+/// active artboard background, darkening the artboard in linear space so the
+/// screen frame stands out without double-gamma-crushing dark themes to black.
+pub(super) fn resolve_pasteboard_color(artboard_bg: Color, pref: &CanvasBackground) -> Color {
+    let default_pasteboard = artboard_bg.darken(0.35);
+    match pref {
+        CanvasBackground::ThemeDefault => default_pasteboard,
+        CanvasBackground::SystemWindow => ThemeContext::current_theme().colors().background,
+        CanvasBackground::Custom(hex) => parse_hex_color(hex).unwrap_or(default_pasteboard),
+    }
+}
+
 impl CanvasState {
     /// Builds the canvas view for the given design root inside a bounded artboard.
     pub fn build(
@@ -35,19 +47,7 @@ impl CanvasState {
         app_theme: &dyn Theme,
     ) -> View {
         let artboard_bg = app_theme.colors().background;
-
-        // Pasteboard: follows the user's Canvas Background preference, falling back
-        // to a darkened variant of the artboard background so the screen stands out.
-        let default_pasteboard = Color::srgb(
-            artboard_bg.r * 0.65,
-            artboard_bg.g * 0.65,
-            artboard_bg.b * 0.65,
-        );
-        let pasteboard = match self.canvas_background.get() {
-            CanvasBackground::ThemeDefault => default_pasteboard,
-            CanvasBackground::SystemWindow => ThemeContext::current_theme().colors().background,
-            CanvasBackground::Custom(hex) => parse_hex_color(&hex).unwrap_or(default_pasteboard),
-        };
+        let pasteboard = resolve_pasteboard_color(artboard_bg, &self.canvas_background.get());
 
         // Render the design tree with selection wrappers, using the app theme.
         // Kept out of `compose_viewport` so the viewport/context-menu frame is

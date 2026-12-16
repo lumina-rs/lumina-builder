@@ -16,11 +16,11 @@ use lumina_ui::theme::{Space, StyledText, TextTier, Theme, ThemeContext};
 use crate::description::{
     Artboard, DrawerEdgeKind, Project, ResponsiveSizeClass, Screen, ScreenPresentation, SheetDetent,
 };
-use crate::preferences::{CanvasBackground, parse_hex_color};
 
 #[cfg(feature = "profiler")]
 use super::RENDER_NODE_COUNT;
 use super::render::{RenderContext, render_screen_with_theme_at_class};
+use super::viewport::resolve_pasteboard_color;
 use super::widgets::render_shell_frame_around;
 use super::{
     ArtboardMoveDrag, ArtboardResizeDrag, ArtboardResizeKind, CanvasState, OverlayResizeDrag,
@@ -62,18 +62,7 @@ impl CanvasState {
 
         if screen.is_overlay() {
             let artboard_bg = app_theme.colors().background;
-            let default_pasteboard = Color::srgb(
-                artboard_bg.r * 0.65,
-                artboard_bg.g * 0.65,
-                artboard_bg.b * 0.65,
-            );
-            let pasteboard = match self.canvas_background.get() {
-                CanvasBackground::ThemeDefault => default_pasteboard,
-                CanvasBackground::SystemWindow => ThemeContext::current_theme().colors().background,
-                CanvasBackground::Custom(hex) => {
-                    parse_hex_color(&hex).unwrap_or(default_pasteboard)
-                }
-            };
+            let pasteboard = resolve_pasteboard_color(artboard_bg, &self.canvas_background.get());
             let size_class = proj.breakpoints.classify(screen.width);
             let overlay_content = self.render_subtree_for_artboard(
                 &screen.root,
@@ -109,16 +98,7 @@ impl CanvasState {
             .get()
             .min(artboards.len().saturating_sub(1));
         let artboard_bg = app_theme.colors().background;
-        let default_pasteboard = Color::srgb(
-            artboard_bg.r * 0.65,
-            artboard_bg.g * 0.65,
-            artboard_bg.b * 0.65,
-        );
-        let pasteboard = match self.canvas_background.get() {
-            CanvasBackground::ThemeDefault => default_pasteboard,
-            CanvasBackground::SystemWindow => ThemeContext::current_theme().colors().background,
-            CanvasBackground::Custom(hex) => parse_hex_color(&hex).unwrap_or(default_pasteboard),
-        };
+        let pasteboard = resolve_pasteboard_color(artboard_bg, &self.canvas_background.get());
         let multi = artboards.len() > 1;
         let layout = compute_artboard_layout(&artboards, proj.artboard_gap);
         let positions = layout.origins;
