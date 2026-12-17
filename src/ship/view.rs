@@ -2153,6 +2153,7 @@ fn platform_display_name(platform: Platform) -> &'static str {
         Platform::Linux => "Linux",
         Platform::Windows => "Windows",
         Platform::Web => "Web (WASM)",
+        _ => platform.as_str(),
     }
 }
 

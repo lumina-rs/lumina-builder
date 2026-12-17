@@ -401,6 +401,7 @@ impl BuildRunner {
                     kind: LogKind::Warning,
                 });
             }
+            _ => {}
         }
     }
 

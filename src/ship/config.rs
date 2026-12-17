@@ -9,8 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use cargo_ship::config::{
-    IconConfig, LinuxConfig, MacosConfig, PackageConfig, Platform, ShipConfig, WebConfig,
-    WindowsConfig,
+    LinuxConfig, MacosConfig, PackageConfig, Platform, ShipConfig, WebConfig, WindowsConfig,
 };
 
 use crate::assets::{ImageAssetStatus, parse_png_dimensions};
@@ -124,7 +123,7 @@ pub fn available_formats_for(platform: Platform) -> &'static [&'static str] {
         Platform::Macos => &["app", "dmg"],
         Platform::Linux => &["deb", "appimage", "pacman"],
         Platform::Windows => &["exe", "nsis"],
-        Platform::Web => &[],
+        _ => &[],
     }
 }
 
@@ -134,7 +133,7 @@ pub fn default_formats_for(platform: Platform) -> Vec<String> {
         Platform::Macos => vec!["app".into(), "dmg".into()],
         Platform::Linux => vec!["deb".into()],
         Platform::Windows => vec!["exe".into()],
-        Platform::Web => Vec::new(),
+        _ => Vec::new(),
     }
 }
 
@@ -305,6 +304,7 @@ pub fn icon_output_summary(platform: Platform) -> &'static str {
         Platform::Web => {
             "Generates PWA icons (192\u{00D7}192, 512\u{00D7}512) and 32\u{00D7}32 favicon."
         }
+        _ => "Generates platform application icons.",
     }
 }
 
@@ -366,72 +366,61 @@ pub fn build_ship_config(
 
     let formats = selected_formats(project, platform);
 
-    let macos = (platform == Platform::Macos).then(|| MacosConfig {
-        minimum_system_version: None,
-        signing_identity: non_empty(project.ship.macos_signing_identity.as_deref()),
-        entitlements: None,
-        category: None,
-        apple_id: non_empty(project.ship.macos_apple_id.as_deref()),
-        team_id: non_empty(project.ship.macos_team_id.as_deref()),
+    let macos = (platform == Platform::Macos).then(|| {
+        let mut cfg = MacosConfig::default();
+        cfg.signing_identity = non_empty(project.ship.macos_signing_identity.as_deref());
+        cfg.apple_id = non_empty(project.ship.macos_apple_id.as_deref());
+        cfg.team_id = non_empty(project.ship.macos_team_id.as_deref());
+        cfg
     });
 
-    let linux = (platform == Platform::Linux).then(|| LinuxConfig {
-        formats: formats.clone(),
-        dependencies: Vec::new(),
-        category: non_empty(project.ship.linux_category.as_deref())
-            .or_else(|| Some("Utility".into())),
-        desktop_entry: project.ship.linux_desktop_entry,
-        deb: None,
-        appimage: None,
-        pacman: None,
+    let linux = (platform == Platform::Linux).then(|| {
+        let mut cfg = LinuxConfig::default();
+        cfg.formats = formats.clone();
+        cfg.category =
+            non_empty(project.ship.linux_category.as_deref()).or_else(|| Some("Utility".into()));
+        cfg.desktop_entry = project.ship.linux_desktop_entry;
+        cfg
     });
 
-    let windows = (platform == Platform::Windows).then(|| WindowsConfig {
-        formats: formats.clone(),
-        certificate_thumbprint: non_empty(project.ship.windows_certificate_thumbprint.as_deref()),
-        timestamp_url: non_empty(project.ship.windows_timestamp_url.as_deref()),
-        digest_algorithm: Some("sha256".into()),
-        ..WindowsConfig::default()
+    let windows = (platform == Platform::Windows).then(|| {
+        let mut cfg = WindowsConfig::default();
+        cfg.formats = formats.clone();
+        cfg.certificate_thumbprint =
+            non_empty(project.ship.windows_certificate_thumbprint.as_deref());
+        cfg.timestamp_url = non_empty(project.ship.windows_timestamp_url.as_deref());
+        cfg.digest_algorithm = Some("sha256".into());
+        cfg
     });
 
-    let web = (platform == Platform::Web).then(|| WebConfig {
-        use_trunk: None,
-        optimize: project.ship.web_optimize,
-        display_mode: non_empty(project.ship.web_display_mode.as_deref())
-            .or_else(|| Some("standalone".into())),
-        theme_color: None,
-        service_worker: project.ship.web_service_worker,
+    let web = (platform == Platform::Web).then(|| {
+        let mut cfg = WebConfig::default();
+        cfg.optimize = project.ship.web_optimize;
+        cfg.display_mode = non_empty(project.ship.web_display_mode.as_deref())
+            .or_else(|| Some("standalone".into()));
+        cfg.service_worker = project.ship.web_service_worker;
+        cfg
     });
 
-    ShipConfig {
-        package: PackageConfig {
-            name: display_name,
-            binary_name: Some(binary_name),
-            version,
-            identifier: Some(identifier),
-            description,
-            authors,
-            license: None,
-            homepage: None,
-            universal_binary: project.ship.universal_binary,
-            formats,
-        },
-        build: Default::default(),
-        icons: IconConfig {
-            source: project
-                .ship
-                .icon
-                .as_deref()
-                .and_then(|raw| resolve_icon_path(raw, project_dir)),
-            ..IconConfig::default()
-        },
-        macos,
-        windows,
-        linux,
-        web,
-        assets: None,
-        hooks: Default::default(),
-    }
+    let mut package = PackageConfig::new(display_name, version);
+    package.binary_name = Some(binary_name);
+    package.identifier = Some(identifier);
+    package.description = description;
+    package.authors = authors;
+    package.universal_binary = project.ship.universal_binary;
+    package.formats = formats;
+
+    let mut config = ShipConfig::new(package);
+    config.icons.source = project
+        .ship
+        .icon
+        .as_deref()
+        .and_then(|raw| resolve_icon_path(raw, project_dir));
+    config.macos = macos;
+    config.windows = windows;
+    config.linux = linux;
+    config.web = web;
+    config
 }
 
 fn non_empty(raw: Option<&str>) -> Option<String> {
