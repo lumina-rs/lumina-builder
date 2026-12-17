@@ -602,11 +602,17 @@ pub(crate) fn compute_artboard_layout(artboards: &[Artboard], gap: f32) -> Artbo
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct BoundsSyncKey {
+struct DesignBoundsSyncKey {
     project_version: u64,
     screen_idx: usize,
     active_states_version: u64,
-    rebuild_counter: u64,
+    surface_build_epoch: u64,
+    surface_view_id: Option<lumina::ViewId>,
+    viewport_bits: [u32; 4],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NodeBoundsPoseKey {
     viewport_bits: [u32; 4],
     zoom_bits: u32,
     pan_x_bits: u32,
@@ -779,15 +785,24 @@ pub struct CanvasState {
     /// Last rendered design lint badge overlay snapshot.
     lint_overlay_cache: Rc<RefCell<Option<LintOverlaySnapshot>>>,
 
-    /// Cache key for skipping redundant per-frame `last_node_bounds` /
-    /// `last_design_bounds` tree walks when canvas geometry and project state
+    /// Cache key for skipping `last_design_bounds` tree walks when true layout
+    /// inputs (project, active screen, widget states, tree rebuild, viewport)
     /// are unchanged.
-    bounds_sync_key: Rc<RefCell<Option<BoundsSyncKey>>>,
+    design_bounds_sync_key: Rc<std::cell::Cell<Option<DesignBoundsSyncKey>>>,
+
+    /// Last viewport/pan/zoom pose applied to `last_node_bounds`.
+    node_bounds_pose_key: Rc<std::cell::Cell<Option<NodeBoundsPoseKey>>>,
 
     /// `(pan_x, pan_y, zoom)` baked into `"canvas-surface"` during the last
     /// canvas build so subsequent pan/zoom updates apply as a delta
     /// `NodeTransform` without rebuilding the artboard tree.
     baked_surface_pose: Rc<std::cell::Cell<(f32, f32, f32)>>,
+
+    /// Monotonic counter bumped each time `"canvas-surface"` is rebuilt so
+    /// unrelated partial updates (e.g. `"canvas_grid"`, `"sb_zoom_readout"`,
+    /// `"marquee-rect"`) that bump `tree.rebuild_counter()` never invalidate
+    /// `design_bounds_sync_key`.
+    surface_build_epoch: Rc<std::cell::Cell<u64>>,
 
     /// Cached per-screen Design Lint badge map keyed by
     /// `(project_version, active_screen, layout_bounds_revision)` so
@@ -888,8 +903,10 @@ impl CanvasState {
             layout_bounds_revision: Signal::new(0),
             lint_badges_visible: Signal::new(true),
             lint_overlay_cache: Rc::new(RefCell::new(None)),
-            bounds_sync_key: Rc::new(RefCell::new(None)),
+            design_bounds_sync_key: Rc::new(std::cell::Cell::new(None)),
+            node_bounds_pose_key: Rc::new(std::cell::Cell::new(None)),
             baked_surface_pose: Rc::new(std::cell::Cell::new((0.0, 0.0, 1.0))),
+            surface_build_epoch: Rc::new(std::cell::Cell::new(0)),
             lint_badges_cache: Rc::new(RefCell::new(None)),
             on_lint_badge_click: None,
             a11y_simulation: Signal::new(crate::a11y_audit::AccessibilitySimulation::default()),

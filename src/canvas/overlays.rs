@@ -17,9 +17,10 @@ use lumina_ui::widgets;
 use crate::description::{RepeaterBinding, ResponsiveSizeClass, WidgetNode};
 
 use super::{
-    BoundsSyncKey, CachedLintBadges, CanvasState, LINT_OVERLAY_KEY, LINT_OVERLAY_Z, LintBadgeItem,
-    LintOverlaySnapshot, SELECTION_BORDER_WIDTH, SELECTION_COLOR, SELECTION_OVERLAY_KEY,
-    SELECTION_OVERLAY_Z, SELECTION_PADDING, SelectionFrameItem, SelectionOverlaySnapshot,
+    CachedLintBadges, CanvasState, DesignBoundsSyncKey, LINT_OVERLAY_KEY, LINT_OVERLAY_Z,
+    LintBadgeItem, LintOverlaySnapshot, NodeBoundsPoseKey, SELECTION_BORDER_WIDTH, SELECTION_COLOR,
+    SELECTION_OVERLAY_KEY, SELECTION_OVERLAY_Z, SELECTION_PADDING, SelectionFrameItem,
+    SelectionOverlaySnapshot,
 };
 
 impl CanvasState {
@@ -61,11 +62,21 @@ impl CanvasState {
         let pan_y = self.pan_y.get_untracked();
 
         // Apply pan/zoom as a render-time delta NodeTransform relative to the
-        // pose baked into `"canvas-surface"` at build time so hit-testing,
-        // rendered bounds, and rendering track pan/zoom without rebuilding or
-        // re-laying out the canvas subtree.
-        let (base_pan_x, base_pan_y, base_zoom) = self.baked_surface_pose.get();
+        // actual laid-out origin and scale of `"canvas-surface"` so hit-testing,
+        // rendered bounds, and rendering track pan/zoom exactly without Taffy
+        // sub-pixel rounding drift or rebuilding the canvas subtree.
+        let surface_id = tree.find_view_by_key("canvas-surface");
+        let (baked_pan_x, baked_pan_y, base_zoom) = self.baked_surface_pose.get();
         let base_zoom = base_zoom.max(0.05);
+        let (base_pan_x, base_pan_y) = match (
+            tree.get_bounds(vp_id),
+            surface_id.and_then(|id| tree.get_bounds(id)),
+        ) {
+            (Some(vp_layout), Some(surf_layout)) => {
+                (surf_layout.x - vp_layout.x, surf_layout.y - vp_layout.y)
+            }
+            _ => (baked_pan_x, baked_pan_y),
+        };
         let surface_transform = lumina::NodeTransform {
             offset: (pan_x - base_pan_x, pan_y - base_pan_y),
             scale: zoom / base_zoom,
@@ -91,25 +102,30 @@ impl CanvasState {
                 tree.set_node_transform_by_key("canvas-grid-lines", grid_transform);
             }
         }
-        let sync_key = BoundsSyncKey {
+        let viewport_bits = [
+            viewport.x.to_bits(),
+            viewport.y.to_bits(),
+            viewport.width.to_bits(),
+            viewport.height.to_bits(),
+        ];
+        let design_sync_key = DesignBoundsSyncKey {
             project_version,
             screen_idx,
             active_states_version,
-            rebuild_counter: tree.rebuild_counter(),
-            viewport_bits: [
-                viewport.x.to_bits(),
-                viewport.y.to_bits(),
-                viewport.width.to_bits(),
-                viewport.height.to_bits(),
-            ],
+            surface_build_epoch: self.surface_build_epoch.get(),
+            surface_view_id: surface_id,
+            viewport_bits,
+        };
+        let pose_sync_key = NodeBoundsPoseKey {
+            viewport_bits,
             zoom_bits: zoom.to_bits(),
             pan_x_bits: pan_x.to_bits(),
             pan_y_bits: pan_y.to_bits(),
         };
 
-        // Cache viewport-local rendered bounds and unzoomed logical design bounds
-        // for all visible nodes on the active screen only when inputs changed.
-        if *self.bounds_sync_key.borrow() != Some(sync_key) {
+        // Re-walk the ViewTree for logical design bounds only when true design
+        // or viewport-layout inputs changed — never on pure pan or zoom frames.
+        if self.design_bounds_sync_key.get() != Some(design_sync_key) {
             let mut map = self.last_node_bounds.borrow_mut();
             let mut design_map = self.last_design_bounds.borrow_mut();
             let mut quantized = std::collections::HashMap::new();
@@ -156,7 +172,8 @@ impl CanvasState {
             });
             drop(map);
             drop(design_map);
-            *self.bounds_sync_key.borrow_mut() = Some(sync_key);
+            self.design_bounds_sync_key.set(Some(design_sync_key));
+            self.node_bounds_pose_key.set(Some(pose_sync_key));
             let mut prev_q = self.last_design_bounds_quantized.borrow_mut();
             if *prev_q != quantized {
                 *prev_q = quantized;
@@ -164,6 +181,28 @@ impl CanvasState {
                 self.layout_bounds_revision
                     .update(|r| *r = r.wrapping_add(1));
             }
+        } else if self.node_bounds_pose_key.get() != Some(pose_sync_key) {
+            let design_map = self.last_design_bounds.borrow();
+            let mut map = self.last_node_bounds.borrow_mut();
+            if map.len() != design_map.len() {
+                map.retain(|k, _| design_map.contains_key(k));
+            }
+            for (id, d) in design_map.iter() {
+                let local = Rect {
+                    x: d.x * zoom + pan_x,
+                    y: d.y * zoom + pan_y,
+                    width: d.width * zoom,
+                    height: d.height * zoom,
+                };
+                if let Some(slot) = map.get_mut(id) {
+                    *slot = local;
+                } else {
+                    map.insert(id.clone(), local);
+                }
+            }
+            drop(map);
+            drop(design_map);
+            self.node_bounds_pose_key.set(Some(pose_sync_key));
         }
 
         let ids: Vec<String> = self.selection.with_untracked(|sel| {

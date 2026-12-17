@@ -1857,3 +1857,160 @@ fn screens_panel_add_screen_and_overlay_buttons_share_row() {
         "+ Overlay must stay inside the left sidebar bounds: overlay={ob:?}"
     );
 }
+
+#[test]
+fn canvas_zoom_patches_only_zoom_readout_without_rebuilding_status_bar_or_root() {
+    use lumina::{Effect, ViewTree};
+    use std::cell::{Cell, RefCell};
+
+    let ws = test_workspace();
+    let root_runs = Rc::new(Cell::new(0usize));
+    let latest_root = Rc::new(RefCell::new(None));
+    let _root_effect = Effect::new({
+        let ws = ws.clone();
+        let root_runs = root_runs.clone();
+        let latest_root = latest_root.clone();
+        move || {
+            root_runs.set(root_runs.get() + 1);
+            *latest_root.borrow_mut() = Some(ws.build());
+        }
+    });
+    assert_eq!(root_runs.get(), 1);
+
+    let root = latest_root.borrow_mut().take().expect("initial root");
+    let mut tree = ViewTree::new(root).expect("workspace tree");
+    lumina_ui::sync_components(&tree);
+    tree.compute_layout(1280.0, 800.0).expect("layout");
+    ws.canvas.sync_selection_overlay(&mut tree);
+    let rev_before = ws.canvas.layout_bounds_revision.get_untracked();
+    assert!(rev_before >= 1);
+    // Drain the one-time initial `layout_bounds_revision` (`0 -> 1`) status-bar
+    // update so the workspace is in steady state before zooming.
+    let _ = lumina_ui::process_partial_updates(&mut tree, |k, e| {
+        panic!("unexpected initial settle patch failure for {k}: {e}");
+    });
+
+    // Mutate canvas zoom and pan: must patch only the 2 zoom-tracking leaves
+    // (`"sb_zoom_readout"` and `"canvas_grid"`), never waking `"status_bar"`
+    // (`evaluate_live()`), `"canvas"`, or the root `ws.build()` Effect, and
+    // must keep `layout_bounds_revision` constant even after those partial
+    // patches bump `tree.rebuild_counter()`.
+    ws.canvas.zoom.set(1.37);
+    ws.canvas.pan_x.set(-48.7);
+    assert_eq!(
+        root_runs.get(),
+        1,
+        "zoom must not wake root workspace build"
+    );
+
+    let patched = lumina_ui::process_partial_updates(&mut tree, |k, e| {
+        panic!("unexpected patch failure for {k}: {e}");
+    });
+    assert_eq!(
+        patched, 2,
+        "zoom change must patch only sb_zoom_readout and canvas_grid (got {patched} patched components)"
+    );
+
+    tree.compute_layout(1280.0, 800.0)
+        .expect("post-zoom layout");
+    ws.canvas.sync_selection_overlay(&mut tree);
+    assert_eq!(
+        ws.canvas.layout_bounds_revision.get_untracked(),
+        rev_before,
+        "partial zoom patches must not bust DesignBoundsSyncKey or bump layout_bounds_revision"
+    );
+    let post_sync_patched = lumina_ui::process_partial_updates(&mut tree, |k, e| {
+        panic!("unexpected post-sync patch failure for {k}: {e}");
+    });
+    assert_eq!(
+        post_sync_patched, 0,
+        "sync_selection_overlay during zoom must not wake status_bar or lint_panel"
+    );
+
+    let mut zoom_label = None;
+    tree.for_each_view(|v| {
+        if v.get_key() == Some("sb_zoom_readout") {
+            zoom_label = v.a11y().label.clone();
+        }
+    });
+    assert_eq!(
+        zoom_label.as_deref(),
+        Some("Zoom 137% — click to fit"),
+        "zoom readout label must reflect updated zoom percentage"
+    );
+}
+
+#[test]
+fn switch_mode_patches_workspace_mode_body_without_root_rebuild_and_preserves_layout() {
+    use lumina::{Effect, ViewTree};
+    use std::cell::{Cell, RefCell};
+
+    let ws = test_workspace();
+    let root_runs = Rc::new(Cell::new(0usize));
+    let latest_root = Rc::new(RefCell::new(None));
+    let _root_effect = Effect::new({
+        let ws = ws.clone();
+        let root_runs = root_runs.clone();
+        let latest_root = latest_root.clone();
+        move || {
+            root_runs.set(root_runs.get() + 1);
+            *latest_root.borrow_mut() = Some(ws.build());
+        }
+    });
+    assert_eq!(root_runs.get(), 1);
+
+    let root = latest_root.borrow_mut().take().expect("initial root");
+    let mut tree = ViewTree::new(root).expect("workspace tree");
+    lumina_ui::sync_components(&tree);
+    tree.compute_layout(1400.0, 900.0).expect("initial layout");
+
+    let transitions: &[(WorkspaceMode, &str)] = &[
+        (WorkspaceMode::Theme, "theme_view"),
+        (WorkspaceMode::Flow, "flow_view"),
+        (WorkspaceMode::Materials, "materials_view"),
+        (WorkspaceMode::Distribute, "distribute_view"),
+        (WorkspaceMode::Screens, "canvas"),
+    ];
+
+    for &(target_mode, expected_inner_key) in transitions {
+        ws.switch_mode(target_mode);
+        assert_eq!(
+            root_runs.get(),
+            1,
+            "switching to {target_mode:?} must not re-run the root Workspace::build Effect"
+        );
+
+        let patched = lumina_ui::process_partial_updates(&mut tree, |k, e| {
+            panic!("patch_subtree failed for {k} on switch to {target_mode:?}: {e}");
+        });
+        assert!(
+            patched >= 1,
+            "switching to {target_mode:?} must patch workspace_mode_body cleanly"
+        );
+
+        tree.compute_layout(1400.0, 900.0)
+            .expect("post-switch layout");
+
+        let body_id = tree
+            .find_view_by_key("workspace_mode_body")
+            .expect("workspace_mode_body present");
+        let body_bounds = tree
+            .get_bounds(body_id)
+            .expect("workspace_mode_body bounds");
+        assert!(
+            body_bounds.width >= 1300.0 && body_bounds.height >= 700.0,
+            "workspace_mode_body collapsed in {target_mode:?}: {body_bounds:?}"
+        );
+
+        let inner_id = tree
+            .find_view_by_key(expected_inner_key)
+            .unwrap_or_else(|| {
+                panic!("{expected_inner_key} key must stay intact in {target_mode:?}")
+            });
+        let inner_bounds = tree.get_bounds(inner_id).expect("inner mode view bounds");
+        assert!(
+            inner_bounds.width >= 400.0 && inner_bounds.height >= 500.0,
+            "{expected_inner_key} collapsed in {target_mode:?}: {inner_bounds:?}"
+        );
+    }
+}

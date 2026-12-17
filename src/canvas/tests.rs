@@ -3477,3 +3477,128 @@ fn pasteboard_grid_renders_when_enabled_and_hides_when_disabled() {
         "pasteboard grid lines must not mount when grid_visible is false"
     );
 }
+
+#[test]
+fn pan_and_zoom_keep_layout_bounds_revision_constant_and_track_node_bounds_algebraically() {
+    let canvas = test_canvas();
+    let btn_a = WidgetNode::new(Widget::Button {
+        text: "Confirm".into(),
+        variant: ButtonVariant::Primary,
+        icon: None,
+    })
+    .with_style(crate::description::NodeStyle {
+        width: Some(crate::description::Dimension::Px(145.0)),
+        height: Some(crate::description::Dimension::Px(36.0)),
+        ..Default::default()
+    });
+    let id_a = btn_a.id.0.clone();
+
+    let btn_b = WidgetNode::new(Widget::Button {
+        text: "Cancel".into(),
+        variant: ButtonVariant::Secondary,
+        icon: None,
+    })
+    .with_style(crate::description::NodeStyle {
+        width: Some(crate::description::Dimension::Px(113.0)),
+        height: Some(crate::description::Dimension::Px(32.0)),
+        ..Default::default()
+    });
+    let id_b = btn_b.id.0.clone();
+
+    canvas.project.update(|proj| {
+        proj.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(12.0) })
+            .with_child(btn_a)
+            .with_child(btn_b);
+    });
+    let root_id = canvas.project.get_untracked().screens[0].root.id.0.clone();
+
+    // Start from a non-trivial baked pose inside an offset parent container so
+    // viewport.x / viewport.y are also non-zero.
+    canvas.pan_x.set(32.5);
+    canvas.pan_y.set(18.25);
+    canvas.zoom.set(1.25);
+
+    let outer = View::new()
+        .style(Style::new().row().width(1000.0).height(700.0))
+        .children(vec![
+            View::new().style(Style::new().width(220.0).height(700.0).flex_shrink(0.0)),
+            canvas.build_active(),
+        ]);
+    let mut tree = ViewTree::new(outer).expect("tree");
+    tree.compute_layout(1000.0, 700.0).expect("layout");
+    canvas.sync_selection_overlay(&mut tree);
+
+    let initial_rev = canvas.layout_bounds_revision.get_untracked();
+    assert!(
+        initial_rev >= 1,
+        "initial sync must populate design bounds revision"
+    );
+    let initial_design = canvas.last_design_bounds.borrow().clone();
+    assert!(initial_design.contains_key(&root_id));
+    assert!(initial_design.contains_key(&id_a));
+    assert!(initial_design.contains_key(&id_b));
+
+    let vp_id = tree.find_view_by_key("canvas-viewport").expect("viewport");
+    let poses: &[(f32, f32, f32)] = &[
+        (0.0, 0.0, 1.0),
+        (-137.43, 89.17, 0.37),
+        (241.8, -63.9, 0.731),
+        (15.125, 42.875, 1.137),
+        (-58.6, -112.4, 1.89),
+        (310.25, 195.75, 2.63),
+        (-22.3, 14.9, 4.23),
+    ];
+
+    for &(px, py, z) in poses {
+        canvas.pan_x.set(px);
+        canvas.pan_y.set(py);
+        canvas.zoom.set(z);
+        canvas.sync_selection_overlay(&mut tree);
+
+        assert_eq!(
+            canvas.layout_bounds_revision.get_untracked(),
+            initial_rev,
+            "layout_bounds_revision must not bump during pan/zoom ({px}, {py}, {z})"
+        );
+        assert_eq!(
+            *canvas.last_design_bounds.borrow(),
+            initial_design,
+            "logical design bounds must stay invariant during pan/zoom"
+        );
+
+        let vp = tree
+            .get_rendered_bounds(vp_id)
+            .expect("viewport rendered bounds");
+        let node_bounds = canvas.last_node_bounds.borrow();
+        for (id, d) in &initial_design {
+            let view_id = tree
+                .find_view_by_key(&canvas_node_key(id))
+                .expect("canvas node view");
+            let rendered = tree
+                .get_rendered_bounds(view_id)
+                .expect("node rendered bounds");
+            let expected_local = Rect {
+                x: rendered.x - vp.x,
+                y: rendered.y - vp.y,
+                width: rendered.width,
+                height: rendered.height,
+            };
+            let actual_local = node_bounds.get(id).copied().expect("cached node bounds");
+
+            assert!(
+                (actual_local.x - (d.x * z + px)).abs() < 1e-3
+                    && (actual_local.y - (d.y * z + py)).abs() < 1e-3
+                    && (actual_local.width - d.width * z).abs() < 1e-3
+                    && (actual_local.height - d.height * z).abs() < 1e-3,
+                "algebraic identity failed for {id} at ({px}, {py}, {z}): actual={actual_local:?}, design={d:?}"
+            );
+            assert!(
+                (actual_local.x - expected_local.x).abs() < 1e-2
+                    && (actual_local.y - expected_local.y).abs() < 1e-2
+                    && (actual_local.width - expected_local.width).abs() < 1e-2
+                    && (actual_local.height - expected_local.height).abs() < 1e-2,
+                "cached node bounds drifted from rendered bounds for {id} at ({px}, {py}, {z}): actual={actual_local:?}, expected={expected_local:?}"
+            );
+        }
+    }
+}

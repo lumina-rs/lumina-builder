@@ -1648,7 +1648,6 @@ impl Workspace {
             return self.build_live_connect_status_bar(tc);
         }
 
-        let zoom_pct = (self.canvas.zoom.get() * 100.0) as u32;
         let sel_count = self.canvas.selection.get().len();
         let proj = self.project.get();
         let screen_name = proj
@@ -1713,20 +1712,36 @@ impl Workspace {
 
         let actions = &self.keyboard_directory.actions;
         let _ = actions.revision().get();
-        let zoom_tip =
-            keybindings::tooltip_with_shortcut("Zoom to fit", actions, keybindings::VIEW_ZOOM_FIT);
-        let zoom_readout = Tooltip::new(&zoom_tip)
-            .key("sb-zoom-tip")
-            .trigger(
-                interactive_surface(label(format!("{zoom_pct}%")).caption().build())
-                    .padding_vh(Space::Px(1.0), Space::Px(4.0))
-                    .corner_radius(Radius::Px(3.0))
-                    .label(format!("Zoom {zoom_pct}% — click to fit"))
-                    .on_click(clone!([self.canvas => canvas], move || canvas.zoom_to_fit()))
-                    .build(),
-            )
-            .placement(OverlayAlignment::Top)
-            .build();
+        let zoom_readout = component(
+            "sb_zoom_readout",
+            clone!(
+                [
+                    self.canvas => canvas,
+                    self.keyboard_directory.actions => actions,
+                ],
+                move || {
+                    let zoom_pct = (canvas.zoom.get() * 100.0) as u32;
+                    let _ = actions.revision().get();
+                    let zoom_tip = keybindings::tooltip_with_shortcut(
+                        "Zoom to fit",
+                        &actions,
+                        keybindings::VIEW_ZOOM_FIT,
+                    );
+                    Tooltip::new(&zoom_tip)
+                        .key("sb-zoom-tip")
+                        .trigger(
+                            interactive_surface(label(format!("{zoom_pct}%")).caption().build())
+                                .padding_vh(Space::Px(1.0), Space::Px(4.0))
+                                .corner_radius(Radius::Px(3.0))
+                                .label(format!("Zoom {zoom_pct}% — click to fit"))
+                                .on_click(clone!([canvas], move || canvas.zoom_to_fit()))
+                                .build(),
+                        )
+                        .placement(OverlayAlignment::Top)
+                        .build()
+                }
+            ),
+        );
 
         // File label uses accessible accent ink when dirty so the bullet glyph
         // reads as a state indicator with AA contrast on every theme.

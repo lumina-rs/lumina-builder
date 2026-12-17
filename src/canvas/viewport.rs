@@ -110,6 +110,8 @@ impl CanvasState {
         let pan_x = self.pan_x.get_untracked();
         let pan_y = self.pan_y.get_untracked();
         self.baked_surface_pose.set((pan_x, pan_y, zoom));
+        self.surface_build_epoch
+            .set(self.surface_build_epoch.get().wrapping_add(1));
 
         // Compose: artboard(s), marquee, zoom transform, scroll/pan, context menu
         #[cfg(feature = "profiler")]
