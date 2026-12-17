@@ -150,6 +150,7 @@ impl ThemeViewState {
                 .label(format!("Edit {lbl} pole"))
                 .on_click(clone!([self => st], move || {
                     st.active_pole.set(pole);
+                    st.sync_app_theme_idx();
                     st.refresh_chrome_preview();
                 }))
                 .build()

@@ -77,6 +77,9 @@ pub struct PreviewState {
     widget_state: StateStore,
     validation: ValidationState,
     dark_mode: Signal<bool>,
+    /// Shared with `ThemeViewState::active_pole` and `CanvasState::preview_pole`
+    /// so opening Live Preview starts on the same Light/Dark pole as the canvas.
+    preview_pole: Signal<crate::theme_editor::ThemePole>,
     toasts: ToastHost,
     overlay_stack: Signal<Vec<ActivePreviewOverlay>>,
     next_overlay_id: Rc<Cell<u64>>,
@@ -138,6 +141,7 @@ impl PreviewState {
             widget_state: StateStore::new(),
             validation: ValidationState::new(),
             dark_mode: Signal::new(false),
+            preview_pole: Signal::new(crate::theme_editor::ThemePole::Light),
             toasts: ToastHost::new(),
             overlay_stack: Signal::new(Vec::new()),
             next_overlay_id: Rc::new(Cell::new(1)),
@@ -168,6 +172,26 @@ impl PreviewState {
     pub fn with_actions(mut self, actions: lumina_ui::ActionRegistry) -> Self {
         self.actions = actions;
         self
+    }
+
+    /// Shares the workspace Light/Dark preview pole signal with Live Preview.
+    pub fn with_preview_pole(mut self, pole: Signal<crate::theme_editor::ThemePole>) -> Self {
+        self.preview_pole = pole;
+        self
+    }
+
+    /// Returns whether Live Preview is currently rendering its dark pole.
+    #[cfg(test)]
+    pub(crate) fn is_dark_mode(&self) -> bool {
+        self.dark_mode.get_untracked()
+    }
+
+    fn initial_dark_mode(&self, proj: &Project) -> bool {
+        if proj.is_adaptive() {
+            self.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark
+        } else {
+            proj.active_color_scheme() == ColorScheme::Dark
+        }
     }
 
     /// Connects Live Preview to the workspace's shared custom widget registry (§1.12).
@@ -372,8 +396,7 @@ impl PreviewState {
         self.widget_state.clear();
         self.validation.clear();
         self.reset_overlays();
-        self.dark_mode
-            .set(proj.active_color_scheme() == ColorScheme::Dark);
+        self.dark_mode.set(self.initial_dark_mode(&proj));
         let initial_viewport = proj
             .screens
             .get(idx)
@@ -427,8 +450,7 @@ impl PreviewState {
         self.widget_state.clear();
         self.validation.clear();
         self.reset_overlays();
-        self.dark_mode
-            .set(proj.active_color_scheme() == ColorScheme::Dark);
+        self.dark_mode.set(self.initial_dark_mode(&proj));
         let initial_viewport = proj
             .screens
             .get(source_idx)
@@ -849,11 +871,7 @@ impl PreviewState {
         let dark = self.dark_mode.get();
         let sim = self.simulation.get();
         let app_theme = resolve_simulated_theme(&proj, dark, &sim);
-        let app_scheme = if dark {
-            ColorScheme::Dark
-        } else {
-            ColorScheme::Light
-        };
+        let app_scheme = proj.color_scheme_for_preview(dark);
 
         // Observe nav stack for HUD breadcrumb; viewport size stays fixed for the
         // session rather than snapping to each destination screen's artboard size.
@@ -1100,11 +1118,7 @@ impl PreviewState {
                     let live_dark = preview_state.dark_mode.get();
                     let live_sim = preview_state.simulation.get();
                     let live_theme = resolve_simulated_theme(&live_proj, live_dark, &live_sim);
-                    let live_scheme = if live_dark {
-                        ColorScheme::Dark
-                    } else {
-                        ColorScheme::Light
-                    };
+                    let live_scheme = live_proj.color_scheme_for_preview(live_dark);
                     let Some(screen) = live_proj.screens.get(route_idx) else {
                         return View::new().style(
                             Style::new()
@@ -4725,6 +4739,59 @@ mod tests {
         assert!(
             picker_child_count >= 2,
             "real ColorPicker should have multiple interactive child controls, got {picker_child_count}"
+        );
+    }
+
+    #[test]
+    fn preview_respects_shared_preview_pole_on_open() {
+        use lumina::ViewTree;
+        use lumina_ui::theme::{EmberTheme, SolsticeTheme, Theme as _};
+
+        use crate::description::{AppTheme, AppearanceMode};
+        use crate::theme_editor::ThemePole;
+
+        let artboard_bg = |preview: &PreviewState| -> Color {
+            let tree = ViewTree::new(preview.build()).expect("preview tree");
+            let id = tree
+                .find_view_by_key("preview-artboard")
+                .expect("preview-artboard");
+            tree.get_style(id).expect("artboard style").background
+        };
+
+        // 1. Adaptive project with Ember in Dark slot, opened from Dark pole -> Ember.
+        let mut proj = crate::workspace::sample_project();
+        proj.dark_app_theme = Some(AppTheme::Ember);
+        let pole = Signal::new(ThemePole::Dark);
+        let preview = PreviewState::new(Signal::new(proj)).with_preview_pole(pole.clone());
+        preview.open_at(Some(0));
+        assert!(preview.is_dark_mode());
+        assert_eq!(artboard_bg(&preview), EmberTheme::new().colors().background);
+
+        // 2. Adaptive project with a dark theme placed in the Light slot, opened from
+        //    Light pole -> stays on Light pole (Ember) instead of jumping to Obsidian.
+        let mut legacy = crate::workspace::sample_project();
+        legacy.app_theme = AppTheme::Ember;
+        legacy.dark_app_theme = Some(AppTheme::Obsidian);
+        pole.set(ThemePole::Light);
+        let legacy_preview = PreviewState::new(Signal::new(legacy)).with_preview_pole(pole.clone());
+        legacy_preview.open_at(Some(0));
+        assert!(!legacy_preview.is_dark_mode());
+        assert_eq!(
+            artboard_bg(&legacy_preview),
+            EmberTheme::new().colors().background
+        );
+
+        // 3. Single-mode dark theme ignores Light pole and opens in Solstice.
+        let mut single = crate::workspace::sample_project();
+        single.appearance_mode = AppearanceMode::Single;
+        single.app_theme = AppTheme::Solstice;
+        pole.set(ThemePole::Light);
+        let single_preview = PreviewState::new(Signal::new(single)).with_preview_pole(pole);
+        single_preview.open_at(Some(0));
+        assert!(single_preview.is_dark_mode());
+        assert_eq!(
+            artboard_bg(&single_preview),
+            SolsticeTheme::new().colors().background
         );
     }
 }

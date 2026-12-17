@@ -21,7 +21,6 @@ use crate::canvas::{AlignAction, ToolMode};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::description::Project;
 use crate::description::{AppTheme, HighContrastMode};
-use crate::edit;
 use crate::icons::ToolbarIcons;
 use crate::keybindings;
 use crate::materials_view::WorkspaceMode;
@@ -1581,25 +1580,16 @@ impl Workspace {
         if let Some(ref lbl) = custom_label {
             theme_names.push(lbl.as_str());
         }
+        let active_pole = self.theme_view.active_pole.get();
+        let displayed_theme_idx = proj
+            .active_app_theme_for_pole(active_pole == crate::theme_editor::ThemePole::Dark)
+            .index();
+        self.app_theme.sync(Some(displayed_theme_idx));
         let theme_select = widgets::select_with_state(&theme_names, &self.app_theme)
             .in_status_bar()
-            .on_change(clone!(
-                [
-                    self.project => project,
-                    self.app_theme => theme_state,
-                    self.undo => undo,
-                    self.toasts => toasts,
-                    self => ws_tpl,
-                ],
-                move |idx: usize, _label: &str| {
-                    theme_state.set(Some(idx));
-                    edit::commit(&project, &undo, &toasts, |p| {
-                        p.app_theme = AppTheme::from_picker_index(idx, has_custom);
-                    });
-                    let updated = project.get_untracked();
-                    ws_tpl.record_project_template(&updated, ws_tpl.active_screen.get_untracked());
-                }
-            ))
+            .on_change(clone!([self => ws], move |idx: usize, _label: &str| {
+                ws.select_status_bar_theme(idx, has_custom);
+            }))
             .build();
 
         let actions = &self.keyboard_directory.actions;
@@ -1812,8 +1802,7 @@ impl Workspace {
         }
         // Appearance mode badge + Design canvas Light/Dark preview toggle.
         let appearance_pill = if proj.is_adaptive() {
-            let pole = self.theme_view.active_pole.get();
-            let is_dark = pole == crate::theme_editor::ThemePole::Dark;
+            let is_dark = active_pole == crate::theme_editor::ThemePole::Dark;
             let pill_text = if is_dark {
                 "Follow OS: Dark"
             } else {
@@ -1844,8 +1833,10 @@ impl Workspace {
                     .background(app_bg)
                     .corner_radius(Radius::Px(4.0))
                     .label(tip_text)
-                    .on_click(clone!([self.theme_view.active_pole => pole_sig], move || {
-                        pole_sig.set(next_pole)
+                    .on_click(clone!([self => ws], move || {
+                        ws.theme_view.active_pole.set(next_pole);
+                        ws.sync_app_theme_picker();
+                        ws.theme_view.refresh_chrome_preview();
                     }))
                     .build(),
                 )

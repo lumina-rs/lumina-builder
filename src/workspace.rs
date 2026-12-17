@@ -18,7 +18,7 @@ use lumina_ui::overlay::ToastLayerExt;
 use lumina_ui::widgets::{self, TextFieldState, ToastHost, split_view};
 
 use crate::canvas::CanvasState;
-use crate::description::{NavMode, NavTransitionKind, Project, Screen};
+use crate::description::{AppTheme, NavMode, NavTransitionKind, Project, Screen};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::description::{Widget, WidgetNode};
 use crate::edit;
@@ -554,6 +554,7 @@ impl Workspace {
             .with_preview_pole(theme_view.active_pole.clone())
             .with_highlighted_token(token_store.highlighted_token.clone());
         let inspector = inspector.with_preview_pole(theme_view.active_pole.clone());
+        let preview = preview.with_preview_pole(theme_view.active_pole.clone());
         let lint_panel = crate::lint_panel::LintPanelState::new(
             project.clone(),
             active_screen.clone(),
@@ -799,6 +800,65 @@ impl Workspace {
         }
     }
 
+    /// Syncs the status-bar theme picker index to the active pole's theme.
+    pub(super) fn sync_app_theme_picker(&self) {
+        let proj = self.project.get_untracked();
+        let dark_pole =
+            self.theme_view.active_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
+        let idx = proj.active_app_theme_for_pole(dark_pole).index();
+        self.app_theme.sync(Some(idx));
+    }
+
+    /// Applies a selection from the status-bar theme dropdown.
+    ///
+    /// In [`AppearanceMode::Adaptive`], built-in dark themes are written to
+    /// `dark_app_theme` (switching the active preview pole to Dark) and light
+    /// themes to `app_theme` (switching to Light) so picking a dark theme never
+    /// traps it in the Light slot behind the default dark companion.
+    pub(super) fn select_status_bar_theme(&self, idx: usize, has_custom: bool) {
+        let chosen = AppTheme::from_picker_index(idx, has_custom);
+        let proj = self.project.get_untracked();
+        if proj.is_adaptive() && chosen != AppTheme::Custom {
+            let is_dark_choice = chosen.color_scheme() == lumina::ColorScheme::Dark;
+            let target_pole = if is_dark_choice {
+                crate::theme_editor::ThemePole::Dark
+            } else {
+                crate::theme_editor::ThemePole::Light
+            };
+            let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+                if is_dark_choice {
+                    p.dark_app_theme = Some(chosen.clone());
+                    if p.app_theme == AppTheme::Custom {
+                        p.app_theme = chosen.default_light_companion();
+                    }
+                } else {
+                    p.app_theme = chosen.clone();
+                }
+            });
+            if committed {
+                self.theme_view.active_pole.set(target_pole);
+                self.sync_app_theme_picker();
+                self.theme_view.refresh_chrome_preview();
+                let updated = self.project.get_untracked();
+                self.record_project_template(&updated, self.active_screen.get_untracked());
+            } else {
+                self.sync_app_theme_picker();
+            }
+            return;
+        }
+        let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+            p.app_theme = chosen.clone();
+        });
+        if committed {
+            self.sync_app_theme_picker();
+            self.theme_view.refresh_chrome_preview();
+            let updated = self.project.get_untracked();
+            self.record_project_template(&updated, self.active_screen.get_untracked());
+        } else {
+            self.sync_app_theme_picker();
+        }
+    }
+
     /// Undoes the last action, restoring the previous project state.
     pub fn undo(&self) {
         let current = self.project.get_untracked();
@@ -811,9 +871,8 @@ impl Workspace {
         let restored = self.undo.borrow_mut().undo(current);
         if let Some(restored) = restored {
             let now_dirty = self.file.borrow().is_dirty(&restored);
-            let theme_idx = restored.app_theme.index();
             self.project.set(restored);
-            self.app_theme.set(Some(theme_idx));
+            self.sync_app_theme_picker();
             self.validate_selection();
             let new_dims = self
                 .project
@@ -844,9 +903,8 @@ impl Workspace {
         let restored = self.undo.borrow_mut().redo(current);
         if let Some(restored) = restored {
             let now_dirty = self.file.borrow().is_dirty(&restored);
-            let theme_idx = restored.app_theme.index();
             self.project.set(restored);
-            self.app_theme.set(Some(theme_idx));
+            self.sync_app_theme_picker();
             self.validate_selection();
             let new_dims = self
                 .project

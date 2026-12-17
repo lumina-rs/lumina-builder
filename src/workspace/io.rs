@@ -151,10 +151,11 @@ impl Workspace {
     /// design lands centered at 100% instead of inheriting whatever frame
     /// the previous project happened to be viewed at.
     pub(super) fn replace_project(&self, new_project: Project, new_file: ProjectFile) {
-        // Sync the app theme picker to whatever the new project specifies.
-        let theme_idx = new_project.app_theme.index();
         self.project.set(new_project);
-        self.app_theme.set(Some(theme_idx));
+        self.theme_view
+            .active_pole
+            .set(crate::theme_editor::ThemePole::Light);
+        self.sync_app_theme_picker();
         self.active_screen.set(0);
         self.canvas.selection.update(|s| s.clear());
         self.canvas.zoom_to_fit();

@@ -811,6 +811,18 @@ impl Project {
         }
     }
 
+    /// Returns the [`AppTheme`] displayed for `dark_pole`: in
+    /// [`AppearanceMode::Adaptive`] when `dark_pole` is true and the project
+    /// uses a built-in theme, returns [`effective_dark_app_theme`](Self::effective_dark_app_theme);
+    /// otherwise returns [`app_theme`](Self::app_theme).
+    pub fn active_app_theme_for_pole(&self, dark_pole: bool) -> AppTheme {
+        if self.is_adaptive() && dark_pole && self.app_theme != AppTheme::Custom {
+            self.effective_dark_app_theme()
+        } else {
+            self.app_theme.clone()
+        }
+    }
+
     /// Classifies a custom theme source string's background luminance as
     /// Light or Dark.
     pub fn classify_custom_source_scheme(

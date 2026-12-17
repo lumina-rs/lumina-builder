@@ -1691,3 +1691,81 @@ fn canvas_wraps_route_screen_in_dimmed_shell_frame_with_shell_badge() {
         "Responsive Layout should auto-expand so the Compact visibility control is immediately visible"
     );
 }
+
+#[test]
+fn taskflow_status_bar_ember_and_solstice_render_in_live_preview() {
+    use lumina::ViewTree;
+    use lumina_ui::theme::{AquaTheme, EmberTheme, ObsidianTheme, SolsticeTheme, Theme as _};
+
+    use crate::theme_editor::ThemePole;
+
+    let ws = test_workspace();
+    let artboard_bg = |ws: &Workspace| -> lumina::Color {
+        let tree = ViewTree::new(ws.preview.build()).expect("preview tree");
+        let id = tree
+            .find_view_by_key("preview-artboard")
+            .expect("preview-artboard");
+        tree.get_style(id).expect("artboard style").background
+    };
+
+    // Taskflow starts Adaptive (Frosted / Obsidian) on the Light pole.
+    // Picking Ember in the status bar must populate the Dark slot, switch to
+    // the Dark pole, and render Ember (not Obsidian) in Live Preview.
+    ws.select_status_bar_theme(AppTheme::Ember.index(), false);
+    {
+        let proj = ws.project.get_untracked();
+        assert_eq!(proj.app_theme, AppTheme::Frosted);
+        assert_eq!(proj.dark_app_theme, Some(AppTheme::Ember));
+        assert_eq!(ws.theme_view.active_pole.get_untracked(), ThemePole::Dark);
+        assert_eq!(ws.app_theme.get_untracked(), Some(AppTheme::Ember.index()));
+    }
+    ws.toggle_preview();
+    assert!(ws.preview.is_dark_mode());
+    assert_eq!(
+        artboard_bg(&ws),
+        EmberTheme::new().colors().background,
+        "Live Preview must render Ember rather than falling back to Obsidian"
+    );
+    assert_ne!(artboard_bg(&ws), ObsidianTheme::new().colors().background);
+    ws.toggle_preview();
+
+    // Switching to Solstice updates the Dark slot and renders Solstice in Live Preview.
+    ws.select_status_bar_theme(AppTheme::Solstice.index(), false);
+    assert_eq!(
+        ws.project.get_untracked().dark_app_theme,
+        Some(AppTheme::Solstice)
+    );
+    assert_eq!(
+        ws.app_theme.get_untracked(),
+        Some(AppTheme::Solstice.index())
+    );
+    ws.toggle_preview();
+    assert!(ws.preview.is_dark_mode());
+    assert_eq!(
+        artboard_bg(&ws),
+        SolsticeTheme::new().colors().background,
+        "Live Preview must render Solstice rather than falling back to Obsidian"
+    );
+    ws.toggle_preview();
+
+    // Undo while on the Dark pole restores Ember and keeps the status-bar picker synced.
+    ws.undo();
+    assert_eq!(
+        ws.project.get_untracked().dark_app_theme,
+        Some(AppTheme::Ember)
+    );
+    assert_eq!(ws.app_theme.get_untracked(), Some(AppTheme::Ember.index()));
+
+    // Picking a light theme switches back to the Light pole without clobbering the Dark slot.
+    ws.select_status_bar_theme(AppTheme::Aqua.index(), false);
+    {
+        let proj = ws.project.get_untracked();
+        assert_eq!(proj.app_theme, AppTheme::Aqua);
+        assert_eq!(proj.dark_app_theme, Some(AppTheme::Ember));
+        assert_eq!(ws.theme_view.active_pole.get_untracked(), ThemePole::Light);
+        assert_eq!(ws.app_theme.get_untracked(), Some(AppTheme::Aqua.index()));
+    }
+    ws.toggle_preview();
+    assert!(!ws.preview.is_dark_mode());
+    assert_eq!(artboard_bg(&ws), AquaTheme::new().colors().background);
+}

@@ -294,6 +294,7 @@ impl ThemeViewState {
         let proj = self.project.get_untracked();
         if proj.is_adaptive() {
             self.active_pole.set(pole);
+            self.sync_app_theme_idx();
         }
         if layer == ThemeLayer::HighContrast
             && proj.high_contrast_mode == HighContrastMode::Custom
@@ -514,7 +515,6 @@ impl ThemeViewState {
                         .high_contrast_theme
                         .clone()
                         .and_then(|hc| ensure_hc_adaptive_pair(hc, None).ok());
-                    let light_idx = light_theme.index();
                     let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
                         p.app_theme = light_theme;
                         p.dark_app_theme = Some(dark_theme);
@@ -524,8 +524,8 @@ impl ThemeViewState {
                         }
                     });
                     if committed {
-                        self.app_theme_idx.set(Some(light_idx));
                         self.active_pole.set(next_pole);
+                        self.sync_app_theme_idx();
                         self.refresh_chrome_preview();
                         self.toasts.success("Enabled Follow OS (Light + Dark)");
                     }
@@ -618,7 +618,14 @@ impl ThemeViewState {
         }
     }
 
-    fn refresh_chrome_preview(&self) {
+    pub(crate) fn sync_app_theme_idx(&self) {
+        let proj = self.project.get_untracked();
+        let dark_pole = self.active_pole.get_untracked() == ThemePole::Dark;
+        let idx = proj.active_app_theme_for_pole(dark_pole).index();
+        self.app_theme_idx.set(Some(idx));
+    }
+
+    pub(crate) fn refresh_chrome_preview(&self) {
         if !self.preview_on_builder.get_untracked() {
             return;
         }
@@ -859,8 +866,7 @@ impl ThemeViewState {
                 }
             });
             if committed {
-                let idx = self.project.get_untracked().app_theme.index();
-                self.app_theme_idx.set(Some(idx));
+                self.sync_app_theme_idx();
                 self.refresh_chrome_preview();
             }
             return;
@@ -869,7 +875,7 @@ impl ThemeViewState {
             p.app_theme = app_theme.clone();
         });
         if committed {
-            self.app_theme_idx.set(Some(app_theme.index()));
+            self.sync_app_theme_idx();
             self.refresh_chrome_preview();
         }
     }
@@ -892,9 +898,8 @@ impl ThemeViewState {
             }
         });
         if committed {
-            let idx = self.project.get_untracked().app_theme.index();
-            self.app_theme_idx.set(Some(idx));
             self.active_pole.set(pole);
+            self.sync_app_theme_idx();
             self.refresh_chrome_preview();
         }
     }
