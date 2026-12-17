@@ -548,6 +548,10 @@ impl Workspace {
                             c.fit_active_artboard_to_content()
                         }))
                         .into(),
+                    menu_separator(),
+                    menu_item("Reset Panel Layout")
+                        .action(clone!([self => ws], move || ws.reset_panel_layout()))
+                        .into(),
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
                 {

@@ -177,8 +177,22 @@ pub struct DistributeViewState {
     ctx_target: Signal<Option<DistributeCtxTarget>>,
     #[cfg(not(target_arch = "wasm32"))]
     default_bundle_prefix: Option<Rc<dyn Fn() -> String>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    default_ship_fields: Option<Rc<dyn Fn() -> DistributeSigningDefaults>>,
     #[cfg(target_arch = "wasm32")]
     _wasm: (),
+}
+
+/// User-level defaults from Preferences → Developer seeded into empty Distribute
+/// signing/author fields for new projects.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Default)]
+pub struct DistributeSigningDefaults {
+    pub author: String,
+    pub macos_signing_identity: String,
+    pub macos_apple_id: String,
+    pub macos_team_id: String,
+    pub windows_timestamp_url: String,
 }
 
 impl DistributeViewState {
@@ -227,6 +241,7 @@ impl DistributeViewState {
             ctx_position: Signal::new((0.0, 0.0)),
             ctx_target: Signal::new(None),
             default_bundle_prefix: None,
+            default_ship_fields: None,
         };
         state.sync_fields_from_project(None);
         state
@@ -236,6 +251,17 @@ impl DistributeViewState {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_bundle_prefix(mut self, f: impl Fn() -> String + 'static) -> Self {
         self.default_bundle_prefix = Some(Rc::new(f));
+        self.sync_fields_from_project(None);
+        self
+    }
+
+    /// Connects Distribute to user-level author & code-signing defaults from Preferences.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_signing_defaults(
+        mut self,
+        f: impl Fn() -> DistributeSigningDefaults + 'static,
+    ) -> Self {
+        self.default_ship_fields = Some(Rc::new(f));
         self.sync_fields_from_project(None);
         self
     }
@@ -415,22 +441,52 @@ impl DistributeViewState {
             }
         });
         self.bundle_id.sync(&id);
+        let defaults = self
+            .default_ship_fields
+            .as_ref()
+            .map(|f| f())
+            .unwrap_or_default();
         self.app_description.sync(&proj.metadata.description);
-        self.app_authors.sync(&proj.metadata.authors.join(", "));
-        self.macos_signing_identity
-            .sync(proj.ship.macos_signing_identity.as_deref().unwrap_or(""));
-        self.macos_apple_id
-            .sync(proj.ship.macos_apple_id.as_deref().unwrap_or(""));
-        self.macos_team_id
-            .sync(proj.ship.macos_team_id.as_deref().unwrap_or(""));
+        let authors_str = if proj.metadata.authors.is_empty() {
+            defaults.author
+        } else {
+            proj.metadata.authors.join(", ")
+        };
+        self.app_authors.sync(&authors_str);
+        self.macos_signing_identity.sync(
+            proj.ship
+                .macos_signing_identity
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(defaults.macos_signing_identity.as_str()),
+        );
+        self.macos_apple_id.sync(
+            proj.ship
+                .macos_apple_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(defaults.macos_apple_id.as_str()),
+        );
+        self.macos_team_id.sync(
+            proj.ship
+                .macos_team_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(defaults.macos_team_id.as_str()),
+        );
         self.windows_thumbprint.sync(
             proj.ship
                 .windows_certificate_thumbprint
                 .as_deref()
                 .unwrap_or(""),
         );
-        self.windows_timestamp_url
-            .sync(proj.ship.windows_timestamp_url.as_deref().unwrap_or(""));
+        self.windows_timestamp_url.sync(
+            proj.ship
+                .windows_timestamp_url
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(defaults.windows_timestamp_url.as_str()),
+        );
         self.universal_toggle.set(proj.ship.universal_binary);
         self.linux_desktop_toggle.set(proj.ship.linux_desktop_entry);
         self.web_optimize_toggle.set(proj.ship.web_optimize);

@@ -51,6 +51,8 @@ web-time = "1.1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Platform directories for preferences
 dirs = "6"
+# Safe local timezone offset for Version History / Recovery timestamps
+time = { version = "0.3", features = ["local-offset"] }
 # Native build & distribution pipeline
 cargo-ship = { package = "cargo-ship-cli", version = "0.1", path = "../cargo-ship", default-features = false }
 # Wire protocol types and WebSocket client for Live Connect (§5)
@@ -63,6 +65,7 @@ lumina-devtools = { version = "0.1", path = "../lumina-devtools", features = ["w
 
 # Web-only dependencies
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Window", "Storage", "EventTarget"] }

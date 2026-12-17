@@ -384,25 +384,53 @@ impl ThemeViewState {
 
             let mut action_btns: Vec<View> = vec![fmt_btn];
             if override_count > 0 {
-                action_btns.push(
-                    widgets::button("Reset")
-                        .variant(ButtonVariant::Secondary)
-                        .on_click(clone!([self => st], move || st.reset_overrides()))
-                        .build(),
-                );
+                if self.reset_armed.get() {
+                    action_btns.push(
+                        widgets::button("Confirm Reset")
+                            .variant(ButtonVariant::Danger)
+                            .on_click(clone!([self => st], move || {
+                                st.reset_armed.set(false);
+                                st.reset_overrides();
+                            }))
+                            .build(),
+                    );
+                    action_btns.push(
+                        widgets::button("Cancel")
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(clone!([self.reset_armed => armed], move || {
+                                armed.set(false);
+                            }))
+                            .build(),
+                    );
+                } else {
+                    action_btns.push(
+                        Tooltip::new("Reset all custom theme overrides back to the base theme")
+                            .key("theme-reset-overrides-tip")
+                            .placement(OverlayAlignment::Bottom)
+                            .trigger(
+                                widgets::button("Reset")
+                                    .variant(ButtonVariant::Secondary)
+                                    .on_click(clone!([self.reset_armed => armed], move || {
+                                        armed.set(true);
+                                    }))
+                                    .build(),
+                            )
+                            .build(),
+                    );
+                }
             }
             active_rows.push(hstack(action_btns).gap(Space::Xs).build());
         } else {
             active_rows.push(label(&doc.name).body().weight(FontWeight::SemiBold).build());
             active_rows.push(
-                label("Editing any control forks this base into your project.")
+                label("Editing any control copies this theme into your project.")
                     .caption()
                     .build(),
             );
             let fork_label = if project.custom_theme.is_some() {
                 "Switch to Custom Theme"
             } else {
-                "Fork to Custom Theme"
+                "Customize in Project"
             };
             active_rows.push(
                 widgets::button(fork_label)

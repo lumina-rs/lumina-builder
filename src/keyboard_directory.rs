@@ -18,10 +18,10 @@ use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration, Tooltip};
 use lumina_ui::theme::{Space, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{
-    AlertVariant, ButtonVariant, ControlSize, alert, button, dialog_shell, menu, menu_item,
-    scroll_view, with_control_size,
+    AlertVariant, ButtonVariant, ControlSize, alert, button, dialog_shell, icon_button, menu,
+    menu_item, scroll_view, text_input, with_control_size,
 };
-use lumina_ui::{ActionBinding, ActionId, ActionRegistry, Radius, ScrollState};
+use lumina_ui::{ActionBinding, ActionId, ActionRegistry, Radius, ScrollState, TextFieldState};
 
 use crate::keybindings::{self, BindingConflict};
 use crate::shortcuts;
@@ -60,6 +60,8 @@ pub struct KeyboardDirectoryState {
     pub capturing: Signal<Option<ActionId>>,
     /// Inline collision / error / notice banner state.
     pub feedback: Signal<Option<CaptureFeedback>>,
+    /// Live search/filter query for quickly finding shortcuts.
+    pub search: TextFieldState,
     /// Right-click context menu state on a shortcut badge.
     ctx_visible: Signal<bool>,
     ctx_position: Signal<(f32, f32)>,
@@ -78,6 +80,7 @@ impl KeyboardDirectoryState {
             actions,
             capturing: Signal::new(None),
             feedback: Signal::new(None),
+            search: TextFieldState::new(""),
             ctx_visible: Signal::new(false),
             ctx_position: Signal::new((0.0, 0.0)),
             ctx_target: Signal::new(None),
@@ -89,6 +92,8 @@ impl KeyboardDirectoryState {
         self.scroll.set(ScrollState::new());
         self.capturing.set(None);
         self.feedback.set(None);
+        self.search.set("");
+        self.search.focused_signal().set(true);
         self.ctx_visible.set(false);
         self.visible.set(true);
     }
@@ -97,6 +102,8 @@ impl KeyboardDirectoryState {
     pub fn close(&self) {
         self.capturing.set(None);
         self.feedback.set(None);
+        self.search.set("");
+        self.search.focused_signal().set(false);
         self.ctx_visible.set(false);
         self.visible.set(false);
     }
@@ -110,6 +117,7 @@ impl KeyboardDirectoryState {
     pub fn start_capture(&self, action: ActionId) {
         self.ctx_visible.set(false);
         self.feedback.set(None);
+        self.search.focused_signal().set(false);
         self.capturing.set(Some(action));
     }
 
@@ -315,13 +323,16 @@ fn directory_categories(actions: &ActionRegistry) -> Vec<DirectoryCategory> {
 /// Builds the keyboard shortcut directory modal.
 pub fn build_keyboard_directory(state: &KeyboardDirectoryState) -> View {
     let capturing = state.capturing.get().is_some();
+    let has_search = !state.search.get().trim().is_empty();
     crate::editor_ui::builder_modal(&state.visible, "keyboard-directory-modal")
         .content(clone!([state], move || build_dialog(&state)))
-        // While capturing a shortcut, Escape cancels capture instead of closing the modal.
-        .dismiss_on_escape(!capturing)
+        // While capturing a shortcut or filtering, Escape cancels capture / clears filter first.
+        .dismiss_on_escape(!capturing && !has_search)
         .dismiss_on_outside(true)
         .on_dismiss(clone!([state], move |_| {
             state.ctx_visible.set(false);
+            state.search.set("");
+            state.search.focused_signal().set(false);
             state.cancel_capture();
         }))
         .build()
@@ -408,42 +419,132 @@ fn build_dialog_inner(state: &KeyboardDirectoryState) -> View {
     let body = theme.text_style(TextTier::Body);
     let small = theme.text_style(TextTier::Caption);
 
-    let categories = directory_categories(&state.actions);
+    let all_categories = directory_categories(&state.actions);
+    let query = state.search.get().trim().to_ascii_lowercase();
+    let categories: Vec<DirectoryCategory> = if query.is_empty() {
+        all_categories
+    } else {
+        all_categories
+            .into_iter()
+            .filter_map(|cat| {
+                let cat_matches = cat.name.to_ascii_lowercase().contains(&query);
+                let entries: Vec<DirectoryEntry> = cat
+                    .entries
+                    .into_iter()
+                    .filter(|entry| {
+                        cat_matches
+                            || match entry {
+                                DirectoryEntry::Action(b) => {
+                                    b.display_name.to_ascii_lowercase().contains(&query)
+                                        || b.current_shortcut.as_ref().is_some_and(|s| {
+                                            s.display().to_ascii_lowercase().contains(&query)
+                                        })
+                                        || b.alternate_shortcut.as_ref().is_some_and(|s| {
+                                            s.display().to_ascii_lowercase().contains(&query)
+                                        })
+                                }
+                                DirectoryEntry::ReadOnly { keys, description } => {
+                                    description.to_ascii_lowercase().contains(&query)
+                                        || keys.display().to_ascii_lowercase().contains(&query)
+                                }
+                            }
+                    })
+                    .collect();
+                if entries.is_empty() {
+                    None
+                } else {
+                    Some(DirectoryCategory {
+                        name: cat.name,
+                        entries,
+                    })
+                }
+            })
+            .collect()
+    };
+
     let mid = categories.len().div_ceil(2);
     let (left_cats, right_cats) = categories.split_at(mid);
 
-    let left_col = build_column(state, left_cats, capturing, tc);
-    let right_col = build_column(state, right_cats, capturing, tc);
-
-    let grid = hstack(vec![left_col, right_col])
-        .gap(Space::Xxl)
-        .align(AlignItems::Start)
+    let grid: View = if categories.is_empty() {
+        lumina_ui::widgets::empty_state(format!(
+            "No shortcuts match \u{201C}{}\u{201D}",
+            state.search.get().trim()
+        ))
+        .description("Try searching by action name, category, or key.")
         .build()
         .with_style(|s| {
             s.width_percent(100.0)
-                .padding_vh(Space::Px(12.0), Space::Px(24.0))
+                .padding_vh(Space::Xl, Space::Px(24.0))
         })
-        .user_data(build_badge_context_menu_registration(state));
+    } else {
+        let left_col = build_column(state, left_cats, capturing, tc);
+        let right_col = build_column(state, right_cats, capturing, tc);
+        hstack(vec![left_col, right_col])
+            .gap(Space::Xxl)
+            .align(AlignItems::Start)
+            .build()
+            .with_style(|s| {
+                s.width_percent(100.0)
+                    .padding_vh(Space::Px(12.0), Space::Px(24.0))
+            })
+            .user_data(build_badge_context_menu_registration(state))
+    };
 
     let body_scroll = scroll_view(grid)
         .scroll(&state.scroll)
         .key_prefix("kbd-shortcuts")
         .build();
 
-    let body_view = if let Some(fb) = feedback {
-        let banner = build_feedback_banner(state, &fb, &*theme);
-        vstack(vec![banner, body_scroll])
-            .gap(Space::None)
-            .build()
-            .with_style(|s| {
-                s.width_percent(100.0)
-                    .flex_grow(1.0)
-                    .min_height(0.0)
-                    .overflow(lumina::Overflow::Hidden)
-            })
-    } else {
-        body_scroll
-    };
+    let mut search_builder = text_input(&state.search)
+        .key("kbd-directory-search")
+        .placeholder("Filter shortcuts by name, category, or key\u{2026}")
+        .on_change(clone!([state.scroll => scroll], move |_| {
+            scroll.set(ScrollState::new());
+        }));
+    if capturing.is_none() {
+        search_builder = search_builder.request_focus();
+    }
+    let mut search_row_items: Vec<View> = vec![search_builder.build().flex_fill()];
+    if !query.is_empty() {
+        search_row_items.push(
+            icon_button(
+                lumina_ui::WidgetIcons::builtin().close,
+                "Clear shortcut filter (Esc)",
+            )
+            .size(12.0)
+            .color(tc.text_secondary)
+            .theme(&*theme)
+            .on_click(clone!([state.search => search], move || {
+                search.set("");
+                search.focused_signal().set(true);
+            }))
+            .build(),
+        );
+    }
+    let search_bar = hstack(search_row_items)
+        .gap(Space::Xs)
+        .align(AlignItems::Center)
+        .build()
+        .with_style(|s| {
+            s.width_percent(100.0).flex_shrink(0.0).padding_edges(
+                Space::Sm,
+                Space::Px(24.0),
+                Space::None,
+                Space::Px(24.0),
+            )
+        });
+
+    let mut body_parts = vec![search_bar];
+    if let Some(fb) = feedback {
+        body_parts.push(build_feedback_banner(state, &fb, &*theme));
+    }
+    body_parts.push(body_scroll);
+    let body_view = vstack(body_parts).gap(Space::None).build().with_style(|s| {
+        s.width_percent(100.0)
+            .flex_grow(1.0)
+            .min_height(0.0)
+            .overflow(lumina::Overflow::Hidden)
+    });
 
     // Clicking empty dialog background cancels active capture.
     let body_view = if capturing.is_some() {
@@ -455,9 +556,12 @@ fn build_dialog_inner(state: &KeyboardDirectoryState) -> View {
         body_view
     };
 
-    let left_h = estimate_column_height(left_cats, body, small);
-    let right_h = estimate_column_height(right_cats, body, small);
-    let content_h = left_h.max(right_h);
+    let all_cats_for_height = directory_categories(&state.actions);
+    let all_mid = all_cats_for_height.len().div_ceil(2);
+    let (h_left, h_right) = all_cats_for_height.split_at(all_mid);
+    let left_h = estimate_column_height(h_left, body, small);
+    let right_h = estimate_column_height(h_right, body, small);
+    let content_h = left_h.max(right_h) + 44.0;
 
     let header_h = 20.0 + title_style.line_height + 2.0 + small.line_height + 20.0;
     let footer_h = 16.0 + 32.0 + 16.0;
@@ -495,6 +599,14 @@ fn build_dialog_inner(state: &KeyboardDirectoryState) -> View {
             KeyEvent::Down { key, modifiers, .. }
                 if st_key.handle_key_capture(*key, *modifiers) =>
             {
+                EventResult::Consume
+            }
+            KeyEvent::Down {
+                key: Key::Escape,
+                modifiers,
+                ..
+            } if modifiers.is_empty() && !st_key.search.get_untracked().trim().is_empty() => {
+                st_key.search.set("");
                 EventResult::Consume
             }
             _ => EventResult::Propagate,

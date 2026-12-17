@@ -181,7 +181,37 @@ fn build_dialog(
     let dlg_w = 640.0_f32.min(820.0 / density);
     let dlg_h = 480.0_f32.min(580.0 / density);
 
+    let snaps_for_enter = snaps.clone();
     let snap_count = snapshots.len();
+    let do_restore = Rc::new(clone!(
+        [
+            state.visible => visible,
+            state.selected => selected,
+            actions.restore => restore,
+        ],
+        move || {
+            let idx = selected
+                .get_untracked()
+                .filter(|&i| i < snaps.len())
+                .or_else(|| (!snaps.is_empty()).then_some(0));
+            let Some(idx) = idx else {
+                return;
+            };
+            let Some(snap) = snaps.get(idx) else {
+                return;
+            };
+            match snap.load() {
+                Ok(project) => {
+                    if restore(project) {
+                        visible.set(false);
+                    }
+                }
+                Err(e) => {
+                    lumina::FileDialog::error("Failed to Restore Snapshot", &e.to_string());
+                }
+            }
+        }
+    ));
     dialog_shell("Version History", body_view)
         .subtitle(subtitle_text)
         .size(dlg_w, dlg_h)
@@ -189,38 +219,11 @@ fn build_dialog(
         .on_cancel(clone!([state.visible => visible], move || visible.set(false)))
         .confirm_label("Restore Selected")
         .confirm_disabled(!restore_enabled)
-        .on_confirm(clone!(
-            [
-                state.visible => visible,
-                state.selected => selected,
-                actions.restore => restore,
-            ],
-            move || {
-                let idx = selected
-                    .get_untracked()
-                    .filter(|&i| i < snaps.len())
-                    .or_else(|| (!snaps.is_empty()).then_some(0));
-                let Some(idx) = idx else {
-                    return;
-                };
-                let Some(snap) = snaps.get(idx) else {
-                    return;
-                };
-                match snap.load() {
-                    Ok(project) => {
-                        if restore(project) {
-                            visible.set(false);
-                        }
-                    }
-                    Err(e) => {
-                        lumina::FileDialog::error("Failed to Restore Snapshot", &e.to_string());
-                    }
-                }
-            }
-        ))
+        .on_confirm(clone!([do_restore], move || do_restore()))
         .build()
-        .on_key_down(
-            clone!([state.selected => sel], move |e: &lumina::KeyEvent| {
+        .on_key_down(clone!(
+            [state.selected => sel, do_restore],
+            move |e: &lumina::KeyEvent| {
                 if snap_count == 0 {
                     return lumina::EventResult::Propagate;
                 }
@@ -237,12 +240,16 @@ fn build_dialog(
                             sel.set(Some(cur.saturating_sub(1)));
                             return lumina::EventResult::Consume;
                         }
+                        lumina::Key::Enter if cur < snaps_for_enter.len() => {
+                            do_restore();
+                            return lumina::EventResult::Consume;
+                        }
                         _ => {}
                     }
                 }
                 lumina::EventResult::Propagate
-            }),
-        )
+            }
+        ))
 }
 
 // =============================================================================
@@ -258,11 +265,12 @@ fn snapshot_row(
 ) -> View {
     let tc = theme.colors();
     let focus = theme.focus_ring();
-    let label_text = format!(
-        "{} UTC",
-        version_history::format_timestamp_label(&snap.timestamp)
-    );
-    let size_text = format_bytes(snap.size_bytes);
+    let (label_text, rel_age) = version_history::format_timestamp_local(&snap.timestamp);
+    let size_text = if rel_age.is_empty() {
+        format_bytes(snap.size_bytes)
+    } else {
+        format!("{rel_age}  \u{00B7}  {}", format_bytes(snap.size_bytes))
+    };
 
     let title_view = label(&label_text)
         .body()
@@ -340,15 +348,16 @@ fn build_details(
         }
     };
 
-    let header = label(format!(
-        "{} UTC",
-        version_history::format_timestamp_label(&entry.timestamp)
-    ))
-    .body()
-    .weight(FontWeight::SemiBold)
-    .build();
+    let (header_time, header_rel) = version_history::format_timestamp_local(&entry.timestamp);
+    let header = label(&header_time)
+        .body()
+        .weight(FontWeight::SemiBold)
+        .build();
 
     let mut items: Vec<View> = vec![header];
+    if !header_rel.is_empty() {
+        items.push(label(&header_rel).caption().tertiary().build());
+    }
 
     match loaded {
         Some(Ok(project)) => {
@@ -371,6 +380,13 @@ fn build_details(
                 tc,
                 small,
             ));
+            items.push(
+                label("Restoring loads this snapshot as unsaved changes without overwriting your .lumina file until you Save.")
+                    .caption()
+                    .tertiary()
+                    .wrap()
+                    .build(),
+            );
         }
         Some(Err(e)) => {
             items.push(

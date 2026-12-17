@@ -19,8 +19,7 @@ use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, AlertVariant, alert, dialog_shell, scroll_view};
 use lumina_ui::{Radius, ScrollState};
 
-use crate::autosave::{RecoveryEntry, format_utc_timestamp};
-use crate::welcome::format_relative_time;
+use crate::autosave::{RecoveryEntry, format_local_timestamp, format_relative_age};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::welcome::shorten_home_path;
 
@@ -226,6 +225,18 @@ fn build_dialog(
 
     let entry_count = entries.len();
     let confirm_disabled = selected_entry.is_none();
+    let do_recover = Rc::new(clone!(
+        [state, actions.recover => recover_fn],
+        move || {
+            let Some(entry) = selected_entry.clone() else {
+                return;
+            };
+            if recover_fn(entry) {
+                let _ = state.take_open_welcome_on_close();
+                state.visible.set(false);
+            }
+        }
+    ));
     dialog_shell("Recover Unsaved Work", body_view)
         .subtitle(subtitle_text)
         .size(dlg_w, dlg_h)
@@ -240,21 +251,11 @@ fn build_dialog(
         ))
         .confirm_label("Recover")
         .confirm_disabled(confirm_disabled)
-        .on_confirm(clone!(
-            [state, actions.recover => recover_fn],
-            move || {
-                let Some(entry) = selected_entry.clone() else {
-                    return;
-                };
-                if recover_fn(entry) {
-                    let _ = state.take_open_welcome_on_close();
-                    state.visible.set(false);
-                }
-            }
-        ))
+        .on_confirm(clone!([do_recover], move || do_recover()))
         .build()
-        .on_key_down(
-            clone!([state.selected => sel], move |e: &lumina::KeyEvent| {
+        .on_key_down(clone!(
+            [state.selected => sel, do_recover],
+            move |e: &lumina::KeyEvent| {
                 if entry_count == 0 {
                     return lumina::EventResult::Propagate;
                 }
@@ -271,12 +272,16 @@ fn build_dialog(
                             sel.set(Some(cur.saturating_sub(1)));
                             return lumina::EventResult::Consume;
                         }
+                        lumina::Key::Enter if !confirm_disabled => {
+                            do_recover();
+                            return lumina::EventResult::Consume;
+                        }
                         _ => {}
                     }
                 }
                 lumina::EventResult::Propagate
-            }),
-        )
+            }
+        ))
 }
 
 // =============================================================================
@@ -315,9 +320,9 @@ fn draft_row(
         .weight(FontWeight::SemiBold)
         .build();
 
-    let relative = format_relative_time(entry.saved_at);
+    let relative = format_relative_age(entry.saved_at);
     let time_lbl = label(if relative.is_empty() {
-        format_utc_timestamp(entry.saved_at)
+        format_local_timestamp(entry.saved_at)
     } else {
         relative
     })
@@ -389,10 +394,10 @@ fn build_details(
         children.push(heading);
 
         let source_value = format_draft_location(entry);
-        let saved_label = format_utc_timestamp(entry.saved_at);
+        let saved_label = format_local_timestamp(entry.saved_at);
 
         children.push(detail_pair("Source", &source_value, tc, small));
-        children.push(detail_pair("Autosaved (UTC)", &saved_label, tc, small));
+        children.push(detail_pair("Autosaved", &saved_label, tc, small));
         children.push(detail_pair(
             "Contents",
             &format!(

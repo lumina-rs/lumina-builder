@@ -99,8 +99,8 @@ pub struct ThemeViewState {
     on_edit_material: Option<EditMaterialCallback>,
 
     // Pane layout & scroll controllers
-    left_width: Signal<f32>,
-    right_width: Signal<f32>,
+    pub(crate) left_width: Signal<f32>,
+    pub(crate) right_width: Signal<f32>,
     diff_ratio: Signal<f32>,
     curtain_ratio: Signal<f32>,
     source_drawer_ratio: Signal<f32>,
@@ -154,6 +154,8 @@ pub struct ThemeViewState {
     ctx_visible: Signal<bool>,
     ctx_position: Signal<(f32, f32)>,
     ctx_target: Signal<Option<ThemeCtxTarget>>,
+    /// Two-step confirmation guard for resetting all custom theme overrides.
+    pub(super) reset_armed: Signal<bool>,
 }
 
 impl ThemeViewState {
@@ -222,12 +224,14 @@ impl ThemeViewState {
             ctx_visible: Signal::new(false),
             ctx_position: Signal::new((0.0, 0.0)),
             ctx_target: Signal::new(None),
+            reset_armed: Signal::new(false),
         }
     }
 
     /// Dismisses any open Theme workspace context menu.
     pub fn dismiss_context_menu(&self) {
         self.ctx_visible.set(false);
+        self.reset_armed.set(false);
     }
 
     /// Handles Escape in the Theme workspace: closes context menu, then source
@@ -353,10 +357,11 @@ impl ThemeViewState {
 
         match target {
             HighContrastMode::Custom => {
+                let default_fmt = self.shared_settings.borrow().project.default_theme_format;
                 let format = project
                     .custom_theme
                     .as_ref()
-                    .map_or(ThemeFileFormat::Toml, |ct| ct.format);
+                    .map_or(default_fmt, |ct| ct.format);
                 let font_family = project.custom_theme.as_ref().and_then(|ct| {
                     ThemeDocument::from_source(&ct.name, ct.format, &ct.source)
                         .ok()
@@ -751,6 +756,7 @@ impl ThemeViewState {
         let resolved = doc.resolve().unwrap_or_default();
         if !is_custom {
             doc.name = format!("Custom {}", builtin_display_name(&doc.base));
+            doc.format = self.shared_settings.borrow().project.default_theme_format;
         }
         mutate(&mut doc, &resolved);
 
@@ -865,25 +871,29 @@ impl ThemeViewState {
     /// Selects a built-in theme directly on the project (read-only preview until
     /// edited, matching the Materials preset workflow).
     ///
-    /// When the project is in [`AppearanceMode::Adaptive`] and the user is
-    /// currently on [`ThemePole::Dark`], updates `dark_app_theme` instead of
-    /// overwriting the Light slot.
+    /// In [`AppearanceMode::Adaptive`] (`Follow OS`), behaves consistently with
+    /// the status-bar theme picker: routes light themes to the Light mode and
+    /// dark themes to the Dark mode (advancing the paired companion when on a
+    /// default family pair) and switches the active preview pole to match.
+    /// Explicit cross-polarity overrides remain available via right-click
+    /// (`Use for Light Mode` / `Use for Dark Mode`).
     fn select_builtin(&self, slug: &str) {
         let Some(app_theme) = base_name_to_app_theme(slug) else {
             return;
         };
+        self.reset_armed.set(false);
         let project = self.project.get_untracked();
         let prev_light = project.app_theme.clone();
         let prev_dark = project.effective_dark_app_theme();
-        let pole = self.active_pole.get_untracked();
-        if project.is_adaptive() && pole == ThemePole::Dark {
+        if project.is_adaptive() {
+            let target_pole = match app_theme.color_scheme() {
+                lumina::ColorScheme::Dark => ThemePole::Dark,
+                lumina::ColorScheme::Light => ThemePole::Light,
+            };
             let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
-                if app_theme.color_scheme() == lumina::ColorScheme::Dark {
-                    p.set_adaptive_builtin_theme(app_theme.clone());
-                } else {
-                    p.dark_app_theme = Some(app_theme.clone());
-                }
+                p.set_adaptive_builtin_theme(app_theme.clone());
             });
+            self.active_pole.set(target_pole);
             if committed {
                 self.sync_app_theme_idx();
                 self.refresh_chrome_preview();
@@ -901,27 +911,11 @@ impl ThemeViewState {
             return;
         }
         let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
-            if p.is_adaptive() && app_theme.color_scheme() == lumina::ColorScheme::Light {
-                p.set_adaptive_builtin_theme(app_theme.clone());
-            } else {
-                p.app_theme = app_theme.clone();
-            }
+            p.app_theme = app_theme.clone();
         });
         if committed {
             self.sync_app_theme_idx();
             self.refresh_chrome_preview();
-            let updated = self.project.get_untracked();
-            if updated.is_adaptive() {
-                let new_light = updated.app_theme.clone();
-                let new_dark = updated.effective_dark_app_theme();
-                if new_light != prev_light && new_dark != prev_dark {
-                    self.toasts.info(format!(
-                        "Paired theme: {} / {}",
-                        new_light.name(),
-                        new_dark.name()
-                    ));
-                }
-            }
         }
     }
 
@@ -1393,7 +1387,7 @@ impl ThemeViewState {
 
                 if !is_custom {
                     entries.push(
-                        menu_item("Fork to Custom Theme")
+                        menu_item("Customize in Project")
                             .action(clone!([self => st], move || {
                                 st.fork_builtin_to_custom(&slug)
                             }))

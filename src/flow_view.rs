@@ -1705,43 +1705,102 @@ impl FlowViewState {
 
         items.push(divider().build());
 
+        let overlay_refs = proj.overlay_refs();
+        let outgoing_overlays: Vec<_> = overlay_refs
+            .iter()
+            .filter(|r| r.source_screen_idx == screen_idx)
+            .collect();
         let outgoing: Vec<&NavEdge> = edges
             .iter()
             .filter(|e| e.source_screen_idx == screen_idx)
             .collect();
         items.push(
-            label(format!("Outgoing ({})", outgoing.len()))
-                .caption()
-                .weight(FontWeight::SemiBold)
-                .build(),
+            label(format!(
+                "Outgoing ({})",
+                outgoing.len() + outgoing_overlays.len()
+            ))
+            .caption()
+            .weight(FontWeight::SemiBold)
+            .build(),
         );
-        if outgoing.is_empty() {
+        if outgoing.is_empty() && outgoing_overlays.is_empty() {
             items.push(label("None").caption().build());
         } else {
-            let rows: Vec<View> = outgoing
+            let mut rows: Vec<View> = outgoing
                 .into_iter()
                 .map(|e| self.edge_list_row(e, theme))
                 .collect();
+            let tc = theme.colors();
+            for oref in outgoing_overlays {
+                let badge = oref
+                    .effective_presentation
+                    .short_badge()
+                    .unwrap_or("Overlay");
+                let text = format!(
+                    "{} ({badge}) \u{2192} {}",
+                    oref.event_name, oref.target_screen_name
+                );
+                let color = if oref.target_screen_idx.is_none() {
+                    tc.error
+                } else {
+                    tc.text_secondary
+                };
+                rows.push(
+                    label(text)
+                        .caption()
+                        .color(color)
+                        .truncate()
+                        .build()
+                        .with_style(|s| s.padding_vh(Space::Px(4.0), Space::Px(6.0))),
+                );
+            }
             items.push(vstack(rows).gap(Space::Xs).build());
         }
 
+        let incoming_overlays: Vec<_> = overlay_refs
+            .iter()
+            .filter(|r| r.target_screen_idx == Some(screen_idx))
+            .collect();
         let incoming: Vec<&NavEdge> = edges
             .iter()
             .filter(|e| e.target_screen_idx == Some(screen_idx))
             .collect();
         items.push(
-            label(format!("Incoming ({})", incoming.len()))
-                .caption()
-                .weight(FontWeight::SemiBold)
-                .build(),
+            label(format!(
+                "Incoming ({})",
+                incoming.len() + incoming_overlays.len()
+            ))
+            .caption()
+            .weight(FontWeight::SemiBold)
+            .build(),
         );
-        if incoming.is_empty() {
+        if incoming.is_empty() && incoming_overlays.is_empty() {
             items.push(label("None").caption().build());
         } else {
-            let rows: Vec<View> = incoming
+            let mut rows: Vec<View> = incoming
                 .into_iter()
                 .map(|e| self.edge_list_row(e, theme))
                 .collect();
+            let tc = theme.colors();
+            for oref in incoming_overlays {
+                let src_name = proj
+                    .screens
+                    .get(oref.source_screen_idx)
+                    .map(|s| s.name.as_str())
+                    .unwrap_or("Screen");
+                let badge = oref
+                    .effective_presentation
+                    .short_badge()
+                    .unwrap_or("Overlay");
+                rows.push(
+                    label(format!("{src_name} \u{2192} {} ({badge})", oref.event_name))
+                        .caption()
+                        .color(tc.text_secondary)
+                        .truncate()
+                        .build()
+                        .with_style(|s| s.padding_vh(Space::Px(4.0), Space::Px(6.0))),
+                );
+            }
             items.push(vstack(rows).gap(Space::Xs).build());
         }
 

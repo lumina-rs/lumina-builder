@@ -76,6 +76,7 @@ fn theme_view_layout_has_non_collapsed_three_panes_and_drawer() {
 #[test]
 fn editing_dna_auto_forks_builtin_and_syncs_picker_and_undo() {
     let st = test_state();
+    st.set_appearance_mode(AppearanceMode::Single);
     st.select_builtin("obsidian");
     assert_eq!(st.project.get_untracked().app_theme, AppTheme::Obsidian);
     assert_eq!(
@@ -97,6 +98,25 @@ fn editing_dna_auto_forks_builtin_and_syncs_picker_and_undo() {
     assert!(ct.source.contains("base = \"obsidian\""));
     assert!(ct.source.contains("#F1CF88"));
     assert!(st.undo.borrow().undo_depth() >= 2);
+}
+
+#[test]
+fn adaptive_select_builtin_routes_by_polarity_and_pairs_family() {
+    let st = test_state();
+    // Starts Adaptive (Frosted / Obsidian) on Light pole.
+    // Picking Glass Dark switches to Dark pole and pairs Glass Light / Glass Dark.
+    st.select_builtin("glass_dark");
+    assert_eq!(st.active_pole.get_untracked(), ThemePole::Dark);
+    let proj = st.project.get_untracked();
+    assert_eq!(proj.app_theme, AppTheme::GlassLight);
+    assert_eq!(proj.dark_app_theme, Some(AppTheme::GlassDark));
+
+    // Picking Win11 Light while on Dark pole switches to Light pole and pairs Win11.
+    st.select_builtin("win11_light");
+    assert_eq!(st.active_pole.get_untracked(), ThemePole::Light);
+    let proj = st.project.get_untracked();
+    assert_eq!(proj.app_theme, AppTheme::Win11Light);
+    assert_eq!(proj.dark_app_theme, Some(AppTheme::Win11Dark));
 }
 
 #[test]

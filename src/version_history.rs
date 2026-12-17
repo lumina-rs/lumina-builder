@@ -289,6 +289,60 @@ pub fn format_timestamp_label(timestamp: &str) -> String {
     format!("{year}-{month}-{day}  {hour}:{min}:{sec}")
 }
 
+/// Parses a `YYYYMMDDTHHMMSS` UTC snapshot timestamp back into Unix seconds.
+pub fn parse_timestamp_unix(timestamp: &str) -> Option<u64> {
+    let bytes = timestamp.as_bytes();
+    if bytes.len() != 15 || bytes[8] != b'T' {
+        return None;
+    }
+    let parse_u = |start: usize, end: usize| {
+        std::str::from_utf8(&bytes[start..end])
+            .ok()?
+            .parse::<i64>()
+            .ok()
+    };
+    let year = parse_u(0, 4)?;
+    let month = parse_u(4, 6)?;
+    let day = parse_u(6, 8)?;
+    let hour = parse_u(9, 11)?;
+    let min = parse_u(11, 13)?;
+    let sec = parse_u(13, 15)?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&min)
+        || !(0..=59).contains(&sec)
+    {
+        return None;
+    }
+    let days = ymd_to_days(year, month, day);
+    let total = days * 86_400 + hour * 3600 + min * 60 + sec;
+    u64::try_from(total).ok()
+}
+
+/// Formats a snapshot timestamp in local time (with UTC fallback if no local
+/// offset was initialized) and an optional relative age (e.g. `"5m ago"`).
+pub fn format_timestamp_local(timestamp: &str) -> (String, String) {
+    if let Some(unix) = parse_timestamp_unix(timestamp) {
+        let wall = crate::autosave::format_local_timestamp(unix);
+        let rel = crate::autosave::format_relative_age(unix);
+        (wall, rel)
+    } else {
+        (format_timestamp_label(timestamp), String::new())
+    }
+}
+
+/// Inverse of [`days_to_ymd`] using Howard Hinnant's `days_from_civil`.
+fn ymd_to_days(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 // =============================================================================
 // Tests
 // =============================================================================

@@ -11,7 +11,9 @@ use lumina::{Color, ColorScheme, Signal};
 use lumina_ui::CustomTheme;
 use serde::{Deserialize, Serialize};
 
-use crate::description::{AppTheme, AppearanceMode, ColorValue, HighContrastMode, Project};
+use crate::description::{
+    AppTheme, AppearanceMode, ColorValue, HighContrastMode, Project, ThemeFileFormat,
+};
 use crate::materials_view::WorkspaceMode;
 use crate::theme::{Scheme, SizePreset};
 
@@ -37,6 +39,10 @@ pub struct Settings {
     /// Editor / canvas settings.
     #[serde(default)]
     pub editor: EditorSettings,
+
+    /// Persisted window geometry and workspace split-pane ratios.
+    #[serde(default)]
+    pub layout: LayoutSettings,
 }
 
 fn default_version() -> u32 {
@@ -50,6 +56,138 @@ impl Default for Settings {
             appearance: AppearanceSettings::default(),
             project: ProjectSettings::default(),
             editor: EditorSettings::default(),
+            layout: LayoutSettings::default(),
+        }
+    }
+}
+
+/// Persisted window geometry and split-pane layout ratios across sessions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayoutSettings {
+    /// Whether the main window starts maximized on desktop.
+    #[serde(default = "default_true")]
+    pub window_maximized: bool,
+    /// Last non-maximized window width in logical pixels.
+    #[serde(default = "default_window_width")]
+    pub window_width: u32,
+    /// Last non-maximized window height in logical pixels.
+    #[serde(default = "default_window_height")]
+    pub window_height: u32,
+    /// Screens mode: left sidebar vs main area ratio.
+    #[serde(default = "default_outer_ratio")]
+    pub outer_ratio: f32,
+    /// Screens mode: canvas vs right inspector ratio.
+    #[serde(default = "default_inner_ratio")]
+    pub inner_ratio: f32,
+    /// Screens mode: top Screens list height (px).
+    #[serde(default = "default_left_screens_height")]
+    pub left_screens_height: f32,
+    /// Screens mode: Layers vs Palette split ratio.
+    #[serde(default = "default_left_layers_ratio")]
+    pub left_layers_ratio: f32,
+    /// Design Lint drawer height (px).
+    #[serde(default = "default_lint_drawer_height")]
+    pub lint_drawer_height: f32,
+    /// Theme workspace left pane width (px).
+    #[serde(default = "default_theme_left_width")]
+    pub theme_left_width: f32,
+    /// Theme workspace right pane width (px).
+    #[serde(default = "default_theme_right_width")]
+    pub theme_right_width: f32,
+    /// Materials workspace left sidebar split ratio.
+    #[serde(default = "default_materials_outer_ratio")]
+    pub materials_outer_ratio: f32,
+    /// Materials workspace stage vs inspector split ratio.
+    #[serde(default = "default_materials_inner_ratio")]
+    pub materials_inner_ratio: f32,
+    /// Live Connect left tree pane width (px).
+    #[serde(default = "default_live_connect_left_width")]
+    pub live_connect_left_width: f32,
+    /// Live Connect right inspector pane width (px).
+    #[serde(default = "default_live_connect_right_width")]
+    pub live_connect_right_width: f32,
+}
+
+fn default_window_width() -> u32 {
+    1400
+}
+fn default_window_height() -> u32 {
+    900
+}
+fn default_outer_ratio() -> f32 {
+    0.18
+}
+fn default_inner_ratio() -> f32 {
+    0.75
+}
+fn default_left_screens_height() -> f32 {
+    168.0
+}
+fn default_left_layers_ratio() -> f32 {
+    0.42
+}
+fn default_lint_drawer_height() -> f32 {
+    220.0
+}
+fn default_theme_left_width() -> f32 {
+    230.0
+}
+fn default_theme_right_width() -> f32 {
+    340.0
+}
+fn default_materials_outer_ratio() -> f32 {
+    0.21
+}
+fn default_materials_inner_ratio() -> f32 {
+    0.64
+}
+fn default_live_connect_left_width() -> f32 {
+    280.0
+}
+fn default_live_connect_right_width() -> f32 {
+    320.0
+}
+
+impl Default for LayoutSettings {
+    fn default() -> Self {
+        Self {
+            window_maximized: true,
+            window_width: default_window_width(),
+            window_height: default_window_height(),
+            outer_ratio: default_outer_ratio(),
+            inner_ratio: default_inner_ratio(),
+            left_screens_height: default_left_screens_height(),
+            left_layers_ratio: default_left_layers_ratio(),
+            lint_drawer_height: default_lint_drawer_height(),
+            theme_left_width: default_theme_left_width(),
+            theme_right_width: default_theme_right_width(),
+            materials_outer_ratio: default_materials_outer_ratio(),
+            materials_inner_ratio: default_materials_inner_ratio(),
+            live_connect_left_width: default_live_connect_left_width(),
+            live_connect_right_width: default_live_connect_right_width(),
+        }
+    }
+}
+
+impl LayoutSettings {
+    /// Clamps persisted layout geometry so corrupted values never collapse
+    /// panes or create tiny off-screen windows.
+    pub fn clamped(&self) -> Self {
+        Self {
+            window_maximized: self.window_maximized,
+            window_width: self.window_width.clamp(800, 7680),
+            window_height: self.window_height.clamp(500, 4320),
+            outer_ratio: self.outer_ratio.clamp(0.10, 0.40),
+            inner_ratio: self.inner_ratio.clamp(0.45, 0.90),
+            left_screens_height: self.left_screens_height.clamp(96.0, 420.0),
+            left_layers_ratio: self.left_layers_ratio.clamp(0.15, 0.85),
+            lint_drawer_height: self.lint_drawer_height.clamp(120.0, 520.0),
+            theme_left_width: self.theme_left_width.clamp(180.0, 420.0),
+            theme_right_width: self.theme_right_width.clamp(260.0, 560.0),
+            materials_outer_ratio: self.materials_outer_ratio.clamp(0.12, 0.40),
+            materials_inner_ratio: self.materials_inner_ratio.clamp(0.40, 0.85),
+            live_connect_left_width: self.live_connect_left_width.clamp(180.0, 520.0),
+            live_connect_right_width: self.live_connect_right_width.clamp(240.0, 560.0),
         }
     }
 }
@@ -135,7 +273,7 @@ impl BuilderTheme {
 }
 
 /// Appearance-related settings.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppearanceSettings {
     /// Builder chrome theme: Studio, a built-in `lumina-ui` theme, or a file.
     #[serde(default)]
@@ -157,6 +295,35 @@ pub struct AppearanceSettings {
     /// Canvas background preference.
     #[serde(default)]
     pub canvas_background: CanvasBackground,
+
+    /// Hover delay before tooltips appear, in milliseconds (`100..=1500`).
+    #[serde(default = "default_tooltip_delay_ms")]
+    pub tooltip_delay_ms: u32,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self {
+            builder_theme: BuilderTheme::default(),
+            scheme: SchemePreference::default(),
+            size_preset: SizePreset::default(),
+            accent_color: None,
+            canvas_background: CanvasBackground::default(),
+            tooltip_delay_ms: DEFAULT_TOOLTIP_DELAY_MS,
+        }
+    }
+}
+
+impl AppearanceSettings {
+    /// Returns the tooltip hover delay clamped to `[100, 1500]` ms.
+    pub fn effective_tooltip_delay_ms(&self) -> u32 {
+        self.tooltip_delay_ms
+            .clamp(MIN_TOOLTIP_DELAY_MS, MAX_TOOLTIP_DELAY_MS)
+    }
+}
+
+fn default_tooltip_delay_ms() -> u32 {
+    DEFAULT_TOOLTIP_DELAY_MS
 }
 
 /// Whether the user wants to follow the OS color scheme or use a fixed one.
@@ -267,6 +434,10 @@ pub struct LiveAppearance {
     pub snap_artboard_resize: Signal<bool>,
     /// Whether on-canvas Design Lint badges are shown over flagged widgets.
     pub lint_badges_visible: Signal<bool>,
+    /// Tooltip hover delay in milliseconds (`100..=1500`).
+    pub tooltip_delay_ms: Signal<u32>,
+    /// Whether Live Preview shows fallback `"Event fired: …"` toasts for unbound events.
+    pub preview_fallback_toasts: Signal<bool>,
 }
 
 impl LiveAppearance {
@@ -300,6 +471,8 @@ impl LiveAppearance {
             scroll_wheel_zooms: Signal::new(settings.editor.scroll_wheel_zooms),
             snap_artboard_resize: Signal::new(settings.editor.snap_artboard_resize),
             lint_badges_visible: Signal::new(settings.editor.lint_badges_visible),
+            tooltip_delay_ms: Signal::new(settings.appearance.effective_tooltip_delay_ms()),
+            preview_fallback_toasts: Signal::new(settings.editor.preview_fallback_toasts),
         };
         if let BuilderTheme::File(ref path) = settings.appearance.builder_theme
             && !path.trim().is_empty()
@@ -475,6 +648,17 @@ impl LiveAppearance {
         self.lint_badges_visible.set(visible);
     }
 
+    /// Set the tooltip hover delay in milliseconds (`100..=1500`).
+    pub fn set_tooltip_delay_ms(&self, delay_ms: u32) {
+        self.tooltip_delay_ms
+            .set(delay_ms.clamp(MIN_TOOLTIP_DELAY_MS, MAX_TOOLTIP_DELAY_MS));
+    }
+
+    /// Toggle whether Live Preview shows fallback `"Event fired: …"` toasts.
+    pub fn set_preview_fallback_toasts(&self, show: bool) {
+        self.preview_fallback_toasts.set(show);
+    }
+
     /// The scheme preference this live state represents, for persisting.
     pub fn to_preference(&self) -> SchemePreference {
         if self.manual_override.get_untracked() {
@@ -559,6 +743,21 @@ pub const DEFAULT_GRID_SPACING: f32 = 24.0;
 
 /// Maximum allowed pasteboard grid spacing in logical pixels.
 pub const MAX_GRID_SPACING: f32 = 64.0;
+
+/// Minimum allowed tooltip hover delay in milliseconds.
+pub const MIN_TOOLTIP_DELAY_MS: u32 = 100;
+
+/// Default tooltip hover delay in milliseconds.
+pub const DEFAULT_TOOLTIP_DELAY_MS: u32 = 500;
+
+/// Maximum allowed tooltip hover delay in milliseconds.
+pub const MAX_TOOLTIP_DELAY_MS: u32 = 1500;
+
+/// Default age limit (days) for pruning unrecovered crash drafts (`0` = keep forever).
+pub const DEFAULT_RECOVERY_RETENTION_DAYS: u32 = 14;
+
+/// Maximum configurable age limit (days) for crash-recovery drafts.
+pub const MAX_RECOVERY_RETENTION_DAYS: u32 = 365;
 
 /// Remembered starter theme and canvas dimensions for `File > New Project` (§1.7).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -717,9 +916,38 @@ pub struct ProjectSettings {
     #[serde(default = "default_bundle_id_prefix")]
     pub default_bundle_id_prefix: String,
 
+    /// Default author name(s) seeded in Distribute for new projects.
+    #[serde(default)]
+    pub default_author: String,
+
+    /// Default macOS code-signing identity (e.g. `"Developer ID Application: …"`).
+    #[serde(default)]
+    pub default_macos_signing_identity: String,
+
+    /// Default Apple ID email used for macOS notarization.
+    #[serde(default)]
+    pub default_macos_apple_id: String,
+
+    /// Default Apple Developer Team ID used for macOS notarization.
+    #[serde(default)]
+    pub default_macos_team_id: String,
+
+    /// Default Authenticode timestamp server URL for Windows signing.
+    #[serde(default)]
+    pub default_windows_timestamp_url: String,
+
     /// Default WebSocket address (`host:port`) seeded in Live Connect.
     #[serde(default = "default_live_connect_address")]
     pub default_live_connect_address: String,
+
+    /// Default file format (`TOML` or `JSON`) for newly customized project themes.
+    #[serde(default)]
+    pub default_theme_format: ThemeFileFormat,
+
+    /// Age limit (in days) after which unrecovered crash drafts are pruned on
+    /// startup (`0` disables automatic pruning).
+    #[serde(default = "default_recovery_retention_days")]
+    pub recovery_retention_days: u32,
 
     /// Recently opened projects, most-recent first. Capped at
     /// [`MAX_RECENT_PROJECTS`]; older entries are dropped on insert.
@@ -793,6 +1021,12 @@ impl ProjectSettings {
             .clamp(MIN_HISTORY_SNAPSHOTS, MAX_HISTORY_SNAPSHOTS)
     }
 
+    /// Returns the recovery draft retention cap in days (`0` = keep forever).
+    pub fn effective_recovery_retention_days(&self) -> u32 {
+        self.recovery_retention_days
+            .min(MAX_RECOVERY_RETENTION_DAYS)
+    }
+
     /// Returns the cleaned reverse-DNS bundle ID prefix, falling back to `com.example`.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn effective_bundle_id_prefix(&self) -> &str {
@@ -855,6 +1089,10 @@ fn default_live_connect_address() -> String {
     DEFAULT_LIVE_CONNECT_ADDRESS.to_string()
 }
 
+fn default_recovery_retention_days() -> u32 {
+    DEFAULT_RECOVERY_RETENTION_DAYS
+}
+
 /// Returns the current Unix timestamp in seconds, or `0` on systems where
 /// the clock is somehow before 1970 (only possible on misconfigured devices).
 #[cfg(not(target_arch = "wasm32"))]
@@ -893,7 +1131,14 @@ impl Default for ProjectSettings {
             version_history_enabled: true,
             max_history_snapshots: default_max_history_snapshots(),
             default_bundle_id_prefix: default_bundle_id_prefix(),
+            default_author: String::new(),
+            default_macos_signing_identity: String::new(),
+            default_macos_apple_id: String::new(),
+            default_macos_team_id: String::new(),
+            default_windows_timestamp_url: String::new(),
             default_live_connect_address: default_live_connect_address(),
+            default_theme_format: ThemeFileFormat::Toml,
+            recovery_retention_days: default_recovery_retention_days(),
             recent_projects: Vec::new(),
             autosave_enabled: true,
             autosave_interval_secs: default_autosave_interval_secs(),
@@ -938,6 +1183,11 @@ pub struct EditorSettings {
     /// Default WCAG conformance level (`AA` or `AAA`) for Accessibility Audit reports.
     #[serde(default)]
     pub default_wcag_level: crate::a11y_audit::WcagLevel,
+
+    /// Whether Live Preview shows fallback `"Event fired: …"` toasts for named
+    /// events that have no explicit toast reaction.
+    #[serde(default = "default_true")]
+    pub preview_fallback_toasts: bool,
 
     /// Workspace views whose on-demand guide popover has been opened at least
     /// once (canonical keys from [`WorkspaceMode::key`]). Empty by default so
@@ -1004,6 +1254,7 @@ impl Default for EditorSettings {
             default_zoom: 1.0,
             lint_badges_visible: true,
             default_wcag_level: crate::a11y_audit::WcagLevel::Aa,
+            preview_fallback_toasts: true,
             seen_view_guides: Vec::new(),
         }
     }
@@ -1328,6 +1579,7 @@ mod tests {
                 default_zoom: 1.5,
                 lint_badges_visible: false,
                 default_wcag_level: crate::a11y_audit::WcagLevel::Aaa,
+                preview_fallback_toasts: false,
                 seen_view_guides: vec!["theme".to_string()],
             },
             ..Default::default()
@@ -1344,6 +1596,37 @@ mod tests {
             restored.editor.default_wcag_level,
             crate::a11y_audit::WcagLevel::Aaa
         );
+        assert!(!restored.editor.preview_fallback_toasts);
+    }
+
+    #[test]
+    fn layout_settings_roundtrip_and_clamp() {
+        let mut s = Settings::default();
+        s.layout.window_maximized = false;
+        s.layout.window_width = 1600;
+        s.layout.window_height = 960;
+        s.layout.outer_ratio = 0.25;
+        s.layout.inner_ratio = 0.70;
+        s.layout.lint_drawer_height = 280.0;
+        let json = serde_json::to_string(&s).unwrap();
+        let restored: Settings = serde_json::from_str(&json).unwrap();
+        assert!(!restored.layout.window_maximized);
+        assert_eq!(restored.layout.window_width, 1600);
+        assert_eq!(restored.layout.window_height, 960);
+        assert!((restored.layout.outer_ratio - 0.25).abs() < f32::EPSILON);
+
+        let extreme = LayoutSettings {
+            window_width: 10,
+            window_height: 10,
+            outer_ratio: 0.99,
+            inner_ratio: 0.01,
+            ..Default::default()
+        }
+        .clamped();
+        assert_eq!(extreme.window_width, 800);
+        assert_eq!(extreme.window_height, 500);
+        assert!((extreme.outer_ratio - 0.40).abs() < f32::EPSILON);
+        assert!((extreme.inner_ratio - 0.45).abs() < f32::EPSILON);
     }
 
     #[test]

@@ -197,6 +197,8 @@ pub struct LiveConnectState {
     pub node_style_unavailable: Signal<Option<u64>>,
     /// Total active live property overrides across the connected app.
     pub total_override_count: Signal<usize>,
+    /// Two-step confirmation guard for `"Reset All"` in Live Inspector.
+    pub reset_all_armed: Signal<bool>,
     /// Search/filter query for the Live Tree panel.
     pub search_query: TextFieldState,
     /// Expanded tree nodes, keyed by stable structural-path hash so expansion
@@ -234,6 +236,7 @@ impl LiveConnectState {
             node_style: Signal::new(None),
             node_style_unavailable: Signal::new(None),
             total_override_count: Signal::new(0),
+            reset_all_armed: Signal::new(false),
             search_query: TextFieldState::new(""),
             expanded_paths: Signal::new(HashSet::new()),
             tree_scroll: ScrollController::both(0.0, 0.0, 0.0, 0.0).key_prefix("live-tree"),
@@ -384,6 +387,7 @@ impl LiveConnectState {
     /// Selects a live widget node (or clears selection when `None`), sends
     /// `Select` / `ClearSelection`, and requests editable styles for the node.
     pub fn select_node(&self, id: Option<u64>) {
+        self.reset_all_armed.set(false);
         let changed = self.selected_id.get_untracked() != id;
         self.selected_id.set(id);
         let (fingerprint, ancestor_hashes) = match id {
@@ -473,6 +477,7 @@ impl LiveConnectState {
 
     /// Clears every active live property override across the connected app.
     pub fn clear_all_properties(&self) {
+        self.reset_all_armed.set(false);
         self.total_override_count.set(0);
         self.send_command(InspectorCommand::ClearAllProperties);
         if let Some(sel) = self.selected_id.get_untracked() {

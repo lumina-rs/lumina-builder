@@ -118,6 +118,8 @@ pub struct PreviewState {
     sr_log_open: Signal<bool>,
     /// Prior `MotionPreference` override captured before Preview Reduced Motion toggled it.
     prior_motion_override: Rc<Cell<Option<Option<lumina::MotionPreference>>>>,
+    /// Whether unbound named events display fallback `"Event fired: …"` toasts.
+    fallback_toasts: Signal<bool>,
 }
 
 /// Active repeater item context while rendering an interactive preview subtree (§1.13).
@@ -165,7 +167,15 @@ impl PreviewState {
             sr_log: Signal::new(Vec::new()),
             sr_log_open: Signal::new(false),
             prior_motion_override: Rc::new(Cell::new(None)),
+            fallback_toasts: Signal::new(true),
         }
+    }
+
+    /// Connects Live Preview to the user's preference for showing fallback
+    /// `"Event fired: …"` toasts on unbound named events.
+    pub fn with_fallback_toasts(mut self, enabled: Signal<bool>) -> Self {
+        self.fallback_toasts = enabled;
+        self
     }
 
     /// Connects Live Preview to the workspace's live action registry.
@@ -2472,7 +2482,7 @@ impl PreviewState {
                 std::time::Duration::from_secs_f32(reaction.duration_secs)
             };
             self.toasts.show(card, duration);
-        } else if fallback_debug {
+        } else if fallback_debug && self.fallback_toasts.get_untracked() {
             let msg = match detail {
                 Some(args) if !args.is_empty() => format!("Event fired: {event_name}({args})"),
                 _ => format!("Event fired: {event_name}"),

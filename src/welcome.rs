@@ -578,6 +578,7 @@ fn recent_row(
 /// purpose — the welcome screen needs an at-a-glance recency cue, not
 /// minute-precision. "Today / Yesterday / 3 days ago / 2 weeks ago /
 /// N months ago / N years ago".
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn format_relative_time(unix_seconds: u64) -> String {
     let now = web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)

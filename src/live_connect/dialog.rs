@@ -65,7 +65,7 @@ fn build_connect_dialog_content_inner(state: &LiveConnectState) -> View {
         .fill_width();
 
     let hint = label(
-        "Enter host:port (e.g. localhost:9230). Target apps listen on 9229 by default, or LUMINA_DEVTOOLS_PORT at launch.",
+        "Enter host:port (e.g. localhost:9229). Target apps listen on 9229 by default, or LUMINA_DEVTOOLS_PORT at launch.",
     ).caption().tertiary()
     .build()
     .fill_width();

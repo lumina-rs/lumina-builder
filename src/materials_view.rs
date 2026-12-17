@@ -281,8 +281,8 @@ pub struct MaterialsViewState {
     drag: Rc<RefCell<Option<CardDrag>>>,
 
     // Split & scroll state
-    outer_ratio: Signal<f32>,
-    inner_ratio: Signal<f32>,
+    pub(crate) outer_ratio: Signal<f32>,
+    pub(crate) inner_ratio: Signal<f32>,
     left_scroll: ScrollController,
     right_scroll: ScrollController,
 
@@ -2088,7 +2088,7 @@ impl MaterialsViewState {
         };
 
         let all_btn = mode_pill("All", "mat-border-mode-all", !per_edge, false);
-        let per_edge_btn = mode_pill("Per Edge", "mat-border-mode-per-edge", per_edge, true);
+        let per_edge_btn = mode_pill("Per Side", "mat-border-mode-per-edge", per_edge, true);
         let mode_bar = View::new()
             .key("mat-border-mode-bar")
             .style(

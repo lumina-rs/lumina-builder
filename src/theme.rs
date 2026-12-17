@@ -817,6 +817,12 @@ impl StudioTheme {
         Self::build(size, scheme, custom_accent)
     }
 
+    /// Overrides the tooltip hover delay on this theme instance.
+    pub fn with_tooltip_delay(mut self, delay: Duration) -> Self {
+        self.timing.tooltip_delay = delay;
+        self
+    }
+
     /// Returns the canvas background color for this theme variant.
     pub fn canvas_color(&self) -> Color {
         match self.scheme {

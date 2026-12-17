@@ -77,11 +77,14 @@ fn apply_builder_theme(
     scheme: Scheme,
     size: SizePreset,
     accent: Option<Color>,
+    tooltip_delay_ms: u32,
     icons: Option<WidgetIcons>,
 ) {
+    let tooltip_delay = std::time::Duration::from_millis(u64::from(tooltip_delay_ms));
     match builder_theme {
         BuilderTheme::Studio => {
-            let mut theme = StudioTheme::from_scheme_with_accent(scheme, size, accent);
+            let mut theme = StudioTheme::from_scheme_with_accent(scheme, size, accent)
+                .with_tooltip_delay(tooltip_delay);
             if let Some(icons) = icons {
                 theme.set_icons(icons);
             }
@@ -90,13 +93,15 @@ fn apply_builder_theme(
         BuilderTheme::Builtin(name) => {
             if let Some(mut cfg) = lumina_ui::ThemeConfig::from_builtin(name) {
                 size.apply_to_config(&mut cfg);
+                cfg.timing.tooltip_delay = tooltip_delay;
                 let mut theme = cfg.into_theme();
                 if let Some(icons) = icons {
                     theme = theme.with_widget_icons(icons);
                 }
                 ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
             } else {
-                let mut theme = StudioTheme::from_scheme_with_accent(scheme, size, accent);
+                let mut theme = StudioTheme::from_scheme_with_accent(scheme, size, accent)
+                    .with_tooltip_delay(tooltip_delay);
                 if let Some(icons) = icons {
                     theme.set_icons(icons);
                 }
@@ -107,13 +112,15 @@ fn apply_builder_theme(
             if let Some(custom) = custom_theme {
                 let mut cfg = custom.config().clone();
                 size.apply_to_config(&mut cfg);
+                cfg.timing.tooltip_delay = tooltip_delay;
                 let mut theme = cfg.into_theme();
                 if let Some(icons) = icons {
                     theme = theme.with_widget_icons(icons);
                 }
                 ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
             } else {
-                let mut theme = StudioTheme::from_scheme_with_accent(scheme, size, accent);
+                let mut theme = StudioTheme::from_scheme_with_accent(scheme, size, accent)
+                    .with_tooltip_delay(tooltip_delay);
                 if let Some(icons) = icons {
                     theme.set_icons(icons);
                 }
@@ -462,6 +469,9 @@ fn run_headless_audit_cli(raw_args: &[String]) -> i32 {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(target_arch = "wasm32"))]
+    autosave::init_local_utc_offset();
+
+    #[cfg(not(target_arch = "wasm32"))]
     {
         let cli_args: Vec<String> = std::env::args().skip(1).collect();
         if cli_args
@@ -538,9 +548,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // ── App ─────────────────────────────────────────────────────────────
+    let saved_layout = shared_settings.borrow().layout.clamped();
+    let last_window_geometry = Rc::new(std::cell::Cell::new((
+        saved_layout.window_width,
+        saved_layout.window_height,
+        saved_layout.window_maximized,
+    )));
     let app = lumina_ui::app("Lumina Builder")
         .with_actions(actions.clone())
-        .maximized(true)
+        .size(saved_layout.window_width, saved_layout.window_height)
+        .maximized(saved_layout.window_maximized)
         .min_size(800, 500)
         .scroll(false);
 
@@ -661,6 +678,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     appearance.scheme.get_untracked(),
                     appearance.size_preset.get_untracked(),
                     appearance.accent_color.get_untracked(),
+                    appearance.tooltip_delay_ms.get_untracked(),
                     icons,
                 );
 
@@ -694,6 +712,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     appearance.scheme.get_untracked(),
                     appearance.size_preset.get_untracked(),
                     appearance.accent_color.get_untracked(),
+                    appearance.tooltip_delay_ms.get_untracked(),
                     widget_icons.get(),
                 );
                 save_preferences(&appearance, &shared_settings);
@@ -735,6 +754,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         appearance.scheme.get_untracked(),
                         next,
                         appearance.accent_color.get_untracked(),
+                        appearance.tooltip_delay_ms.get_untracked(),
                         widget_icons.get(),
                     );
                     save_preferences(&appearance, &shared_settings);
@@ -761,6 +781,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         appearance.scheme.get_untracked(),
                         prev,
                         appearance.accent_color.get_untracked(),
+                        appearance.tooltip_delay_ms.get_untracked(),
                         widget_icons.get(),
                     );
                     save_preferences(&appearance, &shared_settings);
@@ -1335,13 +1356,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
         // ── Build UI ────────────────────────────────────────────────────
-        .build(clone!([appearance, widget_icons, ws], move |cx| {
+        .build(clone!([appearance, widget_icons, ws, last_window_geometry], move |cx| {
+            #[cfg(target_arch = "wasm32")]
+            let _ = &last_window_geometry;
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(win) = cx.window() {
+                let inner = win.inner_size();
+                let sf = win.scale_factor().max(0.5);
+                let w = (f64::from(inner.width) / sf).round() as u32;
+                let h = (f64::from(inner.height) / sf).round() as u32;
+                let is_max = win.is_maximized();
+                if w >= 800 && h >= 500 {
+                    last_window_geometry.set((w, h, is_max));
+                }
+            }
             let bt = appearance.builder_theme.get();
             let custom = appearance.custom_chrome_theme.get();
             let preview = appearance.preview_chrome_theme.get();
             let s = appearance.scheme.get();
             let sp = appearance.size_preset.get();
             let accent = appearance.accent_color.get();
+            let tooltip_delay_ms = appearance.tooltip_delay_ms.get();
             let icons = widget_icons.get();
             if let Some(ref preview_loaded) = preview {
                 apply_builder_theme(
@@ -1350,6 +1385,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     s,
                     sp,
                     accent,
+                    tooltip_delay_ms,
                     icons,
                 );
             } else {
@@ -1359,6 +1395,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     s,
                     sp,
                     accent,
+                    tooltip_delay_ms,
                     icons,
                 );
             }
@@ -1454,7 +1491,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // window's close button does, so this one handler stands between any of
     // them and unsaved work.
     #[cfg(not(target_arch = "wasm32"))]
-    let app = app.on_close(clone!([ws], move || ws.confirm_quit()));
+    let app = app.on_close(clone!([ws, last_window_geometry], move || {
+        if !ws.confirm_quit() {
+            return false;
+        }
+        let (w, h, maximized) = last_window_geometry.get();
+        ws.persist_layout_settings(w, h, maximized);
+        true
+    }));
 
     // On web, guard tab close / navigation with the browser's native
     // `beforeunload` prompt whenever unsaved edits exist (no-op on native).

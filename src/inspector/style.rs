@@ -318,7 +318,7 @@ pub(super) fn edges_editor(
     let handle_mode = ctx.handle();
     let label_t = label_text.to_string();
     let v_uniform = top;
-    let mode_toggle = widgets::checkbox(is_individual, "Individual")
+    let mode_toggle = widgets::checkbox(is_individual, "Per Side")
         .build()
         .on_click_event(clone!([ctx.cache => cache_ref], move |_| {
             if is_individual {
@@ -682,7 +682,7 @@ pub(super) fn border_editor(
         || matches!(style.border_color, Some(BorderColors::Individual { .. }));
 
     let mode_bar = widgets::segmented_control_controlled(
-        &["All", "Per Edge"],
+        &["All", "Per Side"],
         Some(usize::from(is_per_edge)),
         {
             let handle = ctx.handle();

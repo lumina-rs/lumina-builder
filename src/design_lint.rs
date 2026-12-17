@@ -324,7 +324,7 @@ impl LintFix {
         match self {
             Self::NudgeTextColor { .. } => "Fix Contrast",
             Self::RaiseOpacityForContrast { .. } => "Raise Opacity",
-            Self::ClearTextColor { .. } => "Use Theme Ink",
+            Self::ClearTextColor { .. } => "Use Theme Text Color",
             Self::AutoFixThemeContrast { .. } => "Auto-Fix Theme",
             Self::EnsureMinTouchTarget { .. } => "Resize Target",
             Self::ClampFontSize { .. } => "Fix Size",
@@ -2331,7 +2331,7 @@ fn check_readability(
                             LintCategory::Readability,
                             node_target(ctx, node, node_name, state_name),
                             node_key(ctx.screen_idx, &node.id.0, state_name),
-                            format!("Long line measure (~{est_chars_per_line:.0} ch) on \"{node_name}\""),
+                            format!("Long line length (~{est_chars_per_line:.0} chars) on \"{node_name}\""),
                             "Lines wider than ~80 characters slow reading. Consider setting a max width (e.g. 560–680px).".to_string(),
                             None,
                         );
@@ -2643,7 +2643,7 @@ fn evaluate_reaction_and_shortcut_lints(project: &Project, issues: &mut Vec<Lint
                 },
                 format!("shortcut-orphan::{}", sc.event),
                 format!(
-                    "Shortcut {} fires orphaned event `{}`",
+                    "Shortcut {} fires shortcut-only event `{}`",
                     sc.display_string(),
                     sc.event
                 ),

@@ -337,8 +337,13 @@ impl Workspace {
         let view_guide = ViewGuideState::new(settings.clone(), settings_revision.clone())
             .with_actions(actions.clone());
         let show_welcome = settings.borrow().project.show_welcome_on_startup;
+        let retention_days = settings
+            .borrow()
+            .project
+            .effective_recovery_retention_days();
 
         let autosave_ctrl = crate::autosave::AutosaveController::new(recovery_store);
+        autosave_ctrl.prune_expired_drafts(retention_days);
         let recoverable = autosave_ctrl.store().list_recoverable();
         let recoverable_count = Signal::new(recoverable.len());
         let recovery_dialog = crate::recovery_dialog::RecoveryDialogState::new();
@@ -385,7 +390,8 @@ impl Workspace {
         let preview = PreviewState::new(project.clone())
             .with_assets(assets.clone(), assets_revision.clone(), file.clone())
             .with_custom_widgets(custom_widgets.clone(), custom_widgets_revision.clone())
-            .with_actions(actions);
+            .with_actions(actions)
+            .with_fallback_toasts(prefs.live().preview_fallback_toasts.clone());
         let materials_view = MaterialsViewState::new(
             project.clone(),
             active_screen.clone(),
@@ -411,6 +417,16 @@ impl Workspace {
                 .project
                 .effective_bundle_id_prefix()
                 .to_string()
+        }))
+        .with_signing_defaults(clone!([settings], move || {
+            let p = &settings.borrow().project;
+            crate::ship::view::DistributeSigningDefaults {
+                author: p.default_author.clone(),
+                macos_signing_identity: p.default_macos_signing_identity.clone(),
+                macos_apple_id: p.default_macos_apple_id.clone(),
+                macos_team_id: p.default_macos_team_id.clone(),
+                windows_timestamp_url: p.default_windows_timestamp_url.clone(),
+            }
         }));
         #[cfg(target_arch = "wasm32")]
         let distribute_view =
@@ -659,11 +675,25 @@ impl Workspace {
                 lp.open_for_node(node_id)
             }))
             .with_on_open_audit_report(open_audit_report);
+        let saved_layout = settings.borrow().layout.clamped();
+        lint_panel
+            .drawer_height
+            .set(saved_layout.lint_drawer_height);
+        theme_view.left_width.set(saved_layout.theme_left_width);
+        theme_view.right_width.set(saved_layout.theme_right_width);
+        materials_view
+            .outer_ratio
+            .set(saved_layout.materials_outer_ratio);
+        materials_view
+            .inner_ratio
+            .set(saved_layout.materials_inner_ratio);
         #[cfg(not(target_arch = "wasm32"))]
         let live_connect = {
             let lc = crate::live_connect::LiveConnectState::new().with_toasts(toasts.clone());
             lc.address_input
                 .set(settings.borrow().project.effective_live_connect_address());
+            lc.left_width.set(saved_layout.live_connect_left_width);
+            lc.right_width.set(saved_layout.live_connect_right_width);
             lc
         };
         Self {
@@ -688,10 +718,10 @@ impl Workspace {
             build_runner,
             distribute_view,
             lint_panel,
-            outer_ratio: Signal::new(0.18),
-            inner_ratio: Signal::new(0.75),
-            left_screens_height: Signal::new(168.0),
-            left_layers_ratio: Signal::new(0.42),
+            outer_ratio: Signal::new(saved_layout.outer_ratio),
+            inner_ratio: Signal::new(saved_layout.inner_ratio),
+            left_screens_height: Signal::new(saved_layout.left_screens_height),
+            left_layers_ratio: Signal::new(saved_layout.left_layers_ratio),
             app_theme,
             #[cfg(not(target_arch = "wasm32"))]
             app_theme_file: Rc::new(RefCell::new(None)),
@@ -1454,6 +1484,69 @@ impl Workspace {
         self.autosave.borrow_mut().clear_current_draft();
         self.autosave_saved_at.set(None);
         true
+    }
+
+    /// Persists the current window geometry and workspace split-pane ratios
+    /// into `settings.layout` so the next launch restores the user's layout.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn persist_layout_settings(&self, win_w: u32, win_h: u32, maximized: bool) {
+        let mut s = self.settings.borrow_mut();
+        s.layout.window_maximized = maximized;
+        if !maximized && win_w >= 800 && win_h >= 500 {
+            s.layout.window_width = win_w;
+            s.layout.window_height = win_h;
+        }
+        s.layout.outer_ratio = self.outer_ratio.get_untracked();
+        s.layout.inner_ratio = self.inner_ratio.get_untracked();
+        s.layout.left_screens_height = self.left_screens_height.get_untracked();
+        s.layout.left_layers_ratio = self.left_layers_ratio.get_untracked();
+        s.layout.lint_drawer_height = self.lint_panel.drawer_height.get_untracked();
+        s.layout.theme_left_width = self.theme_view.left_width.get_untracked();
+        s.layout.theme_right_width = self.theme_view.right_width.get_untracked();
+        s.layout.materials_outer_ratio = self.materials_view.outer_ratio.get_untracked();
+        s.layout.materials_inner_ratio = self.materials_view.inner_ratio.get_untracked();
+        s.layout.live_connect_left_width = self.live_connect.left_width.get_untracked();
+        s.layout.live_connect_right_width = self.live_connect.right_width.get_untracked();
+        s.layout = s.layout.clamped();
+        if let Err(e) = s.save() {
+            eprintln!("Failed to save layout settings: {e}");
+        }
+    }
+
+    /// Resets all workspace split-pane ratios back to factory defaults immediately.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn reset_panel_layout(&self) {
+        let def = crate::preferences::LayoutSettings::default();
+        self.outer_ratio.set(def.outer_ratio);
+        self.inner_ratio.set(def.inner_ratio);
+        self.left_screens_height.set(def.left_screens_height);
+        self.left_layers_ratio.set(def.left_layers_ratio);
+        self.lint_panel.drawer_height.set(def.lint_drawer_height);
+        self.theme_view.left_width.set(def.theme_left_width);
+        self.theme_view.right_width.set(def.theme_right_width);
+        self.materials_view
+            .outer_ratio
+            .set(def.materials_outer_ratio);
+        self.materials_view
+            .inner_ratio
+            .set(def.materials_inner_ratio);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.live_connect
+                .left_width
+                .set(def.live_connect_left_width);
+            self.live_connect
+                .right_width
+                .set(def.live_connect_right_width);
+        }
+        {
+            let mut s = self.settings.borrow_mut();
+            s.layout = def;
+            if let Err(e) = s.save() {
+                eprintln!("Failed to save reset layout settings: {e}");
+            }
+        }
+        self.show_info_toast("Reset window and panel layout to defaults");
     }
 
     /// Builds the full workspace view.

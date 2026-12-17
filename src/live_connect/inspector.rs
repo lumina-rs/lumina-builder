@@ -80,19 +80,43 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
                 )
                 .build(),
         );
-        header_items.push(
-            Tooltip::new("Clear all live property overrides across the connected app")
-                .key("lc-reset-all-tip")
-                .placement(OverlayAlignment::Bottom)
-                .trigger(
-                    widgets::button("Reset All")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ControlSize::Small)
-                        .on_click(clone!([state], move || state.clear_all_properties()))
-                        .build(),
-                )
-                .build(),
-        );
+        if state.reset_all_armed.get() {
+            header_items.push(
+                widgets::button("Confirm Reset")
+                    .variant(ButtonVariant::Danger)
+                    .size(ControlSize::Small)
+                    .on_click(clone!([state], move || {
+                        state.reset_all_armed.set(false);
+                        state.clear_all_properties();
+                    }))
+                    .build(),
+            );
+            header_items.push(
+                widgets::button("Cancel")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Small)
+                    .on_click(clone!([state.reset_all_armed => armed], move || {
+                        armed.set(false);
+                    }))
+                    .build(),
+            );
+        } else {
+            header_items.push(
+                Tooltip::new("Clear all live property overrides across the connected app")
+                    .key("lc-reset-all-tip")
+                    .placement(OverlayAlignment::Bottom)
+                    .trigger(
+                        widgets::button("Reset All")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Small)
+                            .on_click(clone!([state.reset_all_armed => armed], move || {
+                                armed.set(true);
+                            }))
+                            .build(),
+                    )
+                    .build(),
+            );
+        }
     }
     if selected_node.is_some() {
         header_items.push(
@@ -1106,7 +1130,7 @@ fn quad_edges_editor(
 
     let id = style.id;
     let first = values[0];
-    let mode_toggle = widgets::checkbox(is_individual, "Individual")
+    let mode_toggle = widgets::checkbox(is_individual, "Per Side")
         .build()
         .on_click_event(clone!([indiv_sig => sig, state], move |_| {
             let next = !sig.get_untracked();

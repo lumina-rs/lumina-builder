@@ -433,17 +433,17 @@ fn individual_edges_checkbox_works_from_zero() {
     tree.compute_layout_with_text(300.0, 1600.0, &mut FlatMeasurer)
         .expect("layout");
 
-    // First "Individual" checkbox belongs to Padding (currently None / 0).
+    // First "Per Side" checkbox belongs to Padding (currently None / 0).
     let mut checkbox_bounds = None;
     tree.for_each_view(|v| {
         if checkbox_bounds.is_none()
             && v.a11y().role == Role::Checkbox
-            && v.a11y().label.as_deref() == Some("Individual")
+            && v.a11y().label.as_deref() == Some("Per Side")
         {
             checkbox_bounds = tree.get_bounds(v.id());
         }
     });
-    let cb = checkbox_bounds.expect("Padding Individual checkbox");
+    let cb = checkbox_bounds.expect("Padding Per Side checkbox");
     let mut ctx = InteractionContext::new();
     let click = PointerEvent::new(cb.x + cb.width / 2.0, cb.y + cb.height / 2.0);
     tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);

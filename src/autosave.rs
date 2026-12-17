@@ -764,8 +764,8 @@ mod web {
                 web_sys::window().ok_or_else(|| "browser window unavailable".to_string())?;
             window
                 .local_storage()
-                .map_err(|e| format!("{e:?}"))?
-                .ok_or_else(|| "localStorage unavailable".to_string())
+                .map_err(|_| "browser storage is unavailable in this environment".to_string())?
+                .ok_or_else(|| "browser storage is unavailable in this environment".to_string())
         }
 
         fn session_storage() -> Option<web_sys::Storage> {
@@ -777,13 +777,13 @@ mod web {
         fn local_get(&self, key: &str) -> Result<Option<String>, String> {
             Self::local_storage()?
                 .get_item(key)
-                .map_err(|e| format!("{e:?}"))
+                .map_err(|_| "could not read saved draft from browser storage".to_string())
         }
 
         fn local_set(&self, key: &str, value: &str) -> Result<(), String> {
-            Self::local_storage()?
-                .set_item(key, value)
-                .map_err(|e| format!("browser storage write failed: {e:?}"))
+            Self::local_storage()?.set_item(key, value).map_err(|_| {
+                "browser storage write failed (storage may be full or restricted)".to_string()
+            })
         }
 
         fn local_remove(&self, key: &str) {
@@ -941,6 +941,24 @@ impl AutosaveController {
         &self.store
     }
 
+    /// Discards any recoverable crash drafts older than `retention_days` days.
+    /// Does nothing when `retention_days == 0` (keep forever).
+    pub fn prune_expired_drafts(&self, retention_days: u32) -> usize {
+        if retention_days == 0 {
+            return 0;
+        }
+        let now = now_unix_seconds();
+        let cutoff = now.saturating_sub(u64::from(retention_days) * 86_400);
+        let mut pruned = 0;
+        for entry in self.store.list_recoverable() {
+            if entry.saved_at > 0 && entry.saved_at < cutoff {
+                self.store.discard_entry(&entry);
+                pruned += 1;
+            }
+        }
+        pruned
+    }
+
     /// Advances the autosave state machine at `now`.
     ///
     /// Called on a 1-second interval from the app loop. Changes to `enabled`
@@ -1052,6 +1070,19 @@ impl AutosaveController {
 // Cross-platform Time & Tree Helpers
 // =============================================================================
 
+#[cfg(not(target_arch = "wasm32"))]
+static LOCAL_UTC_OFFSET_SECS: std::sync::atomic::AtomicI32 =
+    std::sync::atomic::AtomicI32::new(i32::MIN);
+
+/// Captures the process's local UTC offset while the process is still
+/// single-threaded (call once at startup in `main()` before spawning threads).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn init_local_utc_offset() {
+    if let Ok(offset) = time::UtcOffset::current_local_offset() {
+        LOCAL_UTC_OFFSET_SECS.store(offset.whole_seconds(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 pub(crate) fn now_unix_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1060,9 +1091,62 @@ pub(crate) fn now_unix_seconds() -> u64 {
 }
 
 /// Formats Unix seconds as a human-readable UTC timestamp (`YYYY-MM-DD  HH:MM:SS`).
+#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) fn format_utc_timestamp(secs: u64) -> String {
-    let days = (secs / 86_400) as i64;
-    let time_of_day = secs % 86_400;
+    format_shifted_timestamp(secs as i64)
+}
+
+/// Formats Unix seconds in the user's local timezone when available
+/// (`YYYY-MM-DD  HH:MM:SS`), falling back to `YYYY-MM-DD  HH:MM:SS UTC` when
+/// no local offset was captured (e.g. headless unit tests).
+pub(crate) fn format_local_timestamp(secs: u64) -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64((secs as f64) * 1000.0));
+        let year = date.get_full_year();
+        let month = date.get_month() + 1;
+        let day = date.get_date();
+        let hours = date.get_hours();
+        let minutes = date.get_minutes();
+        let seconds = date.get_seconds();
+        format!("{year:04}-{month:02}-{day:02}  {hours:02}:{minutes:02}:{seconds:02}")
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let offset = LOCAL_UTC_OFFSET_SECS.load(std::sync::atomic::Ordering::Relaxed);
+        if offset == i32::MIN {
+            format!("{} UTC", format_utc_timestamp(secs))
+        } else {
+            format_shifted_timestamp(secs as i64 + i64::from(offset))
+        }
+    }
+}
+
+/// Formats a concise relative age for `secs` against the current wall clock
+/// (e.g. `"Just now"`, `"5m ago"`, `"3h ago"`, `"2d ago"`).
+pub(crate) fn format_relative_age(secs: u64) -> String {
+    let now = now_unix_seconds();
+    if secs == 0 || now == 0 || secs > now {
+        return String::new();
+    }
+    let delta = now - secs;
+    if delta < 60 {
+        "Just now".to_string()
+    } else if delta < 3_600 {
+        format!("{}m ago", delta / 60)
+    } else if delta < 86_400 {
+        format!("{}h ago", delta / 3_600)
+    } else if delta < 86_400 * 30 {
+        format!("{}d ago", delta / 86_400)
+    } else {
+        String::new()
+    }
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn format_shifted_timestamp(shifted_secs: i64) -> String {
+    let days = shifted_secs.div_euclid(86_400);
+    let time_of_day = shifted_secs.rem_euclid(86_400) as u64;
     let hours = time_of_day / 3600;
     let minutes = (time_of_day % 3600) / 60;
     let seconds = time_of_day % 60;
@@ -1072,6 +1156,7 @@ pub(crate) fn format_utc_timestamp(secs: u64) -> String {
 
 /// Converts days since 1970-01-01 to `(year, month, day)` using Howard
 /// Hinnant's `civil_from_days` algorithm.
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn days_to_ymd(days_since_epoch: i64) -> (i32, u32, u32) {
     let z = days_since_epoch + 719_468;
     let era = z.div_euclid(146_097);

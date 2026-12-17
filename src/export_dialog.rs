@@ -252,6 +252,12 @@ pub struct ExportDialogState {
     last_lint_summary: Signal<Option<crate::design_lint::ExportLintSummary>>,
     /// Index of the preview tab most recently copied to clipboard (for inline `"Copied"` feedback).
     copied_tab: Signal<Option<usize>>,
+    /// Whether the re-export change list is expanded past its 2-line preview.
+    #[cfg(not(target_arch = "wasm32"))]
+    changes_expanded: Signal<bool>,
+    /// Inline `"Copied"` feedback for the change-list summary copy button.
+    #[cfg(not(target_arch = "wasm32"))]
+    changes_copied: Signal<bool>,
 }
 
 impl ExportDialogState {
@@ -280,6 +286,10 @@ impl ExportDialogState {
             #[cfg(not(target_arch = "wasm32"))]
             last_lint_summary: Signal::new(None),
             copied_tab: Signal::new(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            changes_expanded: Signal::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
+            changes_copied: Signal::new(false),
         }
     }
 
@@ -308,6 +318,8 @@ impl ExportDialogState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             *self.cached_preflight.borrow_mut() = None;
+            self.changes_expanded.set(false);
+            self.changes_copied.set(false);
         }
         self.code_list.scroll_signal().set(ScrollState::new());
         self.copied_tab.set(None);
@@ -330,6 +342,8 @@ impl ExportDialogState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             *self.cached_preflight.borrow_mut() = None;
+            self.changes_expanded.set(false);
+            self.changes_copied.set(false);
         }
         self.output_dir.set("");
         self.preview_tab.set(0);
@@ -507,13 +521,97 @@ fn build_dialog_from_snapshot(
     let raw_dir = state.output_dir.get();
 
     #[cfg(not(target_arch = "wasm32"))]
+    let can_export = generation.is_ok() && !has_lint_errors && !raw_dir.trim().is_empty();
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let do_export: Option<Rc<dyn Fn()>> = if let Ok(generated) = generation
+        && can_export
+    {
+        let generated = Rc::clone(generated);
+        let is_unsaved_project = snapshot.is_unsaved_project;
+        let export_lint = lint_report.export_summary();
+        Some(Rc::new(clone!(
+            [
+                state.output_dir => output_dir,
+                state.last_report => last_report,
+                state.last_cargo_features_added => last_cargo_features_added,
+                state.last_io_error => last_io_error,
+                state.last_saved_project_file => last_saved_project_file,
+                state.save_project_in_crate => save_project_in_crate,
+                state.last_lint_summary => last_lint_summary,
+                state.export_epoch => export_epoch,
+                state.cached_preflight => cached_preflight,
+                state.changes_copied => changes_copied,
+                on_exported,
+            ],
+            move || {
+                let dir = expand_tilde_path(&output_dir.get_untracked());
+                let save_lumina = is_unsaved_project && save_project_in_crate.get_untracked();
+                let lumina_path = dir.join(format!("{}.lumina", generated.crate_name));
+                if needs_overwrite_confirmation(&dir) {
+                    let confirmed = FileDialog::yes_no(
+                        "Export into Existing Directory?",
+                        &format!(
+                            "\"{}\" is not empty and does not contain a previous Lumina export.\n\n\
+                             Existing Cargo.toml, index.html, .gitignore, src/app.rs, and src/slots.rs \
+                             will be preserved, while src/ui.rs, src/main.rs, exported theme files, \
+                             and referenced assets may be overwritten. Continue?",
+                            dir.display()
+                        ),
+                    );
+                    if !confirmed {
+                        return;
+                    }
+                }
+                if save_lumina && lumina_path.exists() {
+                    let confirmed = FileDialog::yes_no(
+                        "Overwrite Existing Project File?",
+                        &format!(
+                            "\"{}\" already exists.\n\nOverwrite it with the current design?",
+                            lumina_path.display()
+                        ),
+                    );
+                    if !confirmed {
+                        return;
+                    }
+                }
+                match write_to_dir(&dir, &generated) {
+                    Ok(report) => {
+                        let features_added =
+                            ensure_required_lumina_ui_features(&dir, &generated)
+                                .unwrap_or_default();
+                        let saved_project = on_exported(&dir.to_string_lossy(), save_lumina);
+                        export_epoch.set(export_epoch.get().wrapping_add(1));
+                        *cached_preflight.borrow_mut() = None;
+                        changes_copied.set(false);
+                        last_io_error.set(None);
+                        last_cargo_features_added.set(features_added);
+                        last_saved_project_file.set(saved_project);
+                        last_lint_summary.set(Some(export_lint.clone()));
+                        last_report.set(Some(report));
+                    }
+                    Err(e) => {
+                        last_report.set(None);
+                        last_cargo_features_added.set(Vec::new());
+                        last_saved_project_file.set(None);
+                        last_lint_summary.set(None);
+                        last_io_error.set(Some(e.to_string()));
+                    }
+                }
+            }
+        )))
+    } else {
+        None
+    };
+
+    #[cfg(not(target_arch = "wasm32"))]
     {
         let dir_label = label("Crate directory")
             .caption()
             .weight(FontWeight::Medium)
             .build();
 
-        let dir_input = widgets::text_input(&state.output_dir)
+        let mut dir_builder = widgets::text_input(&state.output_dir)
             .key("export-output-dir")
             .placeholder("/path/to/my-app")
             .on_change(clone!(
@@ -521,15 +619,20 @@ fn build_dialog_from_snapshot(
                     state.last_report => report,
                     state.last_io_error => err,
                     state.last_saved_project_file => saved,
+                    state.changes_copied => copied,
                 ],
                 move |_| {
                     report.set(None);
                     err.set(None);
                     saved.set(None);
+                    copied.set(false);
                 }
-            ))
-            .build()
-            .flex_fill();
+            ));
+        if let Some(ref export_fn) = do_export {
+            let export_fn = Rc::clone(export_fn);
+            dir_builder = dir_builder.on_submit(move |_| export_fn());
+        }
+        let dir_input = dir_builder.build().flex_fill();
 
         let browse_btn = widgets::button("Browse\u{2026}")
             .variant(ButtonVariant::Secondary)
@@ -814,12 +917,16 @@ fn build_dialog_from_snapshot(
                         &state.last_cargo_features_added.get(),
                         state.last_saved_project_file.get().as_deref(),
                         state.last_lint_summary.get().as_ref(),
+                        &state.changes_expanded,
+                        &state.changes_copied,
                         tc,
                     ));
                 } else if !preflight.changes.is_empty() {
                     body_items.push(build_changes_box(
                         "Changes since last export",
                         &preflight.changes,
+                        &state.changes_expanded,
+                        &state.changes_copied,
                         tc,
                     ));
                 }
@@ -865,86 +972,15 @@ fn build_dialog_from_snapshot(
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let can_export = generation.is_ok() && !has_lint_errors && !raw_dir.trim().is_empty();
         let btn_label = if state.last_report.get().is_some() {
             "Export Again"
         } else {
             "Export Crate"
         };
         shell = shell.confirm_label(btn_label).confirm_disabled(!can_export);
-        if let Ok(generated) = generation
-            && can_export
-        {
-            let generated = Rc::clone(generated);
-            let is_unsaved_project = snapshot.is_unsaved_project;
-            let export_lint = lint_report.export_summary();
-            shell = shell.on_confirm(clone!(
-                [
-                    state.output_dir => output_dir,
-                    state.last_report => last_report,
-                    state.last_cargo_features_added => last_cargo_features_added,
-                    state.last_io_error => last_io_error,
-                    state.last_saved_project_file => last_saved_project_file,
-                    state.save_project_in_crate => save_project_in_crate,
-                    state.last_lint_summary => last_lint_summary,
-                    state.export_epoch => export_epoch,
-                    state.cached_preflight => cached_preflight,
-                ],
-                move || {
-                    let dir = expand_tilde_path(&output_dir.get_untracked());
-                    let save_lumina = is_unsaved_project && save_project_in_crate.get_untracked();
-                    let lumina_path = dir.join(format!("{}.lumina", generated.crate_name));
-                    if needs_overwrite_confirmation(&dir) {
-                        let confirmed = FileDialog::yes_no(
-                            "Export into Existing Directory?",
-                            &format!(
-                                "\"{}\" is not empty and does not contain a previous Lumina export.\n\n\
-                                 Existing Cargo.toml, index.html, .gitignore, src/app.rs, and src/slots.rs \
-                                 will be preserved, while src/ui.rs, src/main.rs, exported theme files, \
-                                 and referenced assets may be overwritten. Continue?",
-                                dir.display()
-                            ),
-                        );
-                        if !confirmed {
-                            return;
-                        }
-                    }
-                    if save_lumina && lumina_path.exists() {
-                        let confirmed = FileDialog::yes_no(
-                            "Overwrite Existing Project File?",
-                            &format!(
-                                "\"{}\" already exists.\n\nOverwrite it with the current design?",
-                                lumina_path.display()
-                            ),
-                        );
-                        if !confirmed {
-                            return;
-                        }
-                    }
-                    match write_to_dir(&dir, &generated) {
-                        Ok(report) => {
-                            let features_added =
-                                ensure_required_lumina_ui_features(&dir, &generated)
-                                    .unwrap_or_default();
-                            let saved_project = on_exported(&dir.to_string_lossy(), save_lumina);
-                            export_epoch.set(export_epoch.get().wrapping_add(1));
-                            *cached_preflight.borrow_mut() = None;
-                            last_io_error.set(None);
-                            last_cargo_features_added.set(features_added);
-                            last_saved_project_file.set(saved_project);
-                            last_lint_summary.set(Some(export_lint.clone()));
-                            last_report.set(Some(report));
-                        }
-                        Err(e) => {
-                            last_report.set(None);
-                            last_cargo_features_added.set(Vec::new());
-                            last_saved_project_file.set(None);
-                            last_lint_summary.set(None);
-                            last_io_error.set(Some(e.to_string()));
-                        }
-                    }
-                }
-            ));
+        if let Some(ref export_fn) = do_export {
+            let export_fn = Rc::clone(export_fn);
+            shell = shell.on_confirm(move || export_fn());
         }
     }
 
@@ -1084,22 +1120,25 @@ fn build_lint_gate_card(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
 fn build_report_banner(
     report: &ExportWriteReport,
     crate_name: &str,
     cargo_features_added: &[&'static str],
     saved_project_file: Option<&std::path::Path>,
     lint_summary: Option<&crate::design_lint::ExportLintSummary>,
+    changes_expanded: &Signal<bool>,
+    changes_copied: &Signal<bool>,
     tc: &ThemeColors,
 ) -> View {
     let headline = if report.is_reexport {
         format!(
-            "Re-exported crate `{crate_name}` to {}",
+            "Re-exported crate \u{201C}{crate_name}\u{201D} to {}",
             report.output_dir.display()
         )
     } else {
         format!(
-            "Exported crate `{crate_name}` to {}",
+            "Exported crate \u{201C}{crate_name}\u{201D} to {}",
             report.output_dir.display()
         )
     };
@@ -1107,7 +1146,7 @@ fn build_report_banner(
     let preserved = report.preserved_paths();
     let detail = if preserved.is_empty() {
         format!(
-            "Created {}  \u{00B7}  run `cargo run` in that folder to launch.",
+            "Created {}  \u{00B7}  run cargo run in that folder to launch.",
             written.join(", ")
         )
     } else {
@@ -1183,7 +1222,9 @@ fn build_report_banner(
     }
     let mut ordered: Vec<&ExportChange> = report.changes.iter().collect();
     ordered.sort_by_key(|c| !c.needs_action());
-    for change in ordered.iter().take(2) {
+    let expanded = changes_expanded.get();
+    let visible_limit = if expanded { ordered.len() } else { 2 };
+    for change in ordered.iter().take(visible_limit) {
         let color = if change.needs_action() {
             tc.warning
         } else {
@@ -1198,13 +1239,12 @@ fn build_report_banner(
                 .with_style(|s| s.width_percent(100.0).min_width(0.0)),
         );
     }
-    if report.changes.len() > 2 {
-        rows.push(
-            label(format!("… and {} more changes", report.changes.len() - 2))
-                .caption()
-                .tertiary()
-                .build(),
-        );
+    if !ordered.is_empty() {
+        rows.push(build_changes_footer(
+            &ordered,
+            changes_expanded,
+            changes_copied,
+        ));
     }
     vstack(rows).gap(Space::Xs).build().with_style(|s| {
         s.width_percent(100.0)
@@ -1217,7 +1257,13 @@ fn build_report_banner(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn build_changes_box(title: &str, changes: &[ExportChange], tc: &ThemeColors) -> View {
+fn build_changes_box(
+    title: &str,
+    changes: &[ExportChange],
+    changes_expanded: &Signal<bool>,
+    changes_copied: &Signal<bool>,
+    tc: &ThemeColors,
+) -> View {
     let mut rows = vec![
         label(title)
             .tier(TextTier::Caption)
@@ -1228,7 +1274,9 @@ fn build_changes_box(title: &str, changes: &[ExportChange], tc: &ThemeColors) ->
     // reminders (new events, `UiState` seam) are never truncated off.
     let mut ordered: Vec<&ExportChange> = changes.iter().collect();
     ordered.sort_by_key(|c| !c.needs_action());
-    for change in ordered.iter().take(2) {
+    let expanded = changes_expanded.get();
+    let visible_limit = if expanded { ordered.len() } else { 2 };
+    for change in ordered.iter().take(visible_limit) {
         let color = if change.needs_action() {
             tc.warning
         } else {
@@ -1243,14 +1291,11 @@ fn build_changes_box(title: &str, changes: &[ExportChange], tc: &ThemeColors) ->
                 .with_style(|s| s.width_percent(100.0).min_width(0.0)),
         );
     }
-    if changes.len() > 2 {
-        rows.push(
-            label(format!("… and {} more changes", changes.len() - 2))
-                .caption()
-                .tertiary()
-                .build(),
-        );
-    }
+    rows.push(build_changes_footer(
+        &ordered,
+        changes_expanded,
+        changes_copied,
+    ));
     vstack(rows).gap(Space::Xs).build().with_style(|s| {
         s.width_percent(100.0)
             .padding_vh(Space::Px(8.0), Space::Px(10.0))
@@ -1259,6 +1304,59 @@ fn build_changes_box(title: &str, changes: &[ExportChange], tc: &ThemeColors) ->
             .corner_radius(Radius::Px(6.0))
             .flex_shrink(0.0)
     })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn build_changes_footer(
+    ordered: &[&ExportChange],
+    changes_expanded: &Signal<bool>,
+    changes_copied: &Signal<bool>,
+) -> View {
+    let expanded = changes_expanded.get();
+    let copied = changes_copied.get();
+    let mut items: Vec<View> = Vec::new();
+    if ordered.len() > 2 {
+        let toggle_label = if expanded {
+            "Show fewer".to_string()
+        } else {
+            format!("Show all {} changes", ordered.len())
+        };
+        items.push(
+            widgets::button(toggle_label)
+                .variant(ButtonVariant::Ghost)
+                .size(widgets::ControlSize::Small)
+                .on_click(clone!([changes_expanded], move || {
+                    changes_expanded.set(!changes_expanded.get_untracked());
+                }))
+                .build(),
+        );
+    }
+    let summary_text: String = ordered
+        .iter()
+        .map(|c| format!("- {}", c.message()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    items.push(
+        Tooltip::new("Copy all export change notes to clipboard")
+            .key("export-copy-changes-tip")
+            .placement(OverlayAlignment::Top)
+            .trigger(
+                widgets::button(if copied {
+                    "Copied summary"
+                } else {
+                    "Copy summary"
+                })
+                .variant(ButtonVariant::Ghost)
+                .size(widgets::ControlSize::Small)
+                .on_click(clone!([changes_copied], move || {
+                    crate::editor_ui::copy_to_clipboard_quiet(&summary_text);
+                    changes_copied.set(true);
+                }))
+                .build(),
+            )
+            .build(),
+    );
+    hstack(items).gap(Space::Xs).build()
 }
 
 fn build_code_preview(

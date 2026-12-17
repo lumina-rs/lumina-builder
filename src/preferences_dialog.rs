@@ -26,11 +26,13 @@ use lumina_ui::widgets::{self, ColorSwatchState, NumberInputState, TextFieldStat
 use lumina_ui::{Radius, ScrollState, scroll_view};
 
 use crate::a11y_audit::WcagLevel;
+use crate::description::ThemeFileFormat;
 use crate::preferences::{
     BuilderTheme, CanvasBackground, DEFAULT_BUNDLE_ID_PREFIX, DEFAULT_LIVE_CONNECT_ADDRESS,
     LiveAppearance, MAX_AUTOSAVE_INTERVAL_SECS, MAX_GRID_SPACING, MAX_HISTORY_SNAPSHOTS,
-    MIN_AUTOSAVE_INTERVAL_SECS, MIN_GRID_SPACING, MIN_HISTORY_SNAPSHOTS, SchemePreference,
-    Settings, format_hex_color, parse_hex_color,
+    MAX_RECOVERY_RETENTION_DAYS, MAX_TOOLTIP_DELAY_MS, MIN_AUTOSAVE_INTERVAL_SECS,
+    MIN_GRID_SPACING, MIN_HISTORY_SNAPSHOTS, MIN_TOOLTIP_DELAY_MS, SchemePreference, Settings,
+    format_hex_color, parse_hex_color,
 };
 use crate::theme::SizePreset;
 
@@ -63,6 +65,7 @@ pub struct PreferencesState {
     canvas_bg_swatch: ColorSwatchState,
     accent_swatch: ColorSwatchState,
     accent_enabled: Signal<bool>,
+    tooltip_delay_ms: NumberInputState,
 
     // ── Project signals ─────────────────────────────────────────────────
     save_dir: TextFieldState,
@@ -73,6 +76,8 @@ pub struct PreferencesState {
     save_project_in_crate_default: Signal<bool>,
     autosave_enabled: Signal<bool>,
     autosave_interval_secs: NumberInputState,
+    recovery_retention_days: NumberInputState,
+    default_theme_format: widgets::SelectState,
     version_history_enabled: Signal<bool>,
     max_history_snapshots: NumberInputState,
 
@@ -84,9 +89,15 @@ pub struct PreferencesState {
     snap_artboard_resize: Signal<bool>,
     lint_badges_visible: Signal<bool>,
     default_wcag_level: widgets::SelectState,
+    preview_fallback_toasts: Signal<bool>,
 
     // ── Developer signals ───────────────────────────────────────────────
     default_bundle_id_prefix: TextFieldState,
+    default_author: TextFieldState,
+    default_macos_signing_identity: TextFieldState,
+    default_macos_apple_id: TextFieldState,
+    default_macos_team_id: TextFieldState,
+    default_windows_timestamp_url: TextFieldState,
     default_live_connect_address: TextFieldState,
 
     /// Scroll state for the content panel.
@@ -159,6 +170,9 @@ impl PreferencesState {
             canvas_bg_swatch: ColorSwatchState::new(initial_canvas_bg),
             accent_swatch: ColorSwatchState::new(initial_accent),
             accent_enabled: Signal::new(settings.appearance.accent_color.is_some()),
+            tooltip_delay_ms: NumberInputState::new(
+                settings.appearance.effective_tooltip_delay_ms() as f32,
+            ),
             save_dir: TextFieldState::new(&settings.project.default_save_dir),
             export_dir: TextFieldState::new(&settings.project.default_export_dir),
             show_welcome_on_startup: Signal::new(settings.project.show_welcome_on_startup),
@@ -171,6 +185,12 @@ impl PreferencesState {
             autosave_interval_secs: NumberInputState::new(
                 settings.project.effective_autosave_interval_secs() as f32,
             ),
+            recovery_retention_days: NumberInputState::new(
+                settings.project.effective_recovery_retention_days() as f32,
+            ),
+            default_theme_format: widgets::SelectState::new(Some(theme_format_to_index(
+                settings.project.default_theme_format,
+            ))),
             version_history_enabled: Signal::new(settings.project.version_history_enabled),
             max_history_snapshots: NumberInputState::new(
                 settings.project.effective_max_history_snapshots() as f32,
@@ -184,8 +204,18 @@ impl PreferencesState {
             default_wcag_level: widgets::SelectState::new(Some(wcag_level_to_index(
                 settings.editor.default_wcag_level,
             ))),
+            preview_fallback_toasts: Signal::new(settings.editor.preview_fallback_toasts),
             default_bundle_id_prefix: TextFieldState::new(
                 &settings.project.default_bundle_id_prefix,
+            ),
+            default_author: TextFieldState::new(&settings.project.default_author),
+            default_macos_signing_identity: TextFieldState::new(
+                &settings.project.default_macos_signing_identity,
+            ),
+            default_macos_apple_id: TextFieldState::new(&settings.project.default_macos_apple_id),
+            default_macos_team_id: TextFieldState::new(&settings.project.default_macos_team_id),
+            default_windows_timestamp_url: TextFieldState::new(
+                &settings.project.default_windows_timestamp_url,
             ),
             default_live_connect_address: TextFieldState::new(
                 &settings.project.default_live_connect_address,
@@ -253,6 +283,11 @@ impl PreferencesState {
         target.appearance.size_preset = size_preset;
         target.appearance.accent_color = accent_color;
         target.appearance.canvas_background = canvas_background;
+        target.appearance.tooltip_delay_ms =
+            self.tooltip_delay_ms
+                .get_untracked()
+                .round()
+                .clamp(MIN_TOOLTIP_DELAY_MS as f32, MAX_TOOLTIP_DELAY_MS as f32) as u32;
 
         target.project.default_save_dir = self.save_dir.get_untracked();
         target.project.default_export_dir = self.export_dir.get_untracked();
@@ -267,6 +302,13 @@ impl PreferencesState {
                 MIN_AUTOSAVE_INTERVAL_SECS as f32,
                 MAX_AUTOSAVE_INTERVAL_SECS as f32,
             ) as u32;
+        target.project.recovery_retention_days =
+            self.recovery_retention_days
+                .get_untracked()
+                .round()
+                .clamp(0.0, MAX_RECOVERY_RETENTION_DAYS as f32) as u32;
+        target.project.default_theme_format =
+            theme_format_from_index(self.default_theme_format.get_untracked().unwrap_or(0));
         target.project.version_history_enabled = self.version_history_enabled.get_untracked();
         target.project.max_history_snapshots = self
             .max_history_snapshots
@@ -275,6 +317,13 @@ impl PreferencesState {
             .clamp(MIN_HISTORY_SNAPSHOTS as f32, MAX_HISTORY_SNAPSHOTS as f32)
             as usize;
         target.project.default_bundle_id_prefix = self.default_bundle_id_prefix.get_untracked();
+        target.project.default_author = self.default_author.get_untracked();
+        target.project.default_macos_signing_identity =
+            self.default_macos_signing_identity.get_untracked();
+        target.project.default_macos_apple_id = self.default_macos_apple_id.get_untracked();
+        target.project.default_macos_team_id = self.default_macos_team_id.get_untracked();
+        target.project.default_windows_timestamp_url =
+            self.default_windows_timestamp_url.get_untracked();
         target.project.default_live_connect_address =
             self.default_live_connect_address.get_untracked();
 
@@ -291,6 +340,7 @@ impl PreferencesState {
         target.editor.lint_badges_visible = self.lint_badges_visible.get_untracked();
         target.editor.default_wcag_level =
             wcag_level_from_index(self.default_wcag_level.get_untracked().unwrap_or(0));
+        target.editor.preview_fallback_toasts = self.preview_fallback_toasts.get_untracked();
     }
 
     /// Take a snapshot of current state (call when dialog opens).
@@ -304,6 +354,7 @@ impl PreferencesState {
         self.scheme.close();
         self.size.close();
         self.canvas_bg.close();
+        self.default_theme_format.close();
         self.default_wcag_level.close();
     }
 
@@ -837,6 +888,38 @@ impl PreferencesState {
             ));
         }
 
+        let def_tooltip_delay = defaults.appearance.effective_tooltip_delay_ms() as f32;
+        let tooltip_delay_modified = (self.tooltip_delay_ms.get() - def_tooltip_delay).abs() >= 0.5;
+        let body = theme.text_style(TextTier::Body);
+        items.push(section_heading("Interaction", tc.text, body));
+        items.push(pref_row_resettable_tipped(
+            "Tooltip delay (ms)",
+            "Hover delay before toolbar and control tooltips appear.",
+            "prefs-tip-tooltip-delay",
+            widgets::number_input(&self.tooltip_delay_ms)
+                .key("prefs-tooltip-delay")
+                .range(MIN_TOOLTIP_DELAY_MS as f32, MAX_TOOLTIP_DELAY_MS as f32)
+                .step(50.0)
+                .on_change(clone!([self.live => live], move |ms: f32| {
+                    live.set_tooltip_delay_ms(ms.round() as u32);
+                }))
+                .build(),
+            tc.text_secondary,
+            small,
+            field_reset_btn(
+                "tooltip-delay",
+                "Tooltip delay (ms)",
+                tooltip_delay_modified,
+                clone!(
+                    [self.tooltip_delay_ms => num, self.live => live],
+                    move || {
+                        num.set(def_tooltip_delay);
+                        live.set_tooltip_delay_ms(def_tooltip_delay.round() as u32);
+                    }
+                ),
+            ),
+        ));
+
         vstack(items).gap(Space::Md).build().fill_width()
     }
 
@@ -1169,6 +1252,47 @@ impl PreferencesState {
             ),
             label(autosave_hint).caption().tertiary().wrap().build(),
         ]);
+        let def_retention = defaults.project.effective_recovery_retention_days() as f32;
+        let retention_modified = (self.recovery_retention_days.get() - def_retention).abs() >= 0.5;
+        items.push(pref_row_resettable_tipped(
+            "Draft retention (days)",
+            "Prune unrecovered crash drafts older than this many days on startup (0 = keep forever).",
+            "prefs-tip-recovery-retention",
+            widgets::number_input(&self.recovery_retention_days)
+                .key("prefs-recovery-retention")
+                .range(0.0, MAX_RECOVERY_RETENTION_DAYS as f32)
+                .step(1.0)
+                .build(),
+            tc.text_secondary,
+            small,
+            field_reset_btn(
+                "recovery-retention",
+                "Draft retention (days)",
+                retention_modified,
+                clone!([self.recovery_retention_days => num], move || {
+                    num.set(def_retention);
+                }),
+            ),
+        ));
+        let theme_fmt_labels = ["TOML (.theme.toml)", "JSON (.theme.json)"];
+        let def_fmt_idx = theme_format_to_index(defaults.project.default_theme_format);
+        let fmt_modified = self.default_theme_format.get().unwrap_or(def_fmt_idx) != def_fmt_idx;
+        items.push(pref_row_resettable_tipped(
+            "Default theme format",
+            "Serialization format used when customizing a built-in theme in a project.",
+            "prefs-tip-theme-format",
+            widgets::select_with_state(&theme_fmt_labels, &self.default_theme_format).build(),
+            tc.text_secondary,
+            small,
+            field_reset_btn(
+                "default-theme-format",
+                "Default theme format",
+                fmt_modified,
+                clone!([self.default_theme_format => sel], move || {
+                    sel.set(Some(def_fmt_idx));
+                }),
+            ),
+        ));
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1335,6 +1459,9 @@ impl PreferencesState {
         let wcag_labels = ["WCAG AA (4.5:1)", "WCAG AAA (7.0:1)"];
         let def_wcag_idx = wcag_level_to_index(defaults.editor.default_wcag_level);
         let wcag_modified = self.default_wcag_level.get().unwrap_or(def_wcag_idx) != def_wcag_idx;
+
+        let def_preview_toasts = defaults.editor.preview_fallback_toasts;
+        let preview_toasts_modified = self.preview_fallback_toasts.get() != def_preview_toasts;
 
         let items = vec![
             section_heading("Canvas Navigation & Grid", tc.text, body),
@@ -1528,6 +1655,37 @@ impl PreferencesState {
                     }),
                 ),
             ),
+            section_heading("Live Preview", tc.text, body),
+            toggle_row_resettable(
+                Tooltip::new(
+                    "Show an informational toast when a named event fires in Live Preview without a configured Toast Reaction.",
+                )
+                .key("prefs-tip-preview-fallback-toasts")
+                .trigger(
+                    widgets::toggle(
+                        &self.preview_fallback_toasts,
+                        "Show fallback event toasts in Live Preview",
+                    )
+                    .on_change(clone!(
+                        [self.live => live],
+                        move |enabled: bool| live.set_preview_fallback_toasts(enabled)
+                    ))
+                    .build(),
+                )
+                .build(),
+                field_reset_btn(
+                    "preview-fallback-toasts",
+                    "Show fallback event toasts in Live Preview",
+                    preview_toasts_modified,
+                    clone!(
+                        [self.preview_fallback_toasts => sig, self.live => live],
+                        move || {
+                            sig.set(def_preview_toasts);
+                            live.set_preview_fallback_toasts(def_preview_toasts);
+                        }
+                    ),
+                ),
+            ),
             section_heading("View Guides", tc.text, body),
             guides_row,
             label("Per-view guides open on demand via F1 or the toolbar Guide button. Unviewed guides show an accent dot on the button.").caption().tertiary()
@@ -1546,6 +1704,15 @@ impl PreferencesState {
 
         let bundle_modified =
             self.default_bundle_id_prefix.get() != defaults.project.default_bundle_id_prefix;
+        let author_modified = self.default_author.get() != defaults.project.default_author;
+        let mac_id_modified = self.default_macos_signing_identity.get()
+            != defaults.project.default_macos_signing_identity;
+        let mac_apple_modified =
+            self.default_macos_apple_id.get() != defaults.project.default_macos_apple_id;
+        let mac_team_modified =
+            self.default_macos_team_id.get() != defaults.project.default_macos_team_id;
+        let win_ts_modified = self.default_windows_timestamp_url.get()
+            != defaults.project.default_windows_timestamp_url;
         let live_addr_modified = self.default_live_connect_address.get()
             != defaults.project.default_live_connect_address;
 
@@ -1570,7 +1737,100 @@ impl PreferencesState {
                     }),
                 ),
             ),
-            label("Reverse-DNS organization prefix used when initializing Distribute identifiers (e.g. com.acme \u{2192} com.acme.my-app).")
+            pref_row_resettable_tipped(
+                "Default author(s)",
+                "Prefilled as Cargo package authors when opening Distribute on a project without authors.",
+                "prefs-tip-default-author",
+                widgets::text_input(&self.default_author)
+                    .key("prefs-default-author")
+                    .placeholder("Your Name <you@example.com>")
+                    .build(),
+                tc.text_secondary,
+                small,
+                field_reset_btn(
+                    "default-author",
+                    "Default author(s)",
+                    author_modified,
+                    clone!([self.default_author => field], move || field.set("")),
+                ),
+            ),
+            pref_row_resettable_tipped(
+                "macOS Signing ID",
+                "Default code-signing identity name (non-secret) prefilled in Distribute for macOS builds.",
+                "prefs-tip-macos-signing",
+                widgets::text_input(&self.default_macos_signing_identity)
+                    .key("prefs-macos-signing-id")
+                    .placeholder("Developer ID Application: …")
+                    .build(),
+                tc.text_secondary,
+                small,
+                field_reset_btn(
+                    "macos-signing-id",
+                    "macOS Signing ID",
+                    mac_id_modified,
+                    clone!([self.default_macos_signing_identity => field], move || {
+                        field.set("");
+                    }),
+                ),
+            ),
+            pref_row_resettable_tipped(
+                "macOS Apple ID",
+                "Default Apple ID email (non-secret) prefilled for macOS notarization.",
+                "prefs-tip-macos-apple-id",
+                widgets::text_input(&self.default_macos_apple_id)
+                    .key("prefs-macos-apple-id")
+                    .placeholder("dev@example.com")
+                    .build(),
+                tc.text_secondary,
+                small,
+                field_reset_btn(
+                    "macos-apple-id",
+                    "macOS Apple ID",
+                    mac_apple_modified,
+                    clone!([self.default_macos_apple_id => field], move || {
+                        field.set("");
+                    }),
+                ),
+            ),
+            pref_row_resettable_tipped(
+                "macOS Team ID",
+                "Default 10-character Apple Developer Team ID prefilled for macOS notarization.",
+                "prefs-tip-macos-team-id",
+                widgets::text_input(&self.default_macos_team_id)
+                    .key("prefs-macos-team-id")
+                    .placeholder("ABCDE12345")
+                    .build(),
+                tc.text_secondary,
+                small,
+                field_reset_btn(
+                    "macos-team-id",
+                    "macOS Team ID",
+                    mac_team_modified,
+                    clone!([self.default_macos_team_id => field], move || {
+                        field.set("");
+                    }),
+                ),
+            ),
+            pref_row_resettable_tipped(
+                "Windows Timestamp",
+                "Default Authenticode RFC-3161 timestamp server URL prefilled for Windows code signing.",
+                "prefs-tip-win-ts-url",
+                widgets::text_input(&self.default_windows_timestamp_url)
+                    .key("prefs-win-timestamp-url")
+                    .placeholder("http://timestamp.digicert.com")
+                    .build(),
+                tc.text_secondary,
+                small,
+                field_reset_btn(
+                    "win-timestamp-url",
+                    "Windows Timestamp URL",
+                    win_ts_modified,
+                    clone!([self.default_windows_timestamp_url => field], move || {
+                        field.set("");
+                    }),
+                ),
+            ),
+            label("Non-secret Distribute defaults applied whenever a project leaves those fields blank. Passwords and certificates stay in OS keychains or environment variables.")
                 .caption()
                 .tertiary()
                 .wrap()
@@ -1654,6 +1914,10 @@ impl PreferencesState {
             }
         }
 
+        let delay_ms = s.appearance.effective_tooltip_delay_ms();
+        self.tooltip_delay_ms.set(delay_ms as f32);
+        self.live.set_tooltip_delay_ms(delay_ms);
+
         self.save_dir.set(&s.project.default_save_dir);
         self.export_dir.set(&s.project.default_export_dir);
         self.show_welcome_on_startup
@@ -1666,12 +1930,25 @@ impl PreferencesState {
         self.autosave_enabled.set(s.project.autosave_enabled);
         self.autosave_interval_secs
             .set(s.project.effective_autosave_interval_secs() as f32);
+        self.recovery_retention_days
+            .set(s.project.effective_recovery_retention_days() as f32);
+        self.default_theme_format
+            .sync(Some(theme_format_to_index(s.project.default_theme_format)));
         self.version_history_enabled
             .set(s.project.version_history_enabled);
         self.max_history_snapshots
             .set(s.project.effective_max_history_snapshots() as f32);
         self.default_bundle_id_prefix
             .set(&s.project.default_bundle_id_prefix);
+        self.default_author.set(&s.project.default_author);
+        self.default_macos_signing_identity
+            .set(&s.project.default_macos_signing_identity);
+        self.default_macos_apple_id
+            .set(&s.project.default_macos_apple_id);
+        self.default_macos_team_id
+            .set(&s.project.default_macos_team_id);
+        self.default_windows_timestamp_url
+            .set(&s.project.default_windows_timestamp_url);
         self.default_live_connect_address
             .set(&s.project.default_live_connect_address);
 
@@ -1693,6 +1970,24 @@ impl PreferencesState {
             .set_lint_badges_visible(s.editor.lint_badges_visible);
         self.default_wcag_level
             .sync(Some(wcag_level_to_index(s.editor.default_wcag_level)));
+        self.preview_fallback_toasts
+            .set(s.editor.preview_fallback_toasts);
+        self.live
+            .set_preview_fallback_toasts(s.editor.preview_fallback_toasts);
+    }
+}
+
+fn theme_format_to_index(format: ThemeFileFormat) -> usize {
+    match format {
+        ThemeFileFormat::Toml => 0,
+        ThemeFileFormat::Json => 1,
+    }
+}
+
+fn theme_format_from_index(idx: usize) -> ThemeFileFormat {
+    match idx {
+        1 => ThemeFileFormat::Json,
+        _ => ThemeFileFormat::Toml,
     }
 }
 
