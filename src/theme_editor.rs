@@ -41,6 +41,8 @@ pub fn app_theme_to_base_name(theme: &AppTheme) -> &'static str {
         AppTheme::Win11Dark => "win11_dark",
         AppTheme::BreezeLight => "breeze_light",
         AppTheme::BreezeDark => "breeze_dark",
+        AppTheme::AdwaitaLight => "adwaita_light",
+        AppTheme::AdwaitaDark => "adwaita_dark",
         AppTheme::HighContrast => "high_contrast",
         AppTheme::HighContrastDark => "high_contrast_dark",
     }
@@ -64,6 +66,8 @@ pub fn base_name_to_app_theme(slug: &str) -> Option<AppTheme> {
         "win11_dark" => Some(AppTheme::Win11Dark),
         "breeze_light" | "breeze" => Some(AppTheme::BreezeLight),
         "breeze_dark" => Some(AppTheme::BreezeDark),
+        "adwaita_light" | "adwaita" => Some(AppTheme::AdwaitaLight),
+        "adwaita_dark" => Some(AppTheme::AdwaitaDark),
         "high_contrast" | "high_contrast_light" => Some(AppTheme::HighContrast),
         "high_contrast_dark" => Some(AppTheme::HighContrastDark),
         _ => None,
@@ -165,9 +169,10 @@ pub fn companion_dark_base(slug: &str) -> &'static str {
         "glass_light" | "glass" => "glass_dark",
         "win11_light" | "win11" => "win11_dark",
         "breeze_light" | "breeze" => "breeze_dark",
+        "adwaita_light" | "adwaita" => "adwaita_dark",
         "high_contrast" | "high_contrast_light" => "high_contrast_dark",
         "obsidian" | "glass_dark" | "ember" | "solstice" | "win11_dark" | "breeze_dark"
-        | "high_contrast_dark" => {
+        | "adwaita_dark" | "high_contrast_dark" => {
             // Already dark; preserve canonical slug or fall back to obsidian.
             match slug {
                 "glass_dark" => "glass_dark",
@@ -175,6 +180,7 @@ pub fn companion_dark_base(slug: &str) -> &'static str {
                 "solstice" => "solstice",
                 "win11_dark" => "win11_dark",
                 "breeze_dark" => "breeze_dark",
+                "adwaita_dark" => "adwaita_dark",
                 "high_contrast_dark" => "high_contrast_dark",
                 _ => "obsidian",
             }
@@ -189,20 +195,24 @@ pub fn companion_light_base(slug: &str) -> &'static str {
         "glass_dark" => "glass_light",
         "win11_dark" => "win11_light",
         "breeze_dark" => "breeze_light",
+        "adwaita_dark" => "adwaita_light",
         "high_contrast_dark" => "high_contrast",
         "frosted" | "glass" | "glass_light" | "default" | "aqua" | "aqua_graphite" | "vista"
-        | "vista_graphite" | "win11_light" | "breeze_light" | "high_contrast" => match slug {
-            "glass" | "glass_light" => "glass_light",
-            "default" => "default",
-            "aqua" => "aqua",
-            "aqua_graphite" => "aqua_graphite",
-            "vista" => "vista",
-            "vista_graphite" => "vista_graphite",
-            "win11_light" => "win11_light",
-            "breeze_light" => "breeze_light",
-            "high_contrast" => "high_contrast",
-            _ => "frosted",
-        },
+        | "vista_graphite" | "win11_light" | "breeze_light" | "adwaita_light" | "high_contrast" => {
+            match slug {
+                "glass" | "glass_light" => "glass_light",
+                "default" => "default",
+                "aqua" => "aqua",
+                "aqua_graphite" => "aqua_graphite",
+                "vista" => "vista",
+                "vista_graphite" => "vista_graphite",
+                "win11_light" => "win11_light",
+                "breeze_light" => "breeze_light",
+                "adwaita_light" => "adwaita_light",
+                "high_contrast" => "high_contrast",
+                _ => "frosted",
+            }
+        }
         _ => "frosted",
     }
 }

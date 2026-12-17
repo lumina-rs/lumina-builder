@@ -107,6 +107,8 @@ pub(crate) fn resolve_app_theme(app_theme: &AppTheme) -> Rc<dyn Theme> {
         AppTheme::Win11Dark => Rc::new(lumina_ui::theme::Win11Theme::dark()),
         AppTheme::BreezeLight => Rc::new(lumina_ui::theme::BreezeTheme::new()),
         AppTheme::BreezeDark => Rc::new(lumina_ui::theme::BreezeTheme::dark()),
+        AppTheme::AdwaitaLight => Rc::new(lumina_ui::theme::AdwaitaTheme::new()),
+        AppTheme::AdwaitaDark => Rc::new(lumina_ui::theme::AdwaitaTheme::dark()),
         AppTheme::HighContrast => Rc::new(lumina_ui::theme::HighContrastTheme::new()),
         AppTheme::HighContrastDark => Rc::new(lumina_ui::theme::HighContrastTheme::dark()),
     }

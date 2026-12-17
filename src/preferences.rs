@@ -228,6 +228,8 @@ impl BuilderTheme {
         ("win11_dark", "Windows 11 Dark"),
         ("breeze_light", "Breeze Light"),
         ("breeze_dark", "Breeze Dark"),
+        ("adwaita_light", "Adwaita Light"),
+        ("adwaita_dark", "Adwaita Dark"),
         ("high_contrast", "High Contrast"),
         ("high_contrast_dark", "High Contrast Dark"),
     ];

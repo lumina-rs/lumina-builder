@@ -54,6 +54,10 @@ pub enum AppTheme {
     BreezeLight,
     /// Breeze Dark — KDE Plasma's flat dark control language.
     BreezeDark,
+    /// Adwaita Light — GNOME / libadwaita's tonal light control language.
+    AdwaitaLight,
+    /// Adwaita Dark — GNOME / libadwaita's tonal dark control language.
+    AdwaitaDark,
     /// High Contrast — light WCAG AAA (7:1+) accessible theme.
     HighContrast,
     /// High Contrast Dark — dark WCAG AAA (7:1+) accessible theme.
@@ -234,6 +238,8 @@ impl AppTheme {
         AppTheme::Win11Dark,
         AppTheme::BreezeLight,
         AppTheme::BreezeDark,
+        AppTheme::AdwaitaLight,
+        AppTheme::AdwaitaDark,
         AppTheme::HighContrast,
         AppTheme::HighContrastDark,
     ];
@@ -256,6 +262,8 @@ impl AppTheme {
             Self::Win11Dark => "Windows 11 Dark",
             Self::BreezeLight => "Breeze Light",
             Self::BreezeDark => "Breeze Dark",
+            Self::AdwaitaLight => "Adwaita Light",
+            Self::AdwaitaDark => "Adwaita Dark",
             Self::HighContrast => "High Contrast",
             Self::HighContrastDark => "High Contrast Dark",
             Self::Custom => "Custom Theme",
@@ -279,6 +287,7 @@ impl AppTheme {
             | Self::Solstice
             | Self::Win11Dark
             | Self::BreezeDark
+            | Self::AdwaitaDark
             | Self::HighContrastDark => lumina::ColorScheme::Dark,
             Self::Frosted
             | Self::GlassLight
@@ -289,6 +298,7 @@ impl AppTheme {
             | Self::VistaGraphite
             | Self::Win11Light
             | Self::BreezeLight
+            | Self::AdwaitaLight
             | Self::HighContrast
             | Self::Custom => lumina::ColorScheme::Light,
         }
@@ -315,6 +325,7 @@ impl AppTheme {
             Self::GlassLight => Self::GlassDark,
             Self::Win11Light => Self::Win11Dark,
             Self::BreezeLight => Self::BreezeDark,
+            Self::AdwaitaLight => Self::AdwaitaDark,
             Self::HighContrast => Self::HighContrastDark,
             Self::Obsidian
             | Self::GlassDark
@@ -322,6 +333,7 @@ impl AppTheme {
             | Self::Solstice
             | Self::Win11Dark
             | Self::BreezeDark
+            | Self::AdwaitaDark
             | Self::HighContrastDark => self.clone(),
             _ => Self::Obsidian,
         }
@@ -333,6 +345,7 @@ impl AppTheme {
             Self::GlassDark => Self::GlassLight,
             Self::Win11Dark => Self::Win11Light,
             Self::BreezeDark => Self::BreezeLight,
+            Self::AdwaitaDark => Self::AdwaitaLight,
             Self::HighContrastDark => Self::HighContrast,
             Self::Frosted
             | Self::GlassLight
@@ -343,6 +356,7 @@ impl AppTheme {
             | Self::VistaGraphite
             | Self::Win11Light
             | Self::BreezeLight
+            | Self::AdwaitaLight
             | Self::HighContrast => self.clone(),
             _ => Self::Frosted,
         }

@@ -2415,6 +2415,8 @@ fn theme_constructor(app_theme: &AppTheme) -> &'static str {
         AppTheme::Win11Dark => "lumina_ui::theme::Win11Theme::dark()",
         AppTheme::BreezeLight => "lumina_ui::theme::BreezeTheme::new()",
         AppTheme::BreezeDark => "lumina_ui::theme::BreezeTheme::dark()",
+        AppTheme::AdwaitaLight => "lumina_ui::theme::AdwaitaTheme::new()",
+        AppTheme::AdwaitaDark => "lumina_ui::theme::AdwaitaTheme::dark()",
         AppTheme::HighContrast => "HighContrastTheme::new()",
         AppTheme::HighContrastDark => "HighContrastTheme::dark()",
         AppTheme::Custom => "FrostedTheme::new()",
@@ -2681,6 +2683,8 @@ fn app_theme_bg_hex(theme: &AppTheme) -> &'static str {
         AppTheme::Win11Dark => "#202020",
         AppTheme::BreezeLight => "#eff0f1",
         AppTheme::BreezeDark => "#202326",
+        AppTheme::AdwaitaLight => "#fafafb",
+        AppTheme::AdwaitaDark => "#222226",
         AppTheme::HighContrast => "#ffffff",
         AppTheme::HighContrastDark => "#000000",
     }
