@@ -1251,8 +1251,10 @@ impl PreviewState {
             .label("Preview artboard")
             .children(frame_children);
 
-        // Floating state-cycling bar above the artboard when the active screen
-        // (or top overlay) contains stateful nodes (§1.16).
+        // Mount the state switcher out-of-flow and reserve a fixed top band
+        // whenever any screen in the project has states so navigating between
+        // stateful and stateless screens never shifts the artboard.
+        let project_has_states = proj.screens.iter().any(|s| subtree_has_states(&s.root));
         let state_source_idx = active_overlays
             .last()
             .map(|o| o.screen_idx)
@@ -1263,14 +1265,34 @@ impl PreviewState {
             .and_then(|s| self.build_preview_state_bar(&s.root, &active_node_states, &*studio));
 
         let mut stage_children = Vec::with_capacity(3);
-        if let Some(bar) = state_bar {
-            stage_children.push(bar);
-        }
         stage_children.push(artboard_frame);
         if sim.screen_reader {
             stage_children.push(self.build_screen_reader_caption_bar(&*studio));
         }
+        if let Some(bar) = state_bar {
+            stage_children.push(
+                View::new()
+                    .key("preview-state-bar-host")
+                    .style(
+                        Style::new()
+                            .absolute()
+                            .top(8.0)
+                            .left(0.0)
+                            .width_percent(100.0)
+                            .row()
+                            .justify(lumina::JustifyContent::Center)
+                            .z_index(15.0)
+                            .pointer_events_none(),
+                    )
+                    .child(bar),
+            );
+        }
 
+        let stage_top_pad = if project_has_states {
+            Space::Px(56.0)
+        } else {
+            Space::Lg
+        };
         let stage = View::new()
             .key("preview-stage")
             .style(
@@ -1281,7 +1303,7 @@ impl PreviewState {
                     .min_height(0.0)
                     .center()
                     .gap(Space::Sm)
-                    .padding(Space::Lg)
+                    .padding_edges(stage_top_pad, Space::Lg, Space::Lg, Space::Lg)
                     .background(stc.background)
                     .overflow(Overflow::Hidden),
             )
@@ -3525,11 +3547,18 @@ impl PreviewState {
                         .padding_vh(Space::Xs, Space::Sm)
                         .background(stc.surface)
                         .border(1.0, stc.border)
-                        .corner_radius(Radius::Lg),
+                        .corner_radius(Radius::Lg)
+                        .pointer_events(true),
                 )
                 .children(bar_items),
         )
     }
+}
+
+fn subtree_has_states(node: &WidgetNode) -> bool {
+    node.has_states()
+        || node.children.iter().any(subtree_has_states)
+        || node.states.values().any(subtree_has_states)
 }
 
 fn collect_visible_stateful_nodes(
@@ -4913,6 +4942,84 @@ mod tests {
             assert!(
                 has_blur(&tree, &drawer_root_key),
                 "{app_theme:?}: drawer root Panel must carry backdrop blur"
+            );
+        }
+    }
+
+    #[test]
+    fn preview_state_bar_does_not_shift_or_overlap_artboard_across_screens() {
+        use lumina::ViewTree;
+
+        let proj = crate::workspace::sample_project();
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+
+        for (vw, vh) in [(1280.0, 800.0), (1280.0, 680.0)] {
+            // 1. Dashboard (no states)
+            preview.trigger_nav("Dashboard", NavMode::Reset, None);
+            let mut dash_tree = ViewTree::new(preview.build()).expect("dashboard tree");
+            dash_tree.compute_layout(vw, vh).expect("dashboard layout");
+            assert!(
+                dash_tree.find_view_by_key("preview-state-bar").is_none(),
+                "Dashboard has no stateful nodes"
+            );
+            let dash_artboard = dash_tree
+                .get_bounds(
+                    dash_tree
+                        .find_view_by_key("preview-artboard")
+                        .expect("dashboard artboard"),
+                )
+                .expect("dashboard artboard bounds");
+
+            // 2. Tasks (has stateful nodes -> state bar appears above stage)
+            preview.trigger_nav("Tasks", NavMode::Reset, None);
+            let mut tasks_tree = ViewTree::new(preview.build()).expect("tasks tree");
+            tasks_tree.compute_layout(vw, vh).expect("tasks layout");
+            let tasks_artboard = tasks_tree
+                .get_bounds(
+                    tasks_tree
+                        .find_view_by_key("preview-artboard")
+                        .expect("tasks artboard"),
+                )
+                .expect("tasks artboard bounds");
+            let bar_id = tasks_tree
+                .find_view_by_key("preview-state-bar")
+                .expect("Tasks screen must render preview-state-bar");
+            let bar_bounds = tasks_tree
+                .get_bounds(bar_id)
+                .expect("preview-state-bar bounds");
+
+            assert!(
+                (dash_artboard.x - tasks_artboard.x).abs() < 0.01
+                    && (dash_artboard.y - tasks_artboard.y).abs() < 0.01
+                    && (dash_artboard.width - tasks_artboard.width).abs() < 0.01
+                    && (dash_artboard.height - tasks_artboard.height).abs() < 0.01,
+                "artboard shifted at {vw}x{vh}: dashboard={dash_artboard:?}, tasks={tasks_artboard:?}"
+            );
+            assert!(
+                bar_bounds.height > 10.0 && bar_bounds.bottom() <= tasks_artboard.y,
+                "state bar must sit cleanly above artboard at {vw}x{vh}: bar={bar_bounds:?}, artboard={tasks_artboard:?}"
+            );
+
+            // State bar itself must remain hittable despite pointer_events_none on its host.
+            let hit = tasks_tree
+                .node_at(
+                    bar_bounds.x + bar_bounds.width * 0.5,
+                    bar_bounds.y + bar_bounds.height * 0.5,
+                )
+                .expect("state bar center must hit a view");
+            let mut cur = Some(hit);
+            let mut inside_bar = false;
+            while let Some(id) = cur {
+                if id == bar_id {
+                    inside_bar = true;
+                    break;
+                }
+                cur = tasks_tree.find_parent(id);
+            }
+            assert!(
+                inside_bar,
+                "pointer hit at state bar center must land inside preview-state-bar"
             );
         }
     }
