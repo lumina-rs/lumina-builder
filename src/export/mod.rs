@@ -4039,8 +4039,14 @@ mod tests {
             .children
             .push(button("on_click", EventAction::navigate_back()));
 
-        // 4 sugar overlays (default properties + default dismiss_on_backdrop)
-        let quick_modal = Screen::new_overlay("QuickModal", ScreenPresentation::modal());
+        // 4 sugar overlays (lumina-ui sugar defaults + default dismiss_on_backdrop)
+        let quick_modal = Screen::new_overlay(
+            "QuickModal",
+            ScreenPresentation::Modal {
+                max_width: None,
+                max_height: None,
+            },
+        );
         let filter_sheet = Screen::new_overlay("FilterSheet", ScreenPresentation::sheet());
         let nav_drawer = Screen::new_overlay(
             "NavDrawer",
@@ -4881,6 +4887,88 @@ mod tests {
             assert_eq!(
                 generated.ui_rs, formatted,
                 "control_size export ui.rs must be rustfmt-clean"
+            );
+        }
+    }
+
+    #[test]
+    fn taskflow_glass_adaptive_export_pairs_themes_clips_shell_elevates_modal_and_adapts_presets() {
+        use crate::description::{AppTheme, MaterialPreset, MaterialRef, Widget, WidgetNode};
+
+        let mut proj = crate::workspace::sample_project();
+        proj.set_adaptive_builtin_theme(AppTheme::GlassLight);
+        // Also exercise a GlassRegular preset in an adaptive project.
+        let mut glass_badge_host = WidgetNode::new(Widget::Panel { glass: None });
+        glass_badge_host.style.material = Some(MaterialRef::Preset(MaterialPreset::GlassRegular));
+        proj.screens[0].root.children.push(glass_badge_host);
+
+        let generated = generate(&proj).expect("TaskFlow adaptive glass export succeeds");
+
+        // 1. Adaptive theme pairs GlassTheme::light() and GlassTheme::dark() (not ObsidianTheme).
+        assert!(
+            generated.main_rs.contains("GlassTheme::light()")
+                && generated.main_rs.contains("GlassTheme::dark()"),
+            "main.rs must pair Glass Light & Dark:\n{}",
+            generated.main_rs
+        );
+        assert!(
+            !generated.main_rs.contains("ObsidianTheme"),
+            "main.rs must not leave ObsidianTheme paired:\n{}",
+            generated.main_rs
+        );
+
+        // 2. Shell-scoped NavigationStack clips page transitions to the RouteOutlet bounds.
+        assert!(
+            generated.ui_rs.contains(".clip_to_bounds(true)"),
+            "shell-wrapped NavigationStack must set .clip_to_bounds(true)"
+        );
+
+        // 3. New Task modal exports explicit max_width: Some(420.0) and elevates its root panel.
+        assert!(
+            generated.ui_rs.contains("max_width: Some(420.0),"),
+            "New Task modal must export explicit 420px max_width"
+        );
+        let new_task_fn_start = generated
+            .ui_rs
+            .find("fn new_task_view(")
+            .expect("new_task_view emitted");
+        let new_task_fn = &generated.ui_rs[new_task_fn_start..];
+        let new_task_fn_end = new_task_fn.find("\nfn ").unwrap_or(new_task_fn.len());
+        let new_task_body = &new_task_fn[..new_task_fn_end];
+        assert!(
+            new_task_body.contains(".variant(PanelVariant::Elevated)"),
+            "new_task_view root panel must use PanelVariant::Elevated:\n{new_task_body}"
+        );
+
+        // 4. Adaptive presets resolve at runtime via preferences().color_scheme.
+        assert!(
+            generated
+                .ui_rs
+                .contains("fn preset_elevated_card_material() -> Material"),
+            "adaptive ElevatedCard must emit a deduplicated helper fn"
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("if preferences().color_scheme.is_dark()"),
+            "adaptive preset helper must branch on preferences().color_scheme.is_dark()"
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("Material::glass(GlassVariant::Regular, preferences().color_scheme)"),
+            "adaptive GlassRegular must pass preferences().color_scheme"
+        );
+
+        // 5. Generated main.rs must be rustfmt-clean and ui.rs must parse cleanly in rustfmt.
+        if let Some(formatted_main) = rustfmt(&generated.main_rs) {
+            assert_eq!(
+                generated.main_rs, formatted_main,
+                "TaskFlow adaptive glass main.rs must be rustfmt-clean"
+            );
+            assert!(
+                rustfmt(&generated.ui_rs).is_some(),
+                "TaskFlow adaptive glass ui.rs must be syntactically valid Rust"
             );
         }
     }

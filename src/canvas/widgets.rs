@@ -263,7 +263,7 @@ pub(super) fn render_widget(
     children: Vec<View>,
     ctx: &RenderContext<'_>,
 ) -> View {
-    render_widget_with_validation(widget, style, children, ctx, None, None, false, None)
+    render_widget_with_validation(widget, style, children, ctx, None, None, false, false, None)
 }
 
 #[inline(never)]
@@ -276,6 +276,7 @@ pub(super) fn render_widget_with_validation(
     validation: Option<lumina_ui::ValidationResult>,
     shortcut_hint: Option<lumina::Shortcut>,
     is_active_route: bool,
+    elevated_panel: bool,
     scroll_key_prefix: Option<&str>,
 ) -> View {
     if let Some(cs) = style.control_size {
@@ -288,6 +289,7 @@ pub(super) fn render_widget_with_validation(
                 validation,
                 shortcut_hint,
                 is_active_route,
+                elevated_panel,
                 scroll_key_prefix,
             )
         });
@@ -300,6 +302,7 @@ pub(super) fn render_widget_with_validation(
         validation,
         shortcut_hint,
         is_active_route,
+        elevated_panel,
         scroll_key_prefix,
     )
 }
@@ -314,6 +317,7 @@ fn render_widget_with_validation_inner(
     validation: Option<lumina_ui::ValidationResult>,
     shortcut_hint: Option<lumina::Shortcut>,
     is_active_route: bool,
+    elevated_panel: bool,
     scroll_key_prefix: Option<&str>,
 ) -> View {
     let theme = ctx.theme;
@@ -339,6 +343,7 @@ fn render_widget_with_validation_inner(
             theme,
             ctx.tokens,
             resolved_material.as_ref(),
+            elevated_panel,
             scroll_key_prefix,
         ),
 
@@ -429,6 +434,7 @@ fn shared_ctx<'a>(ctx: &'a RenderContext<'a>) -> SharedWidgetCtx<'a> {
 }
 
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn render_layout_widget(
     widget: &Widget,
     style: &NodeStyle,
@@ -436,6 +442,7 @@ fn render_layout_widget(
     theme: &dyn Theme,
     tokens: &crate::tokens::ResolvedTokens,
     material: Option<&lumina::Material>,
+    elevated_panel: bool,
     scroll_key_prefix: Option<&str>,
 ) -> View {
     match widget {
@@ -471,7 +478,13 @@ fn render_layout_widget(
         Widget::SplitView { ratio, vertical } => {
             widget_render::render_split_view(children, *ratio, *vertical, false, theme)
         }
-        Widget::Panel { glass } => widget_render::render_panel(children, *glass, material, theme),
+        Widget::Panel { glass } => widget_render::render_panel_with_variant(
+            children,
+            *glass,
+            material,
+            elevated_panel,
+            theme,
+        ),
         Widget::Toolbar => widget_render::render_toolbar(children, theme),
         Widget::StatusBar => widget_render::render_status_bar(children, theme),
         _ => unreachable!("dispatched by category"),

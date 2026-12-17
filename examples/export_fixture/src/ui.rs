@@ -118,7 +118,10 @@ pub fn view(state: &AppState) -> View {
         )
         .child(
             Presented::new(&state.ui.quick_modal_visible)
-                .presentation(Presentation::modal())
+                .presentation(Presentation::Modal {
+                    max_width: Some(420.0),
+                    max_height: None,
+                })
                 .dismiss_on_backdrop(false)
                 .content({
                     let state = state.clone();
@@ -525,6 +528,7 @@ fn filter_sheet_view(state: &AppState) -> View {
 
 fn quick_modal_view(state: &AppState) -> View {
     panel()
+        .variant(PanelVariant::Elevated)
         .build(vec![
             hstack(vec![
                 label("QuickModal")
@@ -560,6 +564,7 @@ fn quick_modal_view(state: &AppState) -> View {
 
 fn nav_drawer_view(state: &AppState) -> View {
     panel()
+        .variant(PanelVariant::Elevated)
         .build(vec![
             hstack(vec![
                 label("NavDrawer")

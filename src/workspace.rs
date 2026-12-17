@@ -826,14 +826,7 @@ impl Workspace {
                 crate::theme_editor::ThemePole::Light
             };
             let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
-                if is_dark_choice {
-                    p.dark_app_theme = Some(chosen.clone());
-                    if p.app_theme == AppTheme::Custom {
-                        p.app_theme = chosen.default_light_companion();
-                    }
-                } else {
-                    p.app_theme = chosen.clone();
-                }
+                p.set_adaptive_builtin_theme(chosen.clone());
             });
             if committed {
                 self.theme_view.active_pole.set(target_pole);

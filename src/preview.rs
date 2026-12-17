@@ -1202,6 +1202,7 @@ impl PreviewState {
             self.render_interactive_node_scoped(
                 &shell.root,
                 true,
+                false,
                 &proj,
                 &*app_theme,
                 app_scheme,
@@ -1891,8 +1892,16 @@ impl PreviewState {
             let root_owns_surface = widget_render::node_supplies_own_surface(&screen.root);
             let root_owns_drawer_surface =
                 widget_render::node_supplies_full_height_surface(&screen.root);
-            let body =
-                self.render_interactive_node(&screen.root, true, proj, app_theme, app_scheme);
+            let body = self.render_interactive_node_scoped(
+                &screen.root,
+                true,
+                ov.presentation.uses_elevated_panel(),
+                proj,
+                app_theme,
+                app_scheme,
+                None,
+                None,
+            );
             let ov_id = ov.id;
             let base_z = (stack_idx as f32) * 20.0;
             let dismiss_on_backdrop = ov.dismiss_on_backdrop;
@@ -1928,18 +1937,25 @@ impl PreviewState {
                         max_width,
                         max_height,
                     } => {
-                        let mw = max_width.map(|w| w.min(artboard_w)).unwrap_or_else(|| {
-                            (artboard_w - 48.0).clamp(160.0, 420.0).min(artboard_w)
-                        });
-                        let mh = max_height
-                            .map(|h| h.min(artboard_h))
-                            .unwrap_or_else(|| (artboard_h - 48.0).max(80.0));
+                        // Mirror `lumina_ui::StandardResolver::resolve_presentation`:
+                        // optional caps clamp to the artboard; `None` gives the
+                        // root the full artboard bounds with no hidden 420px cap.
+                        let root_style = screen
+                            .root
+                            .effective_style(proj.breakpoints.classify(artboard_w));
+                        let avail_w = max_width.map(|w| w.min(artboard_w)).unwrap_or(artboard_w);
+                        let avail_h = max_height.map(|h| h.min(artboard_h)).unwrap_or(artboard_h);
                         let mut card_style = Style::new()
                             .column()
-                            .width(mw)
-                            .max_width(artboard_w)
-                            .max_height(mh)
+                            .max_width(avail_w)
+                            .max_height(avail_h)
                             .pointer_events(true);
+                        if matches!(root_style.width, Some(Dimension::Percent(_))) {
+                            card_style = card_style.width(avail_w);
+                        }
+                        if matches!(root_style.height, Some(Dimension::Percent(_))) {
+                            card_style = card_style.height(avail_h);
+                        }
                         if !root_owns_surface {
                             card_style = widget_render::apply_overlay_surface(
                                 card_style,
@@ -2465,7 +2481,9 @@ impl PreviewState {
         theme: &dyn Theme,
         scheme: ColorScheme,
     ) -> View {
-        self.render_interactive_node_scoped(raw_node, is_root, proj, theme, scheme, None, None)
+        self.render_interactive_node_scoped(
+            raw_node, is_root, false, proj, theme, scheme, None, None,
+        )
     }
 
     #[inline(never)]
@@ -2474,6 +2492,7 @@ impl PreviewState {
         &self,
         raw_node: &WidgetNode,
         is_root: bool,
+        elevated_overlay_root: bool,
         proj: &Project,
         theme: &dyn Theme,
         scheme: ColorScheme,
@@ -2498,6 +2517,7 @@ impl PreviewState {
             self.render_interactive_node_body(
                 node,
                 is_root,
+                elevated_overlay_root,
                 size_class,
                 proj,
                 theme,
@@ -2514,6 +2534,7 @@ impl PreviewState {
         &self,
         node: &WidgetNode,
         is_root: bool,
+        elevated_overlay_root: bool,
         size_class: crate::description::ResponsiveSizeClass,
         proj: &Project,
         theme: &dyn Theme,
@@ -2540,6 +2561,7 @@ impl PreviewState {
                         out.push(self.render_interactive_node_scoped(
                             child,
                             false,
+                            false,
                             proj,
                             theme,
                             scheme,
@@ -2557,6 +2579,7 @@ impl PreviewState {
                 .map(|c| {
                     self.render_interactive_node_scoped(
                         c,
+                        false,
                         false,
                         proj,
                         theme,
@@ -2605,6 +2628,7 @@ impl PreviewState {
             theme,
             &resolved_tokens,
             resolved_material.as_ref(),
+            elevated_overlay_root,
             item_ctx,
             outlet_slot,
         );
@@ -2727,6 +2751,7 @@ impl PreviewState {
         theme: &dyn Theme,
         tokens: &crate::tokens::ResolvedTokens,
         material: Option<&lumina::Material>,
+        elevated_overlay_root: bool,
         item_ctx: Option<&PreviewRepeaterCtx>,
         outlet_slot: Option<&std::cell::RefCell<Option<View>>>,
     ) -> View {
@@ -2819,9 +2844,13 @@ impl PreviewState {
             Widget::SplitView { ratio, vertical } => {
                 widget_render::render_split_view(children, *ratio, *vertical, true, theme)
             }
-            Widget::Panel { glass } => {
-                widget_render::render_panel(children, *glass, material, theme)
-            }
+            Widget::Panel { glass } => widget_render::render_panel_with_variant(
+                children,
+                *glass,
+                material,
+                elevated_overlay_root,
+                theme,
+            ),
             Widget::Toolbar => widget_render::render_toolbar(children, theme),
             Widget::StatusBar => widget_render::render_status_bar(children, theme),
 
@@ -5022,5 +5051,97 @@ mod tests {
                 "pointer hit at state bar center must land inside preview-state-bar"
             );
         }
+    }
+
+    #[test]
+    fn modal_width_and_elevated_overlay_panel_match_presentation() {
+        use crate::description::{AppTheme, DEFAULT_MODAL_MAX_WIDTH};
+        use lumina::ViewTree;
+
+        // 1. Sample project's New Task modal uses explicit DEFAULT_MODAL_MAX_WIDTH
+        //    and elevates its root Panel so ObsidianTheme also blurs it.
+        let mut proj = crate::workspace::sample_project();
+        let new_task_screen = proj
+            .screens
+            .iter()
+            .find(|s| s.name == "New Task")
+            .expect("New Task overlay screen");
+        assert_eq!(
+            new_task_screen.presentation,
+            ScreenPresentation::Modal {
+                max_width: Some(DEFAULT_MODAL_MAX_WIDTH),
+                max_height: None,
+            }
+        );
+        let new_task_root_key = format!("pv-{}", new_task_screen.root.id.0);
+
+        proj.set_adaptive_builtin_theme(AppTheme::Obsidian);
+        let preview = PreviewState::new(Signal::new(proj.clone()));
+        preview.dark_mode.set(true);
+        preview.open_at(Some(0));
+        preview.fire_action(&EventAction::present_overlay("New Task"));
+
+        let mut tree = ViewTree::new(preview.build()).expect("modal tree");
+        tree.compute_layout(1280.0, 900.0).expect("modal layout");
+        let card_bounds = tree
+            .get_bounds(tree.find_view_by_key("preview-ov-card-1").expect("card 1"))
+            .expect("card 1 bounds");
+        assert!(
+            (card_bounds.width - DEFAULT_MODAL_MAX_WIDTH).abs() < 1.0,
+            "default modal must lay out at DEFAULT_MODAL_MAX_WIDTH ({DEFAULT_MODAL_MAX_WIDTH}), got {}",
+            card_bounds.width
+        );
+        let root_style = tree
+            .get_style(
+                tree.find_view_by_key(&new_task_root_key)
+                    .expect("New Task root Panel"),
+            )
+            .expect("New Task root style");
+        assert!(
+            root_style.backdrop_blur > 0.0
+                || root_style
+                    .inline_material
+                    .as_ref()
+                    .and_then(|m| m.to_config().backdrop)
+                    .is_some_and(|b| b.blur_radius > 0.0),
+            "elevated overlay root Panel must carry blur on ObsidianTheme"
+        );
+
+        // 2. When max_width is explicitly None, Preview must NOT invent a hidden
+        //    420px cap: a `width: 100%` modal stretches to the artboard width,
+        //    matching `lumina_ui::Presentation::Modal { max_width: None }` 1:1.
+        let mut unbounded_proj = proj;
+        if let Some(s) = unbounded_proj
+            .screens
+            .iter_mut()
+            .find(|s| s.name == "New Task")
+        {
+            s.presentation = ScreenPresentation::Modal {
+                max_width: None,
+                max_height: None,
+            };
+        }
+        let artboard_w = unbounded_proj.screens[0].width;
+        let unbounded_preview = PreviewState::new(Signal::new(unbounded_proj));
+        unbounded_preview.open_at(Some(0));
+        unbounded_preview.fire_action(&EventAction::present_overlay("New Task"));
+        let mut unbounded_tree = ViewTree::new(unbounded_preview.build()).expect("unbounded tree");
+        unbounded_tree
+            .compute_layout(1280.0, 900.0)
+            .expect("unbounded layout");
+        let unbounded_bounds = unbounded_tree
+            .get_bounds(
+                unbounded_tree
+                    .find_view_by_key("preview-ov-card-1")
+                    .expect("unbounded card 1"),
+            )
+            .expect("unbounded card bounds");
+        // Artboard frame has a 1px border on each side, so inner width is artboard_w - 2.
+        let inner_artboard_w = artboard_w - 2.0;
+        assert!(
+            (unbounded_bounds.width - inner_artboard_w).abs() < 1.0,
+            "unbounded modal with width: 100% must span inner artboard ({inner_artboard_w}), got {}",
+            unbounded_bounds.width
+        );
     }
 }

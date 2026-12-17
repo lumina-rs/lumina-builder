@@ -819,6 +819,37 @@ impl Project {
         }
     }
 
+    /// Updates the matching Light or Dark built-in slot in [`AppearanceMode::Adaptive`]
+    /// mode. When `chosen` belongs to a paired light/dark family (e.g. Glass,
+    /// Win11, Breeze, High Contrast, Frosted/Obsidian) and the opposite slot
+    /// still holds the previous theme's default companion (or `None` / `Custom`),
+    /// advances the opposite slot to `chosen`'s family companion while preserving
+    /// standalone themes and explicit cross-family pairings.
+    pub fn set_adaptive_builtin_theme(&mut self, chosen: AppTheme) {
+        if chosen.color_scheme() == lumina::ColorScheme::Dark {
+            let prev_dark = self.effective_dark_app_theme();
+            let light_companion = chosen.default_light_companion();
+            let has_paired_family = light_companion.default_dark_companion() == chosen;
+            let light_was_default_pair = self.app_theme == AppTheme::Custom
+                || (has_paired_family && self.app_theme == prev_dark.default_light_companion());
+            self.dark_app_theme = Some(chosen);
+            if light_was_default_pair {
+                self.app_theme = light_companion;
+            }
+        } else {
+            let prev_light = self.app_theme.clone();
+            let dark_companion = chosen.default_dark_companion();
+            let has_paired_family = dark_companion.default_light_companion() == chosen;
+            let dark_was_default_pair = self.dark_app_theme.is_none()
+                || (has_paired_family
+                    && self.dark_app_theme.as_ref() == Some(&prev_light.default_dark_companion()));
+            self.app_theme = chosen;
+            if dark_was_default_pair {
+                self.dark_app_theme = Some(dark_companion);
+            }
+        }
+    }
+
     /// Returns the [`AppTheme`] displayed for `dark_pole`: in
     /// [`AppearanceMode::Adaptive`] when `dark_pole` is true and the project
     /// uses a built-in theme, returns [`effective_dark_app_theme`](Self::effective_dark_app_theme);

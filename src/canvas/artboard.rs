@@ -145,6 +145,7 @@ impl CanvasState {
                     materials: &proj.materials,
                     keyboard_shortcuts: &proj.keyboard_shortcuts,
                     active_route_name: Some(screen.name.as_str()),
+                    elevated_overlay_root: false,
                     scheme,
                     size_class,
                     font_scale: sim.font_scale(),
@@ -749,17 +750,25 @@ impl CanvasState {
                 max_width,
                 max_height,
             } => {
-                let card_w = max_width
-                    .map(|w| w.clamp(120.0, sw))
-                    .unwrap_or_else(|| (sw - 48.0).clamp(160.0, 420.0).min(sw));
+                // Mirror `lumina_ui::StandardResolver::resolve_presentation`:
+                // optional caps clamp to the artboard; `None` gives the root
+                // the full artboard bounds rather than inventing a hidden cap.
+                let root_style = screen.root.effective_style(proj.breakpoints.classify(sw));
+                let avail_w = max_width.map(|w| w.clamp(120.0, sw)).unwrap_or(sw);
+                let avail_h = max_height.map(|h| h.clamp(80.0, sh)).unwrap_or(sh);
+                let start_w = max_width.map(|w| w.clamp(120.0, sw)).unwrap_or_else(|| {
+                    match root_style.width {
+                        Some(lumina::Dimension::Px(px)) => px.clamp(120.0, sw),
+                        _ => sw,
+                    }
+                });
                 let card_h = max_height.map(|h| h.clamp(80.0, sh));
                 let start_h = card_h.unwrap_or_else(|| (sh * 0.55).clamp(120.0, sh));
 
-                let mut card_style = Style::new()
-                    .column()
-                    .width(card_w)
-                    .max_width(sw)
-                    .max_height(card_h.unwrap_or((sh - 48.0).max(80.0)));
+                let mut card_style = Style::new().column().max_width(avail_w).max_height(avail_h);
+                if matches!(root_style.width, Some(lumina::Dimension::Percent(_))) {
+                    card_style = card_style.width(avail_w);
+                }
                 if !root_owns_surface {
                     card_style = crate::widget_render::apply_overlay_surface(
                         card_style,
@@ -770,13 +779,15 @@ impl CanvasState {
                 }
                 if let Some(h) = card_h {
                     card_style = card_style.height(h);
+                } else if matches!(root_style.height, Some(lumina::Dimension::Percent(_))) {
+                    card_style = card_style.height(avail_h);
                 }
 
                 let w_handle = self.build_overlay_resize_handle(
                     "overlay-resize-modal-w",
                     OverlayResizeKind::ModalWidth,
                     screen_idx,
-                    card_w,
+                    start_w,
                     sw,
                     sh,
                     true,

@@ -11,8 +11,8 @@ use lumina_ui::widgets::{
 use lumina_ui::{Radius, StateStore};
 
 use crate::description::{
-    Artboard, DEFAULT_ARTBOARD_GAP, DEFAULT_DRAWER_SIZE, DrawerEdgeKind, Project,
-    ProjectBreakpoints, ResponsiveSizeClass, Screen, ScreenPresentation, SheetDetent,
+    Artboard, DEFAULT_ARTBOARD_GAP, DEFAULT_DRAWER_SIZE, DEFAULT_MODAL_MAX_WIDTH, DrawerEdgeKind,
+    Project, ProjectBreakpoints, ResponsiveSizeClass, Screen, ScreenPresentation, SheetDetent,
     StackDirection, WidgetNode,
 };
 use crate::validation::{DETENT_FRACTION, NON_NEGATIVE, SCREEN_SIZE};
@@ -735,7 +735,7 @@ pub(super) fn build_presentation_section(
             let cur_mw = *max_width;
             let cur_mh = *max_height;
 
-            let default_w = (screen.width - 48.0).clamp(160.0, 420.0);
+            let default_w = (screen.width - 48.0).clamp(160.0, DEFAULT_MODAL_MAX_WIDTH);
             let mw_toggle = widgets::checkbox(cur_mw.is_some(), "Max Width")
                 .build()
                 .on_click_event(clone!([doc], move |_| {

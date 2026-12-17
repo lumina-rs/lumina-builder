@@ -220,6 +220,13 @@ impl SheetDetent {
 /// Default drawer thickness in logical pixels (matches `lumina-ui`).
 pub const DEFAULT_DRAWER_SIZE: f32 = 280.0;
 
+/// Default modal max width in logical pixels.
+///
+/// Stored explicitly on `ScreenPresentation::modal()` so Canvas, Live Preview,
+/// Inspector, and exported `Presentation::Modal` all use one source of truth
+/// instead of preview/canvas inventing an implicit cap when `max_width` is `None`.
+pub const DEFAULT_MODAL_MAX_WIDTH: f32 = 420.0;
+
 fn default_drawer_size() -> f32 {
     DEFAULT_DRAWER_SIZE
 }
@@ -265,7 +272,7 @@ pub enum ScreenPresentation {
 impl ScreenPresentation {
     pub fn modal() -> Self {
         Self::Modal {
-            max_width: None,
+            max_width: Some(DEFAULT_MODAL_MAX_WIDTH),
             max_height: None,
         }
     }
@@ -287,6 +294,15 @@ impl ScreenPresentation {
 
     pub fn is_overlay(&self) -> bool {
         !self.is_replace()
+    }
+
+    /// Whether this overlay floats as an elevated panel surface (`PanelVariant::Elevated`)
+    /// over the underlying screen (modals, sheets, and drawers).
+    pub fn uses_elevated_panel(&self) -> bool {
+        matches!(
+            self,
+            Self::Modal { .. } | Self::Sheet { .. } | Self::Drawer { .. }
+        )
     }
 
     pub fn style_index(&self) -> usize {

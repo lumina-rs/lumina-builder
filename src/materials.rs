@@ -626,6 +626,53 @@ impl MaterialPreset {
             _ => emit_material_expr(&self.to_config(scheme)),
         }
     }
+
+    /// Whether this preset produces different visuals in Light vs Dark mode.
+    pub fn is_scheme_adaptive(self) -> bool {
+        matches!(self, Self::GlassRegular | Self::GlassClear)
+            || self.to_config(ColorScheme::Light) != self.to_config(ColorScheme::Dark)
+    }
+
+    /// Deterministic helper function base name emitted by adaptive codegen for
+    /// multi-line scheme-aware presets.
+    pub const fn helper_fn_name(self) -> &'static str {
+        match self {
+            Self::GlassRegular => "preset_glass_regular_material",
+            Self::GlassClear => "preset_glass_clear_material",
+            Self::RefractiveLens => "preset_refractive_lens_material",
+            Self::ProgressiveFrost => "preset_progressive_frost_material",
+            Self::SmokedGlass => "preset_smoked_glass_material",
+            Self::ElevatedCard => "preset_elevated_card_material",
+            Self::MattePaper => "preset_matte_paper_material",
+            Self::AccentCallout => "preset_accent_callout_material",
+            Self::BrushedMetal => "preset_brushed_metal_material",
+            Self::AnodizedDark => "preset_anodized_dark_material",
+            Self::RecessedDisplay => "preset_recessed_display_material",
+            Self::SoftEmbossed => "preset_soft_embossed_material",
+            Self::NeonGlow => "preset_neon_glow_material",
+            Self::HolographicFoil => "preset_holographic_foil_material",
+            Self::EnergyShield => "preset_energy_shield_material",
+            Self::LiquidRipple => "preset_liquid_ripple_material",
+            Self::ConcaveLens => "preset_concave_lens_material",
+        }
+    }
+
+    /// Function body for an adaptive preset helper that resolves Light vs Dark
+    /// at runtime via `preferences().color_scheme`.
+    pub fn adaptive_rust_body(self) -> String {
+        let dark = emit_material_expr(&self.to_config(ColorScheme::Dark));
+        let light = emit_material_expr(&self.to_config(ColorScheme::Light));
+        let mut out = String::from("if preferences().color_scheme.is_dark() {\n");
+        for line in dark.lines() {
+            let _ = writeln!(out, "    {line}");
+        }
+        out.push_str("} else {\n");
+        for line in light.lines() {
+            let _ = writeln!(out, "    {line}");
+        }
+        out.push('}');
+        out
+    }
 }
 
 // =============================================================================

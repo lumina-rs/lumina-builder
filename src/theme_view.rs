@@ -860,9 +860,10 @@ impl ThemeViewState {
         let pole = self.active_pole.get_untracked();
         if project.is_adaptive() && pole == ThemePole::Dark {
             let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
-                p.dark_app_theme = Some(app_theme.clone());
-                if p.app_theme == AppTheme::Custom {
-                    p.app_theme = app_theme.default_light_companion();
+                if app_theme.color_scheme() == lumina::ColorScheme::Dark {
+                    p.set_adaptive_builtin_theme(app_theme.clone());
+                } else {
+                    p.dark_app_theme = Some(app_theme.clone());
                 }
             });
             if committed {
@@ -872,7 +873,11 @@ impl ThemeViewState {
             return;
         }
         let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
-            p.app_theme = app_theme.clone();
+            if p.is_adaptive() && app_theme.color_scheme() == lumina::ColorScheme::Light {
+                p.set_adaptive_builtin_theme(app_theme.clone());
+            } else {
+                p.app_theme = app_theme.clone();
+            }
         });
         if committed {
             self.sync_app_theme_idx();

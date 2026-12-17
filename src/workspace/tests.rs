@@ -1776,3 +1776,50 @@ fn taskflow_status_bar_ember_and_solstice_render_in_live_preview() {
     assert!(!ws.preview.is_dark_mode());
     assert_eq!(artboard_bg(&ws), AquaTheme::new().colors().background);
 }
+
+#[test]
+fn selecting_builtin_theme_in_adaptive_mode_pairs_family_companion() {
+    let ws = test_workspace();
+
+    // Taskflow starts Adaptive (Frosted / Obsidian — the Frosted family default pair).
+    // Picking Glass Light must pair Glass Dark automatically rather than leaving
+    // the dark slot stuck on Obsidian.
+    ws.select_status_bar_theme(AppTheme::GlassLight.index(), false);
+    {
+        let proj = ws.project.get_untracked();
+        assert_eq!(proj.app_theme, AppTheme::GlassLight);
+        assert_eq!(proj.dark_app_theme, Some(AppTheme::GlassDark));
+    }
+
+    // Switching directly to Win11 Light from Glass Light / Glass Dark also
+    // advances the default companion to Win11 Dark.
+    ws.select_status_bar_theme(AppTheme::Win11Light.index(), false);
+    {
+        let proj = ws.project.get_untracked();
+        assert_eq!(proj.app_theme, AppTheme::Win11Light);
+        assert_eq!(proj.dark_app_theme, Some(AppTheme::Win11Dark));
+    }
+
+    // Selecting Glass Dark while on a default pair advances the light slot to Glass Light.
+    ws.select_status_bar_theme(AppTheme::GlassDark.index(), false);
+    {
+        let proj = ws.project.get_untracked();
+        assert_eq!(proj.app_theme, AppTheme::GlassLight);
+        assert_eq!(proj.dark_app_theme, Some(AppTheme::GlassDark));
+    }
+
+    // Choosing a non-companion dark theme (Ember) establishes an explicit
+    // cross-family pair that subsequent light picks preserve.
+    ws.select_status_bar_theme(AppTheme::Ember.index(), false);
+    assert_eq!(ws.project.get_untracked().app_theme, AppTheme::GlassLight);
+    assert_eq!(
+        ws.project.get_untracked().dark_app_theme,
+        Some(AppTheme::Ember)
+    );
+    ws.select_status_bar_theme(AppTheme::Aqua.index(), false);
+    assert_eq!(ws.project.get_untracked().app_theme, AppTheme::Aqua);
+    assert_eq!(
+        ws.project.get_untracked().dark_app_theme,
+        Some(AppTheme::Ember)
+    );
+}

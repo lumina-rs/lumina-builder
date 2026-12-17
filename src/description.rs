@@ -30,8 +30,8 @@ pub use binding::{
     RepeaterBinding, json_value_to_display_string, resolve_binding_value, resolve_bound_widget,
 };
 pub use events::{
-    DEFAULT_DRAWER_SIZE, DrawerEdgeKind, EventAction, NavMode, NavTransitionKind,
-    ScreenPresentation, SheetDetent,
+    DEFAULT_DRAWER_SIZE, DEFAULT_MODAL_MAX_WIDTH, DrawerEdgeKind, EventAction, NavMode,
+    NavTransitionKind, ScreenPresentation, SheetDetent,
 };
 pub use node::{Screen, WidgetNode, state_variant_name, validate_state_name};
 #[allow(unused_imports)]

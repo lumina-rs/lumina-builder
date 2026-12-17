@@ -146,13 +146,7 @@ pub fn sample_project() -> Project {
     settings.root = settings_screen();
     project.screens.push(settings);
 
-    let mut new_task = Screen::new_overlay(
-        "New Task",
-        ScreenPresentation::Modal {
-            max_width: None,
-            max_height: None,
-        },
-    );
+    let mut new_task = Screen::new_overlay("New Task", ScreenPresentation::modal());
     new_task.width = SAMPLE_SCREEN_WIDTH;
     new_task.height = SAMPLE_SCREEN_HEIGHT;
     new_task.dismiss_on_backdrop = Some(true);

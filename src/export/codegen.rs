@@ -524,7 +524,7 @@ fn resolve_screens(
             body: lowerer.screen(screen_idx, screen, &overlay_plan)?,
         });
     }
-    let materials = idents
+    let mut materials: Vec<ResolvedMaterial> = idents
         .materials()
         .iter()
         .filter_map(|m| {
@@ -534,6 +534,12 @@ fn resolve_screens(
             })
         })
         .collect();
+    for (fn_name, expr) in lowerer.preset_materials() {
+        materials.push(ResolvedMaterial {
+            fn_name: fn_name.to_string(),
+            expr: expr.to_string(),
+        });
+    }
 
     // Resolve reactions for every reachable named event that has a wrapper.
     let mut reactions = Vec::new();
@@ -1125,6 +1131,9 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
             );
         }
         out.push_str("        .screen_label(screen_label)\n");
+        // Clip navigation transition snapshots to the shell's RouteOutlet bounds
+        // so page transitions do not paint over the App Shell chrome.
+        out.push_str("        .clip_to_bounds(true)\n");
         out.push_str("        .build();\n");
 
         let opt_out_variants: Vec<&str> = route_screens
@@ -1441,16 +1450,15 @@ fn emit_overlay_presentation(out: &mut String, ov: &ResolvedOverlay) {
             Some(pf) => format!("state.ui.{pf}.get()"),
             None => presentation_expr_indented(&ov.default_presentation, 16),
         };
-        let presented = Expr::call("Presented::new", vec![Expr::atom(&vis_ref)])
-            .method("presentation", vec![Expr::atom(pres_expr)])
-            .method(
-                "dismiss_on_backdrop",
-                vec![Expr::atom(dismiss_backdrop.to_string())],
-            )
-            .method("content", vec![view_block])
-            .method0("build");
         let _ = writeln!(out, "        .child(");
-        let _ = writeln!(out, "            {},", presented.render(12));
+        let _ = writeln!(out, "            Presented::new({vis_ref})");
+        let _ = writeln!(out, "                .presentation({pres_expr})");
+        let _ = writeln!(
+            out,
+            "                .dismiss_on_backdrop({dismiss_backdrop})"
+        );
+        let _ = writeln!(out, "                .content({})", view_block.render(16));
+        let _ = writeln!(out, "                .build(),");
         out.push_str("        )\n");
         return;
     }

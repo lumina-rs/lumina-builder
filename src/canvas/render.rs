@@ -96,6 +96,10 @@ impl CanvasState {
                     Some(s.name.as_str())
                 }
             });
+        let elevated_overlay_root = project_snapshot
+            .screens
+            .get(active_screen_idx)
+            .is_some_and(|s| s.presentation.uses_elevated_panel());
         let ctx = RenderContext {
             artboard_idx,
             theme: app_theme,
@@ -104,6 +108,7 @@ impl CanvasState {
             materials: &project_snapshot.materials,
             keyboard_shortcuts: &project_snapshot.keyboard_shortcuts,
             active_route_name,
+            elevated_overlay_root,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             size_class,
             font_scale: sim.font_scale(),
@@ -247,6 +252,7 @@ impl CanvasState {
             materials: &project_snapshot.materials,
             keyboard_shortcuts: &project_snapshot.keyboard_shortcuts,
             active_route_name: None,
+            elevated_overlay_root: false,
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             size_class: self.active_size_class(),
             font_scale: self.a11y_simulation.get_untracked().font_scale(),
@@ -707,6 +713,7 @@ pub(super) struct RenderContext<'a> {
     pub(super) materials: &'a BTreeMap<String, MaterialDef>,
     pub(super) keyboard_shortcuts: &'a [KeyboardShortcut],
     pub(super) active_route_name: Option<&'a str>,
+    pub(super) elevated_overlay_root: bool,
     pub(super) scheme: ColorScheme,
     pub(super) size_class: ResponsiveSizeClass,
     pub(super) font_scale: f32,
@@ -775,6 +782,7 @@ pub(super) fn render_screen_with_theme_at_class(
         materials: &project.materials,
         keyboard_shortcuts: &project.keyboard_shortcuts,
         active_route_name: screen.map(|s| s.name.as_str()),
+        elevated_overlay_root: false,
         scheme,
         size_class,
         font_scale: 1.0,
@@ -919,6 +927,7 @@ pub(super) fn build_node_widget(
             preview_validation,
             inline_shortcut,
             is_active_route,
+            ctx.elevated_overlay_root && is_root,
             scroll_key_prefix.as_deref(),
         )
     };

@@ -172,6 +172,10 @@ pub(super) struct Lowerer<'a> {
     tokens: crate::tokens::ResolvedTokens,
     /// Referenced custom design-token constants (`const_name -> (rust_type, rust_expr)`).
     token_consts: BTreeMap<String, (String, String)>,
+    /// Deduplicated adaptive preset material helpers `(preset, fn_name, body_expr)`.
+    preset_materials: Vec<(crate::materials::MaterialPreset, String, String)>,
+    /// Deduper seeded with user material function names so preset helpers never collide.
+    preset_material_names: Deduper,
 }
 
 impl<'a> Lowerer<'a> {
@@ -186,6 +190,10 @@ impl<'a> Lowerer<'a> {
         let mut icon_registry = IconRegistry::new();
         #[cfg(not(target_arch = "wasm32"))]
         icon_registry.sync_user_dirs(&project.icon_dirs, project_dir);
+        let mut preset_material_names = Deduper::new();
+        for m in idents.materials() {
+            preset_material_names.unique(&m.fn_name);
+        }
         Self {
             idents,
             theme: crate::canvas::resolve_project_theme(project),
@@ -215,12 +223,21 @@ impl<'a> Lowerer<'a> {
                 crate::theme_editor::ThemePole::Light,
             ),
             token_consts: BTreeMap::new(),
+            preset_materials: Vec::new(),
+            preset_material_names,
         }
     }
 
     /// Custom design-token constants referenced during lowering (`const_name -> (ty, expr)`).
     pub(super) fn token_consts(&self) -> &BTreeMap<String, (String, String)> {
         &self.token_consts
+    }
+
+    /// Adaptive preset material helpers collected during lowering (`(fn_name, body_expr)`).
+    pub(super) fn preset_materials(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.preset_materials
+            .iter()
+            .map(|(_, name, expr)| (name.as_str(), expr.as_str()))
     }
 
     /// Registers a custom `f32` token constant and returns its Rust identifier.
@@ -418,10 +435,40 @@ impl<'a> Lowerer<'a> {
 
     /// Lowers a [`MaterialRef`] to its Rust expression (`fn_name()`, preset
     /// constructor, or inline `Material::new()...`).
-    fn material_expr(&self, mat_ref: &MaterialRef) -> Option<String> {
+    fn material_expr(&mut self, mat_ref: &MaterialRef) -> Option<String> {
         match mat_ref {
             MaterialRef::Named(name) => self.idents.material_fn(name).map(|f| format!("{f}()")),
-            MaterialRef::Preset(preset) => Some(preset.rust_expr(self.scheme)),
+            MaterialRef::Preset(preset) => {
+                if self.is_adaptive {
+                    match preset {
+                        crate::materials::MaterialPreset::GlassRegular => {
+                            return Some(
+                                "Material::glass(GlassVariant::Regular, preferences().color_scheme)"
+                                    .to_string(),
+                            );
+                        }
+                        crate::materials::MaterialPreset::GlassClear => {
+                            return Some(
+                                "Material::glass(GlassVariant::Clear, preferences().color_scheme)"
+                                    .to_string(),
+                            );
+                        }
+                        other if other.is_scheme_adaptive() => {
+                            if let Some((_, fn_name, _)) =
+                                self.preset_materials.iter().find(|(p, _, _)| p == other)
+                            {
+                                return Some(format!("{fn_name}()"));
+                            }
+                            let fn_name = self.preset_material_names.unique(other.helper_fn_name());
+                            let body = other.adaptive_rust_body();
+                            self.preset_materials.push((*other, fn_name.clone(), body));
+                            return Some(format!("{fn_name}()"));
+                        }
+                        _ => {}
+                    }
+                }
+                Some(preset.rust_expr(self.scheme))
+            }
             MaterialRef::Inline(def) => Some(emit_material_expr(&def.config)),
         }
     }
@@ -497,6 +544,7 @@ impl<'a> Lowerer<'a> {
             uses_state: false,
             is_shell: screen.is_shell,
             uses_outlet: false,
+            is_elevated_overlay_root: screen.presentation.uses_elevated_panel(),
         };
         let view = if screen.root.is_hidden_everywhere() {
             Expr::call0("View::new")
@@ -541,12 +589,14 @@ impl<'a> Lowerer<'a> {
                 .insert(st.node_id.clone(), field.clone());
             ctx.uses_state = true;
 
+            let root_elevated = ctx.is_elevated_overlay_root;
             let mut arms = Vec::with_capacity(st.variants.len() + 1);
             let default_expr = self.node_body(node, overlays, ctx)?;
             arms.push((format!("{}::Default", st.enum_name), default_expr));
 
             for (state_key, variant_ident) in &st.variants {
                 if let Some(variant_node) = node.states.get(state_key) {
+                    ctx.is_elevated_overlay_root = root_elevated;
                     let arm_expr = if variant_node.hidden {
                         Expr::call0("View::new")
                     } else {
@@ -555,6 +605,7 @@ impl<'a> Lowerer<'a> {
                     arms.push((format!("{}::{variant_ident}", st.enum_name), arm_expr));
                 }
             }
+            ctx.is_elevated_overlay_root = false;
 
             return Ok(Expr::Match {
                 scrutinee: format!("state.ui.{field}.get()"),
@@ -571,6 +622,11 @@ impl<'a> Lowerer<'a> {
         overlays: &OverlayPlan,
         ctx: &mut NodeContext,
     ) -> Result<Expr, ExportError> {
+        // Consume the overlay-root flag before descending into children so
+        // only the overlay's root Panel gets `PanelVariant::Elevated`.
+        let is_elevated_overlay_root = ctx.is_elevated_overlay_root;
+        ctx.is_elevated_overlay_root = false;
+
         let active_repeater = node
             .repeater
             .as_ref()
@@ -643,7 +699,9 @@ impl<'a> Lowerer<'a> {
             if wired.uses_state() {
                 ctx.uses_state = true;
             }
+            ctx.is_elevated_overlay_root = is_elevated_overlay_root;
             let expr = self.widget(node, children, &mut wired, ctx)?;
+            ctx.is_elevated_overlay_root = false;
             wired.finish()?;
 
             let style_stmts = self.responsive_style_stmts(node, ctx);
@@ -697,6 +755,7 @@ impl<'a> Lowerer<'a> {
                 .collect::<Result<_, _>>()?
         };
 
+        ctx.is_elevated_overlay_root = is_elevated_overlay_root;
         let widget_expr = if has_resp_layout {
             self.lower_responsive_layout_widget(
                 node,
@@ -719,6 +778,7 @@ impl<'a> Lowerer<'a> {
             // Only child visibility varied; container widget itself uses `children` binding.
             self.lower_container_with_hoisted_children(node, overlays, ctx)?
         };
+        ctx.is_elevated_overlay_root = false;
 
         let style_stmts = self.responsive_style_stmts(node, ctx);
         let style_cl = style_closure(&style_stmts);
@@ -830,6 +890,8 @@ impl<'a> Lowerer<'a> {
                     e = e.method("material", vec![Expr::atom(mat_expr)]);
                 } else if let Some(blur) = glass {
                     e = e.method("glass", vec![num(*blur)]);
+                } else if ctx.is_elevated_overlay_root {
+                    e = e.method("variant", vec![Expr::atom("PanelVariant::Elevated")]);
                 }
                 e.method("build", vec![Expr::atom("children")])
             }
@@ -988,6 +1050,7 @@ impl<'a> Lowerer<'a> {
                 Widget::Panel { glass } => glass,
                 _ => None,
             };
+            let elevated_root = ctx.is_elevated_overlay_root;
             let build_arm = |class: ResponsiveSizeClass| -> Expr {
                 let eff_style = node.effective_style(class);
                 let mut e = Expr::call0("panel");
@@ -999,6 +1062,8 @@ impl<'a> Lowerer<'a> {
                     e = e.method("material", vec![Expr::atom(mat_expr)]);
                 } else if let Some(blur) = glass {
                     e = e.method("glass", vec![num(blur)]);
+                } else if elevated_root {
+                    e = e.method("variant", vec![Expr::atom("PanelVariant::Elevated")]);
                 }
                 e.method("build", vec![Expr::atom("children")])
             };
@@ -1201,6 +1266,8 @@ impl<'a> Lowerer<'a> {
                     e = e.method("material", vec![Expr::atom(mat_expr)]);
                 } else if let Some(blur) = glass {
                     e = e.method("glass", vec![num(*blur)]);
+                } else if ctx.is_elevated_overlay_root {
+                    e = e.method("variant", vec![Expr::atom("PanelVariant::Elevated")]);
                 }
                 e.method("build", vec![children.into_vec_expr()])
             }
@@ -2508,6 +2575,7 @@ struct NodeContext<'a> {
     uses_state: bool,
     is_shell: bool,
     uses_outlet: bool,
+    is_elevated_overlay_root: bool,
 }
 
 /// A node's wired events, handed out one at a time so that an event the widget

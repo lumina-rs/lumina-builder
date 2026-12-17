@@ -362,10 +362,11 @@ pub(crate) fn render_split_view(
     sv.build()
 }
 
-pub(crate) fn render_panel(
+pub(crate) fn render_panel_with_variant(
     children: Vec<View>,
     glass: Option<f32>,
     material: Option<&lumina::Material>,
+    elevated: bool,
     theme: &dyn Theme,
 ) -> View {
     let mut p = widgets::panel().theme(theme);
@@ -373,6 +374,8 @@ pub(crate) fn render_panel(
         p = p.material(mat.clone());
     } else if let Some(blur) = glass {
         p = p.glass(blur);
+    } else if elevated {
+        p = p.variant(widgets::PanelVariant::Elevated);
     }
     p.build(children)
 }

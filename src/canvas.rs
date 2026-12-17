@@ -1094,6 +1094,7 @@ impl CanvasState {
             materials: &proj.materials,
             keyboard_shortcuts: &proj.keyboard_shortcuts,
             active_route_name: None,
+            elevated_overlay_root: false,
             scheme,
             size_class,
             font_scale: 1.0,
