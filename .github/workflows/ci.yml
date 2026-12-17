@@ -78,7 +78,7 @@ jobs:
 
       - name: cargo clippy
         working-directory: lumina-builder
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo lint
 
   wasm:
     name: Web (wasm32)
@@ -144,7 +144,7 @@ jobs:
 
       - name: cargo clippy (wasm32)
         working-directory: lumina-builder
-        run: cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
+        run: cargo lint-web
 
   test:
     name: Tests
