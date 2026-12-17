@@ -20,8 +20,9 @@ jobs:
           path: lumina-builder
 
       # Sibling path dependencies, read through per-repo deploy keys.
-      # fontdf and lumina-devtools are optional deps of lumina and lumina-ui
-      # that cargo still has to see to resolve the graph.
+      # fontdf, android-text-input, and lumina-devtools are optional or
+      # target-gated deps of lumina and lumina-ui that cargo still has to see
+      # to resolve the graph.
       - uses: actions/checkout@v4
         with:
           repository: lumina-rs/lumina
@@ -37,6 +38,11 @@ jobs:
           repository: lumina-rs/fontdf
           ssh-key: ${{ secrets.FONTDF_DEPLOY_KEY }}
           path: fontdf
+      - uses: actions/checkout@v4
+        with:
+          repository: lumina-rs/android-text-input
+          ssh-key: ${{ secrets.ANDROID_TEXT_INPUT_DEPLOY_KEY }}
+          path: android-text-input
       - uses: actions/checkout@v4
         with:
           repository: lumina-rs/lumina-devtools
@@ -83,8 +89,9 @@ jobs:
           path: lumina-builder
 
       # Sibling path dependencies, read through per-repo deploy keys.
-      # fontdf and lumina-devtools are optional deps of lumina and lumina-ui
-      # that cargo still has to see to resolve the graph.
+      # fontdf, android-text-input, and lumina-devtools are optional or
+      # target-gated deps of lumina and lumina-ui that cargo still has to see
+      # to resolve the graph.
       - uses: actions/checkout@v4
         with:
           repository: lumina-rs/lumina
@@ -100,6 +107,11 @@ jobs:
           repository: lumina-rs/fontdf
           ssh-key: ${{ secrets.FONTDF_DEPLOY_KEY }}
           path: fontdf
+      - uses: actions/checkout@v4
+        with:
+          repository: lumina-rs/android-text-input
+          ssh-key: ${{ secrets.ANDROID_TEXT_INPUT_DEPLOY_KEY }}
+          path: android-text-input
       - uses: actions/checkout@v4
         with:
           repository: lumina-rs/lumina-devtools
@@ -143,8 +155,9 @@ jobs:
           path: lumina-builder
 
       # Sibling path dependencies, read through per-repo deploy keys.
-      # fontdf and lumina-devtools are optional deps of lumina and lumina-ui
-      # that cargo still has to see to resolve the graph.
+      # fontdf, android-text-input, and lumina-devtools are optional or
+      # target-gated deps of lumina and lumina-ui that cargo still has to see
+      # to resolve the graph.
       - uses: actions/checkout@v4
         with:
           repository: lumina-rs/lumina
@@ -160,6 +173,11 @@ jobs:
           repository: lumina-rs/fontdf
           ssh-key: ${{ secrets.FONTDF_DEPLOY_KEY }}
           path: fontdf
+      - uses: actions/checkout@v4
+        with:
+          repository: lumina-rs/android-text-input
+          ssh-key: ${{ secrets.ANDROID_TEXT_INPUT_DEPLOY_KEY }}
+          path: android-text-input
       - uses: actions/checkout@v4
         with:
           repository: lumina-rs/lumina-devtools
@@ -207,8 +225,9 @@ jobs:
           path: lumina-builder
 
       # Sibling path dependencies, read through per-repo deploy keys.
-      # fontdf and lumina-devtools are optional deps of lumina and lumina-ui
-      # that cargo still has to see to resolve the graph.
+      # fontdf, android-text-input, and lumina-devtools are optional or
+      # target-gated deps of lumina and lumina-ui that cargo still has to see
+      # to resolve the graph.
       - uses: actions/checkout@v4
         with:
           repository: lumina-rs/lumina
@@ -224,6 +243,11 @@ jobs:
           repository: lumina-rs/fontdf
           ssh-key: ${{ secrets.FONTDF_DEPLOY_KEY }}
           path: fontdf
+      - uses: actions/checkout@v4
+        with:
+          repository: lumina-rs/android-text-input
+          ssh-key: ${{ secrets.ANDROID_TEXT_INPUT_DEPLOY_KEY }}
+          path: android-text-input
       - uses: actions/checkout@v4
         with:
           repository: lumina-rs/lumina-devtools
