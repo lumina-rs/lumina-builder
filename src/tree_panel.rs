@@ -18,7 +18,7 @@ use lumina::{
 };
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::label;
-use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration, Tooltip};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
@@ -360,7 +360,17 @@ impl TreePanelState {
                     } else {
                         tc.text
                     };
-                    let name_view = label(&data.display_name).caption().color(color).build();
+                    let name_view = label(&data.display_name)
+                        .caption()
+                        .color(color)
+                        .build()
+                        .on_double_click(clone!(
+                            [panel_for_row => panel, data.node_id => nid],
+                            move |_| {
+                                panel.begin_rename(&nid);
+                                EventResult::Consume
+                            }
+                        ));
                     if data.repeater_count.is_some()
                         || data.state_badge.is_some()
                         || data.responsive_badge.is_some()
@@ -391,11 +401,19 @@ impl TreePanelState {
                         };
                         let mut row_items = vec![name_view];
                         if let Some(ref st_label) = data.state_badge {
-                            row_items.push(make_badge(st_label.clone()));
+                            let state_tip = format!(
+                                "Interactive states ({st_label}) — switch states in the Inspector or artboard header"
+                            );
+                            row_items.push(
+                                Tooltip::new(state_tip)
+                                    .trigger(make_badge(st_label.clone()))
+                                    .build()
+                                    .no_shrink(),
+                            );
                         }
                         if let Some(ref resp_label) = data.responsive_badge {
                             let mut badge = make_badge(resp_label.clone());
-                            if let Some(class) = data.first_responsive_class {
+                            let resp_tip = if let Some(class) = data.first_responsive_class {
                                 badge = badge
                                     .key(format!("layer-resp-badge-{}", data.node_id))
                                     .role(Role::Button)
@@ -419,11 +437,28 @@ impl TreePanelState {
                                             EventResult::Consume
                                         }
                                     ));
-                            }
-                            row_items.push(badge);
+                                format!(
+                                    "Responsive overrides ({resp_label}) — click to inspect {} breakpoint",
+                                    class.label()
+                                )
+                            } else {
+                                format!("Responsive overrides ({resp_label})")
+                            };
+                            row_items.push(
+                                crate::editor_ui::tipped(badge, resp_tip).no_shrink(),
+                            );
                         }
                         if let Some(count) = data.repeater_count {
-                            row_items.push(make_badge(format!("\u{00D7}{count}")));
+                            let rep_tip = format!(
+                                "Repeater: previews {count} {} on canvas",
+                                if count == 1 { "copy" } else { "copies" }
+                            );
+                            row_items.push(
+                                Tooltip::new(rep_tip)
+                                    .trigger(make_badge(format!("\u{00D7}{count}")))
+                                    .build()
+                                    .no_shrink(),
+                            );
                         }
                         View::new()
                             .style(
@@ -518,21 +553,39 @@ impl TreePanelState {
                         .child(glyph.with_style(|s| s.pointer_events(false)))
                 };
 
-                let eye_btn = wrap_action(format!("layer-eye-{}", data.node_id), eye_icon)
-                    .on_click_event(clone!([canvas, data.node_id => id], move |_| {
-                        canvas.toggle_hide(&id);
-                        EventResult::Consume
-                    }))
-                    .role(Role::Button)
-                    .label(if data.hidden { "Show" } else { "Hide" });
+                let eye_label = if data.hidden {
+                    "Show layer"
+                } else {
+                    "Hide layer"
+                };
+                let eye_btn = crate::editor_ui::tipped(
+                    wrap_action(format!("layer-eye-{}", data.node_id), eye_icon)
+                        .on_click_event(clone!([canvas, data.node_id => id], move |_| {
+                            canvas.toggle_hide(&id);
+                            EventResult::Consume
+                        }))
+                        .role(Role::Button)
+                        .label(if data.hidden { "Show" } else { "Hide" }),
+                    eye_label,
+                )
+                .no_shrink();
 
-                let lock_btn = wrap_action(format!("layer-lock-{}", data.node_id), lock_icon)
-                    .on_click_event(clone!([canvas, data.node_id => id], move |_| {
-                        canvas.toggle_lock(&id);
-                        EventResult::Consume
-                    }))
-                    .role(Role::Button)
-                    .label(if data.locked { "Unlock" } else { "Lock" });
+                let lock_label = if data.locked {
+                    "Unlock layer"
+                } else {
+                    "Lock layer"
+                };
+                let lock_btn = crate::editor_ui::tipped(
+                    wrap_action(format!("layer-lock-{}", data.node_id), lock_icon)
+                        .on_click_event(clone!([canvas, data.node_id => id], move |_| {
+                            canvas.toggle_lock(&id);
+                            EventResult::Consume
+                        }))
+                        .role(Role::Button)
+                        .label(if data.locked { "Unlock" } else { "Lock" }),
+                    lock_label,
+                )
+                .no_shrink();
 
                 vec![eye_btn, lock_btn]
             }
@@ -572,6 +625,24 @@ impl TreePanelState {
             .user_data(ctx_registration)
             .role(Role::Navigation)
             .label("Layers")
+            .on_key_down(clone!([self => panel], move |e: &KeyEvent| {
+                if let KeyEvent::Down {
+                    key: Key::F2,
+                    modifiers,
+                } = e
+                    && modifiers.is_empty()
+                    && panel.rename_target.get_untracked().is_none()
+                {
+                    let sel = panel.canvas.selection.get_untracked();
+                    if sel.len() == 1
+                        && let Some(nid) = sel.iter().next()
+                    {
+                        panel.begin_rename(nid);
+                        return EventResult::Consume;
+                    }
+                }
+                EventResult::Propagate
+            }))
     }
 
     /// Builds the ContextMenuRegistration for the layers panel. The content

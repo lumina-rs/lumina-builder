@@ -25,7 +25,9 @@ use lumina::{EventResult, PointerEvent};
 use lumina_ui::layout::hstack;
 use lumina_ui::layout::{Divider, columns, label, vstack};
 #[cfg(not(target_arch = "wasm32"))]
-use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
+use lumina_ui::overlay::{
+    Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration, Tooltip,
+};
 use lumina_ui::theme::{Space, TextMetrics, TextTier};
 use lumina_ui::theme::{Theme, ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, dialog_shell, scroll_view};
@@ -127,6 +129,11 @@ pub fn build_welcome(state: &WelcomeState, actions: &WelcomeActions) -> View {
         // launch doesn't dismiss before the user chooses a starting action.
         .dismiss_on_escape(true)
         .dismiss_on_outside(false)
+        .on_cancel(clone!([state => st], move || {
+            #[cfg(not(target_arch = "wasm32"))]
+            st.ctx_visible.set(false);
+            st.visible.set(false);
+        }))
         .build()
 }
 
@@ -153,7 +160,7 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
 
     let new_card = action_card(
         "New Project",
-        "Start with a blank multi-screen canvas",
+        "Start with a blank canvas",
         true,
         &*theme,
         clone!([state.visible => visible, actions.new_project => f], move || {
@@ -520,8 +527,21 @@ fn recent_row(
         }
     ));
 
-    if exists {
+    let current_theme = ThemeContext::current_theme();
+    let focus = current_theme.focus_ring();
+    let full_path_tip = if exists {
+        entry.path.clone()
+    } else {
+        format!("File not found: {}", entry.path)
+    };
+    let interactive_row = if exists {
         row.hover_style(StyleOverride::new().background(tc.hover_overlay))
+            .focused_style(
+                StyleOverride::new()
+                    .outline(focus.width, tc.focus_ring)
+                    .outline_offset(focus.offset),
+            )
+            .focusable(true)
             .role(Role::Button)
             .label(format!("Open {name}"))
             .on_click(clone!(
@@ -534,7 +554,13 @@ fn recent_row(
             ))
     } else {
         row.role(Role::ListItem).label(format!("{name} (missing)"))
-    }
+    };
+
+    Tooltip::new(full_path_tip)
+        .key(format!("welcome-recent-tip-{}", entry.path))
+        .placement(OverlayAlignment::Top)
+        .trigger(interactive_row)
+        .build()
 }
 
 #[cfg(target_arch = "wasm32")]

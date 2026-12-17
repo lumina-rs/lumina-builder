@@ -658,8 +658,10 @@ impl TokenInspectorState {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
 
-        let border_summary =
+        let border_thin_summary =
             preview_batch_edit(proj, pole, BatchEditOp::AdjustAllBorders { delta_px: -1.0 });
+        let border_thick_summary =
+            preview_batch_edit(proj, pole, BatchEditOp::AdjustAllBorders { delta_px: 1.0 });
         let tokenize_summary = preview_batch_edit(proj, pole, BatchEditOp::TokenizeRawValues);
 
         let step_btn =
@@ -694,7 +696,8 @@ impl TokenInspectorState {
             .fill_width()
         };
 
-        let border_count = border_summary.affected_count;
+        let border_thin_count = border_thin_summary.affected_count;
+        let border_thick_count = border_thick_summary.affected_count;
         let tokenize_count = tokenize_summary.affected_count;
         let tokenize_btn = Tooltip::new(format!(
             "Bind {tokenize_count} matching raw color, spacing, gap, corner radius, and opacity values across all screens to design tokens (1 undo step)"
@@ -725,7 +728,7 @@ impl TokenInspectorState {
                     "\u{2212}1px",
                     "batch-borders-minus",
                     format!(
-                        "Make all borders 1px thinner across the project ({border_count} affected) — 1 undo step"
+                        "Make all borders 1px thinner across the project ({border_thin_count} affected) — 1 undo step"
                     ),
                     BatchEditOp::AdjustAllBorders { delta_px: -1.0 },
                 ),
@@ -733,7 +736,7 @@ impl TokenInspectorState {
                     "+1px",
                     "batch-borders-plus",
                     format!(
-                        "Make all borders 1px thicker across the project ({border_count} affected) — 1 undo step"
+                        "Make all borders 1px thicker across the project ({border_thick_count} affected) — 1 undo step"
                     ),
                     BatchEditOp::AdjustAllBorders { delta_px: 1.0 },
                 ),
@@ -743,14 +746,14 @@ impl TokenInspectorState {
                 step_btn(
                     "\u{2212}2px",
                     "batch-radii-minus",
-                    "Decrease all corner radius tokens and raw radii by 2px — 1 undo step"
+                    "Decrease all theme and custom corner radius tokens by 2px — 1 undo step"
                         .to_string(),
                     BatchEditOp::AdjustAllRadii { delta_px: -2.0 },
                 ),
                 step_btn(
                     "+2px",
                     "batch-radii-plus",
-                    "Increase all corner radius tokens and raw radii by 2px — 1 undo step"
+                    "Increase all theme and custom corner radius tokens by 2px — 1 undo step"
                         .to_string(),
                     BatchEditOp::AdjustAllRadii { delta_px: 2.0 },
                 ),
@@ -760,15 +763,13 @@ impl TokenInspectorState {
                 step_btn(
                     "\u{00D7}0.85",
                     "batch-space-tight",
-                    "Tighten all spacing tokens and raw gaps/padding by 15% — 1 undo step"
-                        .to_string(),
+                    "Tighten all theme and custom spacing tokens by 15% — 1 undo step".to_string(),
                     BatchEditOp::ScaleAllSpacing { factor: 0.85 },
                 ),
                 step_btn(
                     "\u{00D7}1.15",
                     "batch-space-roomy",
-                    "Expand all spacing tokens and raw gaps/padding by 15% — 1 undo step"
-                        .to_string(),
+                    "Expand all theme and custom spacing tokens by 15% — 1 undo step".to_string(),
                     BatchEditOp::ScaleAllSpacing { factor: 1.15 },
                 ),
             ),
@@ -792,13 +793,13 @@ impl TokenInspectorState {
                 step_btn(
                     "\u{2212}10%",
                     "batch-opacity-minus",
-                    "Decrease all opacity tokens and overrides by 10% — 1 undo step".to_string(),
+                    "Decrease all non-opaque opacity tokens by 10% — 1 undo step".to_string(),
                     BatchEditOp::AdjustAllOpacities { delta: -0.10 },
                 ),
                 step_btn(
                     "+10%",
                     "batch-opacity-plus",
-                    "Increase all opacity tokens and overrides by 10% — 1 undo step".to_string(),
+                    "Increase all non-opaque opacity tokens by 10% — 1 undo step".to_string(),
                     BatchEditOp::AdjustAllOpacities { delta: 0.10 },
                 ),
             ),

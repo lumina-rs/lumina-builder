@@ -15,7 +15,7 @@ use lumina::{
     Role, Shape, Signal, StrokePattern, Style, StyleOverride, View, clone,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
-use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration, Tooltip};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant, ControlSize, MenuEntry, SelectOption, menu, menu_item, menu_separator,
@@ -194,17 +194,50 @@ impl FlowViewState {
         self.project.update(f);
     }
 
-    fn zoom_in(&self) {
+    pub fn zoom_in(&self) {
         let z = (self.zoom.get_untracked() * 1.15).clamp(MIN_ZOOM, MAX_ZOOM);
         self.zoom.set(z);
     }
 
-    fn zoom_out(&self) {
+    pub fn zoom_out(&self) {
         let z = (self.zoom.get_untracked() / 1.15).clamp(MIN_ZOOM, MAX_ZOOM);
         self.zoom.set(z);
     }
 
-    fn fit_view(&self) {
+    pub fn zoom_to_100(&self) {
+        self.zoom.set(1.0);
+    }
+
+    pub fn handle_escape(&self) {
+        if self.ctx_visible.get_untracked() {
+            self.ctx_visible.set(false);
+        } else if self.selection.get_untracked() != FlowSelection::None {
+            self.selection.set(FlowSelection::None);
+        }
+    }
+
+    /// Removes the currently selected navigation edge binding, if any.
+    pub fn delete_selected_edge(&self) -> bool {
+        let FlowSelection::Edge {
+            source_screen_idx,
+            source_node_id,
+            event_name,
+        } = self.selection.get_untracked()
+        else {
+            return false;
+        };
+        self.update_project(move |p| {
+            if let Some(scr) = p.screens.get_mut(source_screen_idx)
+                && let Some(node) = scr.root.find_node_mut(&source_node_id)
+            {
+                node.events.remove(&event_name);
+            }
+        });
+        self.selection.set(FlowSelection::None);
+        true
+    }
+
+    pub fn fit_view(&self) {
         let proj = self.project.get_untracked();
         let edges = proj.nav_edges();
         let positions = compute_card_positions(&proj, &edges);
@@ -455,7 +488,7 @@ impl FlowViewState {
                             .into()
                     };
                     let mode_entries = vec![
-                        make_mode_item("Push (keep back)", NavMode::Push),
+                        make_mode_item("Push (keep history)", NavMode::Push),
                         make_mode_item("Replace (swap)", NavMode::Replace),
                         make_mode_item("Reset (clear history)", NavMode::Reset),
                     ];
@@ -657,7 +690,7 @@ impl FlowViewState {
             )
         } else {
             format!(
-                "{} screen{} \u{00B7} {} transition{} \u{00B7} Default: {}",
+                "{} screen{} \u{00B7} {} transition{} \u{00B7} Transition: {}",
                 proj.screens.len(),
                 if proj.screens.len() == 1 { "" } else { "s" },
                 edges.len(),
@@ -681,29 +714,59 @@ impl FlowViewState {
                 })
                 .build(),
             spacer().into(),
-            widgets::button("-")
-                .variant(ButtonVariant::Ghost)
-                .on_click(clone!([self => st], move || st.zoom_out()))
-                .build(),
-            label(format!("{}%", (zoom * 100.0).round() as i32))
-                .caption()
-                .build(),
-            widgets::button("+")
-                .variant(ButtonVariant::Ghost)
-                .on_click(clone!([self => st], move || st.zoom_in()))
-                .build(),
-            widgets::button("Fit")
-                .variant(ButtonVariant::Ghost)
-                .on_click(clone!([self => st], move || st.fit_view()))
-                .build(),
-            widgets::button("Reset Layout")
-                .variant(ButtonVariant::Ghost)
-                .on_click(clone!([self => st], move || st.reset_layout()))
-                .build(),
-            widgets::button("+ Screen")
-                .variant(ButtonVariant::Secondary)
-                .on_click(clone!([actions.add_screen => add], move || add()))
-                .build(),
+            Tooltip::new("Zoom out flow graph")
+                .trigger(
+                    widgets::button("-")
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(clone!([self => st], move || st.zoom_out()))
+                        .build(),
+                )
+                .build()
+                .no_shrink(),
+            Tooltip::new("Current flow graph zoom level")
+                .trigger(
+                    label(format!("{}%", (zoom * 100.0).round() as i32))
+                        .caption()
+                        .build(),
+                )
+                .build()
+                .no_shrink(),
+            Tooltip::new("Zoom in flow graph")
+                .trigger(
+                    widgets::button("+")
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(clone!([self => st], move || st.zoom_in()))
+                        .build(),
+                )
+                .build()
+                .no_shrink(),
+            Tooltip::new("Fit all screens in view")
+                .trigger(
+                    widgets::button("Fit")
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(clone!([self => st], move || st.fit_view()))
+                        .build(),
+                )
+                .build()
+                .no_shrink(),
+            Tooltip::new("Clear manual card positions and auto-arrange graph")
+                .trigger(
+                    widgets::button("Reset Layout")
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(clone!([self => st], move || st.reset_layout()))
+                        .build(),
+                )
+                .build()
+                .no_shrink(),
+            Tooltip::new("Add a new screen to the project")
+                .trigger(
+                    widgets::button("+ Screen")
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(clone!([actions.add_screen => add], move || add()))
+                        .build(),
+                )
+                .build()
+                .no_shrink(),
         ];
 
         View::new()
@@ -905,7 +968,7 @@ impl FlowViewState {
                     )
                     .child(
                         label(
-                            "No screen transitions yet — select a button in Screens mode and add a Navigate to Screen event.",
+                            "No screen transitions yet \u{2014} select a widget in Screens mode and add a Navigate to Screen or Present Overlay event.",
                         )
                         .typography(theme.text_style(TextTier::Caption))
                         .color(tc.text_secondary)
@@ -1156,14 +1219,18 @@ impl FlowViewState {
                 }
             ))
             .child(
-                label(pill_text)
-                    .font_size((small.size - 0.5).max(10.0))
-                    .color(pill_fg)
-                    .weight(if is_selected {
-                        FontWeight::SemiBold
-                    } else {
-                        FontWeight::Medium
-                    })
+                Tooltip::new("Click to inspect transition \u{00B7} Right-click for options")
+                    .trigger(
+                        label(pill_text)
+                            .font_size((small.size - 0.5).max(10.0))
+                            .color(pill_fg)
+                            .weight(if is_selected {
+                                FontWeight::SemiBold
+                            } else {
+                                FontWeight::Medium
+                            })
+                            .build(),
+                    )
                     .build(),
             );
         views.push(pill);
@@ -1251,7 +1318,12 @@ impl FlowViewState {
             );
         }
 
-        let header = hstack(header_children).gap(Space::Xs).build().fill_width();
+        let header = Tooltip::new(
+            "Click to inspect \u{00B7} Double-click to edit in Screens \u{00B7} Drag to arrange",
+        )
+        .trigger(hstack(header_children).gap(Space::Xs).build().fill_width())
+        .build()
+        .fill_width();
 
         // Miniature wireframe preview of the screen's top-level children.
         let mut preview_bars: Vec<View> = Vec::new();

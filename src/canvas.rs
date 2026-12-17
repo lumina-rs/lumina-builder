@@ -682,6 +682,18 @@ pub struct CanvasState {
     /// Default canvas zoom factor (applied on startup and Zoom to Fit).
     pub default_zoom: Signal<f32>,
 
+    /// Whether the pasteboard grid is visible behind artboards.
+    pub grid_visible: Signal<bool>,
+
+    /// Base pasteboard grid spacing in logical pixels (`8..=64`).
+    pub grid_spacing: Signal<f32>,
+
+    /// Whether plain scroll wheel zooms the canvas without holding `Cmd`/`Ctrl`.
+    pub scroll_wheel_zooms: Signal<bool>,
+
+    /// Whether artboard resize handles snap to device presets and breakpoints.
+    pub snap_artboard_resize: Signal<bool>,
+
     /// Preview pole (Light or Dark) when `project.is_adaptive()` is true.
     /// Shared with `ThemeViewState::active_pole` so switching poles in either
     /// workspace keeps the Design canvas and Theme workspace in sync.
@@ -796,6 +808,24 @@ pub struct CanvasState {
     pub highlighted_token: Signal<Option<crate::tokens::TokenRef>>,
 }
 
+/// Computes an adaptive screen-space pasteboard grid step (in logical pixels)
+/// from the user's base spacing and current canvas zoom, doubling or halving
+/// by powers of 2 so grid lines stay comfortable and moiré-free across 25%–500% zoom.
+pub(crate) fn adaptive_grid_step(base_spacing: f32, zoom: f32) -> f32 {
+    let base = base_spacing.clamp(
+        crate::preferences::MIN_GRID_SPACING,
+        crate::preferences::MAX_GRID_SPACING,
+    );
+    let mut step = base * zoom.max(0.05);
+    while step < 12.0 {
+        step *= 2.0;
+    }
+    while step > 64.0 {
+        step *= 0.5;
+    }
+    step
+}
+
 impl CanvasState {
     pub fn new(
         project: Signal<Project>,
@@ -825,6 +855,10 @@ impl CanvasState {
             toasts,
             canvas_background: Signal::new(CanvasBackground::ThemeDefault),
             default_zoom: Signal::new(1.0),
+            grid_visible: Signal::new(true),
+            grid_spacing: Signal::new(crate::preferences::DEFAULT_GRID_SPACING),
+            scroll_wheel_zooms: Signal::new(false),
+            snap_artboard_resize: Signal::new(true),
             preview_pole: Signal::new(crate::theme_editor::ThemePole::Light),
             error_preview_nodes: Signal::new(HashSet::new()),
             active_states: Signal::new(BTreeMap::new()),
@@ -931,11 +965,16 @@ impl CanvasState {
         self
     }
 
-    /// Connects the canvas to live appearance preferences (pasteboard background
-    /// and default zoom) and applies the initial default zoom.
+    /// Connects the canvas to live appearance and editor preferences (pasteboard
+    /// background, default zoom, pasteboard grid, scroll-wheel zoom, artboard snap,
+    /// and lint badges) and applies the initial default zoom.
     pub fn with_live_appearance(mut self, live: &LiveAppearance) -> Self {
         self.canvas_background = live.canvas_background.clone();
         self.default_zoom = live.default_zoom.clone();
+        self.grid_visible = live.grid_visible.clone();
+        self.grid_spacing = live.grid_spacing.clone();
+        self.scroll_wheel_zooms = live.scroll_wheel_zooms.clone();
+        self.snap_artboard_resize = live.snap_artboard_resize.clone();
         self.lint_badges_visible = live.lint_badges_visible.clone();
         self.zoom
             .set(live.default_zoom.get_untracked().clamp(MIN_ZOOM, MAX_ZOOM));

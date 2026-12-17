@@ -1420,10 +1420,20 @@ impl std::fmt::Display for ExportError {
                 source_screen,
                 event_name,
                 widget,
-            } => write!(
-                f,
-                "screen {source_screen:?}: a {widget} has no {event_name} to attach to; remove the binding or move it to a widget that does"
-            ),
+            } => {
+                let article = if matches!(
+                    widget.as_bytes().first().map(u8::to_ascii_lowercase),
+                    Some(b'a' | b'e' | b'i' | b'o' | b'u')
+                ) {
+                    "an"
+                } else {
+                    "a"
+                };
+                write!(
+                    f,
+                    "screen {source_screen:?}: {article} {widget} has no {event_name} to attach to; remove the binding or move it to a widget that does"
+                )
+            }
             ExportError::UnknownShortcutKey { key, event } => write!(
                 f,
                 "keyboard shortcut for event {event:?} uses unrecognized key {key:?}"

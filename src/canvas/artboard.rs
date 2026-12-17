@@ -11,6 +11,7 @@ use lumina::{
 };
 use lumina_ui::Radius;
 use lumina_ui::layout::label;
+use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, StyledText, TextTier, Theme, ThemeContext};
 
 use crate::description::{
@@ -224,20 +225,30 @@ impl CanvasState {
             ab.width.round() as i32,
             ab.height.round() as i32
         );
-        let size_badge = View::new()
-            .style(
-                Style::new()
-                    .padding_vh(Space::Px(1.0), Space::Px(5.0))
-                    .corner_radius(Radius::Px(3.0))
-                    .background(badge_bg),
+        let size_tip = format!(
+            "Responsive size class: {} ({} px wide)",
+            size_class.label(),
+            ab.width.round() as i32
+        );
+        let size_badge = Tooltip::new(size_tip)
+            .trigger(
+                View::new()
+                    .style(
+                        Style::new()
+                            .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                            .corner_radius(Radius::Px(3.0))
+                            .background(badge_bg),
+                    )
+                    .child(
+                        label(size_class.label())
+                            .font_size((small.size - 1.0).max(9.0))
+                            .color(badge_fg)
+                            .weight(FontWeight::SemiBold)
+                            .build(),
+                    ),
             )
-            .child(
-                label(size_class.label())
-                    .font_size((small.size - 1.0).max(9.0))
-                    .color(badge_fg)
-                    .weight(FontWeight::SemiBold)
-                    .build(),
-            );
+            .build()
+            .no_shrink();
 
         let mut header_children = vec![
             label(ab.name.clone())
@@ -261,35 +272,43 @@ impl CanvasState {
             let (shell_hover_bg, _) =
                 crate::theme::accent_pill(stc.secondary, stc.background, 0.28);
             header_children.push(
-                View::new()
-                    .key(format!("artboard-shell-badge-{ab_idx}"))
-                    .role(Role::Button)
-                    .label(format!("Edit shell screen {sh_name}"))
-                    .style(
-                        Style::new()
-                            .padding_vh(Space::Px(1.0), Space::Px(5.0))
-                            .corner_radius(Radius::Px(3.0))
-                            .background(shell_bg)
-                            .cursor(CursorStyle::Pointer),
-                    )
-                    .hover_style(StyleOverride::new().background(shell_hover_bg))
-                    .child(
-                        label(format!("Shell: {sh_name}"))
-                            .font_size((small.size - 1.0).max(9.0))
-                            .color(shell_fg)
-                            .weight(FontWeight::SemiBold)
-                            .build(),
-                    )
-                    // Consume pointer-down so clicking the badge never initiates an artboard move drag.
-                    .on_pointer_down(|_| EventResult::Consume)
-                    .on_click_event(clone!(
-                        [self.active_screen => active_screen_sig, self.selection => badge_sel],
-                        move |_| {
-                            active_screen_sig.set(shell_idx);
-                            badge_sel.set(HashSet::new());
-                            EventResult::Consume
-                        }
-                    )),
+                Tooltip::new(format!(
+                    "Wrapped in shared shell \u{201C}{sh_name}\u{201D} — click to edit shell"
+                ))
+                .key(format!("artboard-shell-badge-{ab_idx}"))
+                .trigger(
+                    View::new()
+                        .key(format!("artboard-shell-badge-{ab_idx}"))
+                        .role(Role::Button)
+                        .label(format!("Edit shell screen {sh_name}"))
+                        .style(
+                            Style::new()
+                                .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                                .corner_radius(Radius::Px(3.0))
+                                .background(shell_bg)
+                                .cursor(CursorStyle::Pointer),
+                        )
+                        .hover_style(StyleOverride::new().background(shell_hover_bg))
+                        .child(
+                            label(format!("Shell: {sh_name}"))
+                                .font_size((small.size - 1.0).max(9.0))
+                                .color(shell_fg)
+                                .weight(FontWeight::SemiBold)
+                                .build(),
+                        )
+                        // Consume pointer-down so clicking the badge never initiates an artboard move drag.
+                        .on_pointer_down(|_| EventResult::Consume)
+                        .on_click_event(clone!(
+                            [self.active_screen => active_screen_sig, self.selection => badge_sel],
+                            move |_| {
+                                active_screen_sig.set(shell_idx);
+                                badge_sel.set(HashSet::new());
+                                EventResult::Consume
+                            }
+                        )),
+                )
+                .build()
+                .no_shrink(),
             );
         }
 
@@ -545,7 +564,14 @@ impl CanvasState {
                 }
             ))
             .on_pointer_move(clone!(
-                [self.artboard_resize => drag_move, self.project => project_move, self.zoom => zoom_move, self.undo => undo_move, self.snap_guide_label => snap_move],
+                [
+                    self.artboard_resize => drag_move,
+                    self.project => project_move,
+                    self.zoom => zoom_move,
+                    self.undo => undo_move,
+                    self.snap_guide_label => snap_move,
+                    self.snap_artboard_resize => snap_enabled,
+                ],
                 move |e| {
                     let mut guard = drag_move.borrow_mut();
                     let Some(ref mut drag) = *guard else {
@@ -581,20 +607,23 @@ impl CanvasState {
                         ),
                     };
 
+                    let do_snap = snap_enabled.get_untracked();
                     let (new_w, new_h, guide_text) = {
                         let proj = project_move.get_untracked();
-                        let (sw, w_snap) = if matches!(
-                            drag.kind,
-                            ArtboardResizeKind::Right | ArtboardResizeKind::Corner
-                        ) {
+                        let (sw, w_snap) = if do_snap
+                            && matches!(
+                                drag.kind,
+                                ArtboardResizeKind::Right | ArtboardResizeKind::Corner
+                            ) {
                             proj.snap_artboard_width(raw_w, SNAP_THRESHOLD)
                         } else {
                             (raw_w, None)
                         };
-                        let (sh, h_snap) = if matches!(
-                            drag.kind,
-                            ArtboardResizeKind::Bottom | ArtboardResizeKind::Corner
-                        ) {
+                        let (sh, h_snap) = if do_snap
+                            && matches!(
+                                drag.kind,
+                                ArtboardResizeKind::Bottom | ArtboardResizeKind::Corner
+                            ) {
                             proj.snap_artboard_height(raw_h, SNAP_THRESHOLD)
                         } else {
                             (raw_h, None)

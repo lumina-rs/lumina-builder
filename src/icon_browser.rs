@@ -11,7 +11,9 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{CursorStyle, DragData, EventResult, Overflow, Signal, Style, View, clone};
+use lumina::{
+    CursorStyle, DragData, EventResult, Key, KeyEvent, Overflow, Signal, Style, View, clone,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, vstack};
@@ -251,10 +253,15 @@ impl IconBrowserState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             top_row_children.push(
-                button("+ Folder")
-                    .variant(ButtonVariant::Secondary)
-                    .on_click(clone!([self => st], move || st.add_svg_folder()))
-                    .build(),
+                Tooltip::new("Add a local folder of custom SVG icons to this project")
+                    .trigger(
+                        button("+ Folder")
+                            .variant(ButtonVariant::Secondary)
+                            .on_click(clone!([self => st], move || st.add_svg_folder()))
+                            .build(),
+                    )
+                    .build()
+                    .no_shrink(),
             );
         }
         let top_row = hstack(top_row_children).gap(Space::Xs).build().fill_width();
@@ -266,6 +273,17 @@ impl IconBrowserState {
             .placeholder("Search icons\u{2026}")
             .consume_vertical_arrows(false)
             .build()
+            .on_key_down(clone!([self.search => search], move |e: &KeyEvent| {
+                if let KeyEvent::Down {
+                    key: Key::Escape, ..
+                } = e
+                    && !search.get_untracked().is_empty()
+                {
+                    search.set("");
+                    return EventResult::Consume;
+                }
+                EventResult::Propagate
+            }))
             .flex_fill();
         let search_bar = if search_text.is_empty() {
             search_input.fill_width()
@@ -413,7 +431,7 @@ impl IconBrowserState {
                 });
 
                 let tip_text = format!(
-                    "{} ({}) \u{2014} double-click or drag to add",
+                    "{} ({}) \u{2014} double-click, press Enter, or drag onto canvas",
                     entry.display_name, entry.set_label
                 );
                 let with_tip = Tooltip::new(tip_text)

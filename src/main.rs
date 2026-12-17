@@ -516,10 +516,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(startup_path) = cli_startup_path()
-        && ws.open_path_or_folder(&startup_path)
+    if let Some(startup_path) = cli_startup_path() {
+        if ws.open_path_or_folder(&startup_path) {
+            ws.welcome.visible.set(false);
+        }
+    } else if !ws.recovery_dialog.visible.get_untracked()
+        && shared_settings.borrow().project.reopen_last_project
     {
-        ws.welcome.visible.set(false);
+        let last_path = shared_settings
+            .borrow()
+            .project
+            .recent_projects
+            .first()
+            .map(|r| std::path::PathBuf::from(&r.path));
+        if let Some(path) = last_path
+            && path.exists()
+            && ws.open_path(&path)
+        {
+            ws.welcome.visible.set(false);
+        }
     }
 
     // ── App ─────────────────────────────────────────────────────────────
@@ -604,6 +619,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     mods.alt,
                     mods.meta,
                 ) || actions.matches_action(
+                    keybindings::VIEW_CYCLE_COLOR_VISION,
+                    key,
+                    mods.ctrl,
+                    mods.shift,
+                    mods.alt,
+                    mods.meta,
+                ) || actions.matches_action(
                     keybindings::APP_QUIT,
                     key,
                     mods.ctrl,
@@ -616,30 +638,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ws.preview.handle_shortcut_key(key, mods);
                 return true;
             }
-            if key == Key::Space
-                && mods.is_empty()
-                && ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens
-            {
+            if key == Key::Space && mods.is_empty() && ws.is_screens_canvas_active() {
                 if !ws.canvas.space_held.get_untracked() {
                     ws.canvas.space_held.set(true);
                 }
                 return true;
-            }
-            if ws.canvas.focus_overlay.get_untracked()
-                && ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens
-                && mods.is_empty()
-            {
-                match key {
-                    Key::BracketLeft => {
-                        ws.canvas.step_focus_stop(true);
-                        return true;
-                    }
-                    Key::BracketRight => {
-                        ws.canvas.step_focus_stop(false);
-                        return true;
-                    }
-                    _ => {}
-                }
             }
             false
         }))
@@ -699,9 +702,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::VIEW_CYCLE_ARTBOARD_PRESET),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.cycle_preset();
                 }
             }),
@@ -709,9 +710,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::VIEW_FLIP_ARTBOARD_ORIENTATION),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.flip_active_artboard_orientation();
                 }
             }),
@@ -781,16 +780,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::FILE_NEW),
             clone!([ws], move || {
-                if !ws.has_open_modal() {
-                    ws.new_project();
+                let from_welcome = ws.is_only_welcome_modal_open();
+                if (!ws.has_open_modal() || from_welcome) && ws.new_project() && from_welcome {
+                    ws.welcome.visible.set(false);
                 }
             }),
         )
         .action(
             keybindings::spec_for(keybindings::FILE_OPEN),
             clone!([ws], move || {
-                if !ws.has_open_modal() {
-                    ws.open_project();
+                let from_welcome = ws.is_only_welcome_modal_open();
+                if (!ws.has_open_modal() || from_welcome) && ws.open_project() && from_welcome {
+                    ws.welcome.visible.set(false);
                 }
             }),
         )
@@ -815,6 +816,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             clone!([ws], move || {
                 if !ws.has_open_modal() {
                     ws.open_export();
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::FILE_VERSION_HISTORY),
+            clone!([ws], move || {
+                if !ws.has_open_modal() {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    ws.show_version_history();
+                    #[cfg(target_arch = "wasm32")]
+                    let _ = &ws;
                 }
             }),
         )
@@ -847,23 +859,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }),
         )
-        // ── Canvas editing actions ─────────────────────────────────────
+        // ── Canvas & workspace editing actions ─────────────────────────
         .action(
             keybindings::spec_for(keybindings::EDIT_DELETE),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
-                    ws.canvas.delete_selected();
+                if ws.has_open_modal() || ws.is_live_connect_active() {
+                    return;
+                }
+                match ws.mode.get_untracked() {
+                    materials_view::WorkspaceMode::Screens => ws.canvas.delete_selected(),
+                    materials_view::WorkspaceMode::Flow => {
+                        if !ws.flow_view.delete_selected_edge()
+                            && let flow_view::FlowSelection::Screen(idx) =
+                                ws.flow_view.selection.get_untracked()
+                        {
+                            ws.delete_screen(idx);
+                            ws.flow_view.selection.set(flow_view::FlowSelection::None);
+                        }
+                    }
+                    materials_view::WorkspaceMode::Materials => ws.materials_view.delete_selected(),
+                    _ => {}
                 }
             }),
         )
         .action(
             keybindings::spec_for(keybindings::EDIT_CUT),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.cut_selected();
                 }
             }),
@@ -871,9 +893,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::EDIT_COPY),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.copy_selected();
                 }
             }),
@@ -881,9 +901,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::EDIT_PASTE),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.paste();
                 }
             }),
@@ -891,19 +909,94 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::EDIT_DUPLICATE),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
-                    ws.canvas.duplicate_selected();
+                if ws.has_open_modal() || ws.is_live_connect_active() {
+                    return;
+                }
+                match ws.mode.get_untracked() {
+                    materials_view::WorkspaceMode::Screens => ws.canvas.duplicate_selected(),
+                    materials_view::WorkspaceMode::Flow => {
+                        if let flow_view::FlowSelection::Screen(idx) =
+                            ws.flow_view.selection.get_untracked()
+                        {
+                            ws.duplicate_screen(idx);
+                        }
+                    }
+                    materials_view::WorkspaceMode::Materials => {
+                        ws.materials_view.duplicate_selected()
+                    }
+                    _ => {}
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::EDIT_SELECT_ALL),
+            clone!([ws], move || {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                    ws.canvas.select_all();
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::EDIT_TOGGLE_LOCK),
+            clone!([ws], move || {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                    ws.canvas.toggle_lock_selected();
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::EDIT_TOGGLE_HIDE),
+            clone!([ws], move || {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                    ws.canvas.toggle_hide_selected();
+                }
+            }),
+        )
+        // ── Workspace mode switchers ───────────────────────────────────
+        .action(
+            keybindings::spec_for(keybindings::WORKSPACE_SCREENS),
+            clone!([ws], move || {
+                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                    ws.switch_mode(materials_view::WorkspaceMode::Screens);
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::WORKSPACE_FLOW),
+            clone!([ws], move || {
+                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                    ws.switch_mode(materials_view::WorkspaceMode::Flow);
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::WORKSPACE_THEME),
+            clone!([ws], move || {
+                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                    ws.switch_mode(materials_view::WorkspaceMode::Theme);
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::WORKSPACE_MATERIALS),
+            clone!([ws], move || {
+                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                    ws.switch_mode(materials_view::WorkspaceMode::Materials);
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::WORKSPACE_DISTRIBUTE),
+            clone!([ws], move || {
+                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                    ws.switch_mode(materials_view::WorkspaceMode::Distribute);
                 }
             }),
         )
         .action(
             keybindings::spec_for(keybindings::CANVAS_WRAP),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.wrap_selected();
                 }
             }),
@@ -911,50 +1004,68 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::CANVAS_UNWRAP),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.unwrap_selected();
                 }
             }),
         )
-        // ── Canvas zoom actions ────────────────────────────────────────
+        // ── Canvas & Flow zoom actions ─────────────────────────────────
         .action(
             keybindings::spec_for(keybindings::VIEW_ZOOM_IN),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
-                    ws.canvas.zoom_in();
+                if ws.has_open_modal() || ws.is_live_connect_active() {
+                    return;
+                }
+                match ws.mode.get_untracked() {
+                    materials_view::WorkspaceMode::Screens => ws.canvas.zoom_in(),
+                    materials_view::WorkspaceMode::Flow => ws.flow_view.zoom_in(),
+                    _ => {}
                 }
             }),
         )
         .action(
             keybindings::spec_for(keybindings::VIEW_ZOOM_OUT),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
-                    ws.canvas.zoom_out();
+                if ws.has_open_modal() || ws.is_live_connect_active() {
+                    return;
+                }
+                match ws.mode.get_untracked() {
+                    materials_view::WorkspaceMode::Screens => ws.canvas.zoom_out(),
+                    materials_view::WorkspaceMode::Flow => ws.flow_view.zoom_out(),
+                    _ => {}
                 }
             }),
         )
         .action(
             keybindings::spec_for(keybindings::VIEW_ZOOM_FIT),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
-                    ws.canvas.zoom_to_fit();
+                if ws.has_open_modal() || ws.is_live_connect_active() {
+                    return;
+                }
+                match ws.mode.get_untracked() {
+                    materials_view::WorkspaceMode::Screens => ws.canvas.zoom_to_fit(),
+                    materials_view::WorkspaceMode::Flow => ws.flow_view.fit_view(),
+                    _ => {}
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::VIEW_ZOOM_100),
+            clone!([ws], move || {
+                if ws.has_open_modal() || ws.is_live_connect_active() {
+                    return;
+                }
+                match ws.mode.get_untracked() {
+                    materials_view::WorkspaceMode::Screens => ws.canvas.zoom_to_100(),
+                    materials_view::WorkspaceMode::Flow => ws.flow_view.zoom_to_100(),
+                    _ => {}
                 }
             }),
         )
         .action(
             keybindings::spec_for(keybindings::VIEW_ZOOM_SELECTION),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.zoom_to_selection();
                 }
             }),
@@ -977,10 +1088,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
         .action(
+            keybindings::spec_for(keybindings::PREVIEW_CYCLE_STATES),
+            clone!([ws], move || {
+                if ws.preview.active.get_untracked() {
+                    let _ = ws.preview.cycle_visible_states();
+                }
+            }),
+        )
+        .action(
             keybindings::spec_for(keybindings::VIEW_FOCUS_OVERLAY),
             clone!([ws], move || {
                 if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens
+                    && ws.is_screens_canvas_active()
                     && !ws.preview.active.get_untracked()
                 {
                     ws.canvas.toggle_focus_overlay();
@@ -988,13 +1107,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
         .action(
+            keybindings::spec_for(keybindings::VIEW_FOCUS_PREV),
+            clone!([ws], move || {
+                if !ws.has_open_modal()
+                    && ws.is_screens_canvas_active()
+                    && !ws.preview.active.get_untracked()
+                    && ws.canvas.focus_overlay.get_untracked()
+                {
+                    ws.canvas.step_focus_stop(true);
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::VIEW_FOCUS_NEXT),
+            clone!([ws], move || {
+                if !ws.has_open_modal()
+                    && ws.is_screens_canvas_active()
+                    && !ws.preview.active.get_untracked()
+                    && ws.canvas.focus_overlay.get_untracked()
+                {
+                    ws.canvas.step_focus_stop(false);
+                }
+            }),
+        )
+        .action(
             keybindings::spec_for(keybindings::VIEW_CYCLE_COLOR_VISION),
             clone!([ws], move || {
                 if !ws.has_open_modal()
-                    && (ws.preview.active.get_untracked()
-                        || ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens)
+                    && (ws.preview.active.get_untracked() || ws.is_screens_canvas_active())
                 {
                     ws.cycle_color_vision();
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::VIEW_A11Y_REPORT),
+            clone!([ws], move || {
+                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                    ws.open_a11y_report();
                 }
             }),
         )
@@ -1010,17 +1160,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             keybindings::spec_for(keybindings::VIEW_LINT_BADGES),
             clone!([ws], move || {
                 if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == crate::materials_view::WorkspaceMode::Screens
+                    && ws.is_screens_canvas_active()
                     && !ws.preview.active.get_untracked()
                 {
                     ws.toggle_lint_badges();
                 }
             }),
         )
+        .action(
+            keybindings::spec_for(keybindings::VIEW_CANVAS_GRID),
+            clone!([ws], move || {
+                if !ws.has_open_modal()
+                    && ws.is_screens_canvas_active()
+                    && !ws.preview.active.get_untracked()
+                {
+                    ws.toggle_canvas_grid();
+                }
+            }),
+        )
         // ── Escape (global — fires even when a text input has focus) ──
         // Priority: keybinding capture > inspector shortcut record > search palette >
-        // live preview > screen rename > tree panel rename > focus overlay >
-        // canvas pan tool / selection clear.
+        // live preview > screen rename > tree panel rename > open modal (handled by Modal) >
+        // popovers / overlays / Live Connect selection / canvas pan tool / selection clear.
         .action(
             keybindings::spec_for(keybindings::CANVAS_DISMISS),
             clone!([ws], move || {
@@ -1036,17 +1197,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ws.cancel_screen_rename();
                 } else if ws.tree_panel.rename_target.get_untracked().is_some() {
                     ws.tree_panel.cancel_rename();
+                } else if ws.has_open_modal() {
+                    // Active modal owns Escape dismissal; never dismiss background overlays behind it.
                 } else if ws.a11y_sim_popover_open.get_untracked() {
                     ws.a11y_sim_popover_open.set(false);
-                } else if ws.canvas.focus_overlay.get_untracked() {
-                    ws.canvas.set_focus_overlay(false);
-                } else if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
+                } else if ws.is_live_connect_active() {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if ws.live_connect.selected_id.get_untracked().is_some() {
+                        ws.live_connect.select_node(None);
+                    }
+                } else if ws.canvas.focus_overlay.get_untracked()
+                    && ws.is_screens_canvas_active()
                 {
+                    ws.canvas.set_focus_overlay(false);
+                } else if ws.is_screens_canvas_active() {
                     if ws.canvas.tool_mode.get_untracked() == canvas::ToolMode::Pan {
                         ws.canvas.tool_mode.set(canvas::ToolMode::Select);
                     } else if !ws.canvas.selection.get_untracked().is_empty() {
                         ws.canvas.selection.update(|s| s.clear());
+                    }
+                } else {
+                    match ws.mode.get_untracked() {
+                        materials_view::WorkspaceMode::Flow => ws.flow_view.handle_escape(),
+                        materials_view::WorkspaceMode::Theme => ws.theme_view.handle_escape(),
+                        materials_view::WorkspaceMode::Materials => {
+                            ws.materials_view.handle_escape()
+                        }
+                        _ => {}
                     }
                 }
             }),
@@ -1055,9 +1232,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::TOOLS_SELECT),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.tool_mode.set(canvas::ToolMode::Select);
                 }
             }),
@@ -1065,9 +1240,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::TOOLS_HAND),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.tool_mode.set(canvas::ToolMode::Pan);
                 }
             }),
@@ -1076,9 +1249,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::ALIGN_LEFT),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.align_selected(canvas::AlignAction::Left);
                 }
             }),
@@ -1086,9 +1257,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::ALIGN_RIGHT),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.align_selected(canvas::AlignAction::Right);
                 }
             }),
@@ -1096,9 +1265,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::ALIGN_TOP),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.align_selected(canvas::AlignAction::Top);
                 }
             }),
@@ -1106,9 +1273,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::ALIGN_BOTTOM),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.align_selected(canvas::AlignAction::Bottom);
                 }
             }),
@@ -1116,9 +1281,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::ALIGN_CENTER_H),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.align_selected(canvas::AlignAction::CenterH);
                 }
             }),
@@ -1126,10 +1289,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .action(
             keybindings::spec_for(keybindings::ALIGN_CENTER_V),
             clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.mode.get_untracked() == materials_view::WorkspaceMode::Screens
-                {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.align_selected(canvas::AlignAction::CenterV);
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::ALIGN_DISTRIBUTE_H),
+            clone!([ws], move || {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                    ws.canvas.align_selected(canvas::AlignAction::DistributeH);
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::ALIGN_DISTRIBUTE_V),
+            clone!([ws], move || {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                    ws.canvas.align_selected(canvas::AlignAction::DistributeV);
                 }
             }),
         )

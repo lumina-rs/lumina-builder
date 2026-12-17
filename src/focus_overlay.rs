@@ -1390,14 +1390,21 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
                     .with_style(|s| s.pointer_events_none()),
             )
             .on_click(on_report);
-        pill_children.push(report_btn);
+        pill_children.push(
+            Tooltip::new("Open full Accessibility Audit Report (HTML / PDF / JSON)")
+                .key("focus-hud-audit-report")
+                .placement(OverlayAlignment::Bottom)
+                .trigger(report_btn)
+                .build()
+                .no_shrink(),
+        );
     }
 
     pill_children.push(hud_divider(tc.border));
     pill_children.push(hud_step_button(
         "focus-hud-close",
         icons.close,
-        "Close accessibility overlay (Esc)",
+        "Close Focus Order Overlay (Esc)",
         props.on_close,
         theme,
     ));
@@ -1425,18 +1432,17 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
         } else {
             crate::theme::accent_pill(tc.primary, tc.surface, 0.16)
         };
-        let sr_row = View::new()
-            .key("canvas-focus-hud-sr")
-            .style(
-                Style::new()
-                    .row()
-                    .align(AlignItems::Center)
-                    .gap(Space::Xs)
-                    .padding_top(Space::Px(4.0))
-                    .border_top(1.0, tc.border.with_alpha(0.55))
-                    .width_percent(100.0),
-            )
-            .children(vec![
+        let sr_tip = match (sr.missing_label, sr.missing_role) {
+            (true, true) => {
+                "Screen reader warning: widget is missing both an accessible label and semantic role"
+            }
+            (true, false) => "Screen reader warning: widget has no accessible label",
+            (false, true) => "Screen reader warning: widget has no semantic accessibility role",
+            (false, false) => "Synthesized screen reader announcement for the focused widget",
+        };
+        let sr_badge = Tooltip::new(sr_tip)
+            .placement(OverlayAlignment::Bottom)
+            .trigger(
                 View::new()
                     .style(
                         Style::new()
@@ -1454,6 +1460,22 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
                             .weight(FontWeight::SemiBold)
                             .build(),
                     ),
+            )
+            .build()
+            .no_shrink();
+        let sr_row = View::new()
+            .key("canvas-focus-hud-sr")
+            .style(
+                Style::new()
+                    .row()
+                    .align(AlignItems::Center)
+                    .gap(Space::Xs)
+                    .padding_top(Space::Px(4.0))
+                    .border_top(1.0, tc.border.with_alpha(0.55))
+                    .width_percent(100.0),
+            )
+            .children(vec![
+                sr_badge,
                 label(format!("\"{}\"", sr.spoken))
                     .typography(caption)
                     .color(if warn { tc.warning } else { tc.text })
@@ -1477,7 +1499,7 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
     let pill = View::new()
         .key("canvas-focus-hud")
         .role(Role::Group)
-        .label("Accessibility overlay controls")
+        .label("Focus Order Overlay controls")
         .style(pill_style)
         .on_pointer_down(|_| EventResult::Consume)
         .children(container_children);

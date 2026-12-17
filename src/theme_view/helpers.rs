@@ -9,7 +9,9 @@ use lumina_ui::{
     TextDensity, TextFieldVariant,
 };
 
-pub(super) use crate::editor_ui::{select_row, swatch_row, toggle_row};
+pub(super) use crate::editor_ui::{
+    select_row, select_row_with_tip, swatch_row, toggle_row, toggle_row_with_tip,
+};
 use crate::validation::Bounds;
 
 // =============================================================================
@@ -44,6 +46,30 @@ pub(super) fn slider_num_row(
 ) -> View {
     crate::editor_ui::slider_num_row(
         title,
+        None,
+        state,
+        slider_range,
+        bounds,
+        step,
+        precision,
+        on_change,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn slider_num_row_tipped(
+    title: &str,
+    tip: &str,
+    state: &NumberInputState,
+    slider_range: (f32, f32),
+    bounds: Bounds,
+    step: f32,
+    precision: usize,
+    on_change: impl Fn(f32) + 'static,
+) -> View {
+    crate::editor_ui::slider_num_row_with_tip(
+        title,
+        Some(tip),
         None,
         state,
         slider_range,

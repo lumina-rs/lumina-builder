@@ -63,32 +63,37 @@ pub(super) fn build_artboards_manager_section(
             })
             .build()
             .flex_fill(),
-            widgets::button("Dup")
-                .variant(widgets::ButtonVariant::Ghost)
-                .build()
-                .on_click_event(clone!(
-                    [doc, inspector.active_artboard => active_sig, inspector.on_fit_canvas => on_fit],
-                    move |_| {
-                        doc.update_project(move |proj| {
-                            proj.materialize_artboards(screen_idx);
-                            if let Some(src) = proj.artboards.get(i).cloned() {
-                                let mut copy = Artboard::new(
-                                    format!("{} Copy", src.name),
-                                    src.width,
-                                    src.height,
-                                );
-                                copy.show_bezel = src.show_bezel;
-                                proj.artboards.push(copy);
+            lumina_ui::overlay::Tooltip::new(format!("Duplicate artboard {}", ab.name))
+                .trigger(
+                    widgets::button("Dup")
+                        .variant(widgets::ButtonVariant::Ghost)
+                        .build()
+                        .on_click_event(clone!(
+                            [doc, inspector.active_artboard => active_sig, inspector.on_fit_canvas => on_fit],
+                            move |_| {
+                                doc.update_project(move |proj| {
+                                    proj.materialize_artboards(screen_idx);
+                                    if let Some(src) = proj.artboards.get(i).cloned() {
+                                        let mut copy = Artboard::new(
+                                            format!("{} Copy", src.name),
+                                            src.width,
+                                            src.height,
+                                        );
+                                        copy.show_bezel = src.show_bezel;
+                                        proj.artboards.push(copy);
+                                    }
+                                });
+                                let new_len = doc.project.get_untracked().artboards.len();
+                                active_sig.set(new_len.saturating_sub(1));
+                                if let Some(fit) = &on_fit {
+                                    fit();
+                                }
+                                EventResult::Consume
                             }
-                        });
-                        let new_len = doc.project.get_untracked().artboards.len();
-                        active_sig.set(new_len.saturating_sub(1));
-                        if let Some(fit) = &on_fit {
-                            fit();
-                        }
-                        EventResult::Consume
-                    }
-                )),
+                        )),
+                )
+                .build()
+                .no_shrink(),
         ];
         if effective_abs.len() > 1 {
             row_children.push(

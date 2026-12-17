@@ -42,6 +42,42 @@ impl CanvasState {
         );
     }
 
+    /// Reset zoom to 100% and re-center artboards in the viewport.
+    pub fn zoom_to_100(&self) {
+        let [vw, vh] = self.viewport_size.get_untracked();
+        self.zoom.set(1.0);
+        if vw > 0.0 && vh > 0.0 {
+            self.center_in_viewport(vw, vh);
+        } else {
+            self.pan_x.set(0.0);
+            self.pan_y.set(0.0);
+        }
+    }
+
+    /// Selects all unlocked, visible non-root widgets on the active screen.
+    pub fn select_all(&self) {
+        let proj = self.project.get_untracked();
+        let idx = self.active_screen.get_untracked();
+        let Some(screen) = proj.screens.get(idx) else {
+            return;
+        };
+        let mut ids = std::collections::HashSet::new();
+        fn collect(node: &WidgetNode, is_root: bool, out: &mut std::collections::HashSet<String>) {
+            if !is_root && !node.hidden && !node.locked {
+                out.insert(node.id.0.clone());
+            }
+            if !node.hidden {
+                for child in &node.children {
+                    collect(child, false, out);
+                }
+            }
+        }
+        collect(&screen.root, true, &mut ids);
+        if !ids.is_empty() {
+            self.selection.set(ids);
+        }
+    }
+
     /// Zoom to fit: fits all artboards for the active screen inside the viewport
     /// (capped at the user's configured default zoom, 100% by default) and centers them.
     pub fn zoom_to_fit(&self) {
@@ -399,6 +435,42 @@ impl CanvasState {
         self.edit_active_root(|root| {
             if let Some(node) = root.find_node_mut(&id) {
                 node.hidden = !node.hidden;
+            }
+        });
+    }
+
+    /// Toggle locked state across all currently selected nodes (locks if any is unlocked).
+    pub fn toggle_lock_selected(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+        self.edit_active_root(|root| {
+            let any_unlocked = sel
+                .iter()
+                .any(|id| root.find_node(id).is_some_and(|n| !n.locked));
+            for id in &sel {
+                if let Some(node) = root.find_node_mut(id) {
+                    node.locked = any_unlocked;
+                }
+            }
+        });
+    }
+
+    /// Toggle hidden state across all currently selected nodes (hides if any is visible).
+    pub fn toggle_hide_selected(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+        self.edit_active_root(|root| {
+            let any_visible = sel
+                .iter()
+                .any(|id| root.find_node(id).is_some_and(|n| !n.hidden));
+            for id in &sel {
+                if let Some(node) = root.find_node_mut(id) {
+                    node.hidden = any_visible;
+                }
             }
         });
     }

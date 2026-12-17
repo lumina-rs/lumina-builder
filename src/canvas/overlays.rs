@@ -10,6 +10,7 @@ use lumina::{
 };
 use lumina_ui::Radius;
 use lumina_ui::layout::label;
+use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, ThemeContext};
 use lumina_ui::widgets;
 
@@ -74,6 +75,21 @@ impl CanvasState {
             tree.clear_node_transform_by_key("canvas-surface");
         } else {
             tree.set_node_transform_by_key("canvas-surface", surface_transform);
+        }
+        if self.grid_visible.get_untracked() {
+            let step = super::adaptive_grid_step(self.grid_spacing.get_untracked(), zoom);
+            let ox = pan_x.rem_euclid(step);
+            let oy = pan_y.rem_euclid(step);
+            let grid_transform = lumina::NodeTransform {
+                offset: (ox, oy),
+                scale: 1.0,
+                opacity: 1.0,
+            };
+            if grid_transform.is_identity() {
+                tree.clear_node_transform_by_key("canvas-grid-lines");
+            } else {
+                tree.set_node_transform_by_key("canvas-grid-lines", grid_transform);
+            }
         }
         let sync_key = BoundsSyncKey {
             project_version,
@@ -699,53 +715,61 @@ pub(super) fn build_lint_overlay(
         let left = (rx + item.rect.width - pill_w * 0.6).max(2.0);
         let top = (ry - pill_h * 0.45).max(2.0);
 
+        let noun = match (is_err, item.count) {
+            (true, 1) => "error",
+            (true, _) => "errors",
+            (false, 1) => "warning",
+            (false, _) => "warnings",
+        };
         let a11y_label = format!(
-            "{} design lint {} — click to inspect",
-            item.count,
-            if is_err { "error" } else { "warning" }
+            "{} design lint {noun} \u{2014} click to inspect",
+            item.count
         );
 
-        children.push(
-            View::new()
-                .key(format!("lint-badge-{}", item.node_id))
-                .role(lumina::Role::Button)
-                .label(&a11y_label)
-                .style(
-                    Style::new()
-                        .absolute()
-                        .left(left)
-                        .top(top)
-                        .min_width(pill_w)
-                        .height(pill_h)
-                        .padding_vh(Space::Px(0.0), Space::Px(4.0))
-                        .background(bg)
-                        .border(1.0, tc.background.with_alpha(0.85))
-                        .corner_radius(Radius::Full)
-                        .justify(JustifyContent::Center)
-                        .align(AlignItems::Center)
-                        .cursor(CursorStyle::Pointer)
-                        .pointer_events(true),
-                )
-                .child(
-                    label(&text)
-                        .caption()
-                        .color(ink)
-                        .build()
-                        .with_style(|s| s.pointer_events(false)),
-                )
-                .on_click_event(clone!(
-                    [item.node_id => nid, selection => sel, on_click_cb => cb],
-                    move |_| {
-                        sel.update(|s| {
-                            s.clear();
-                            s.insert(nid.clone());
-                        });
-                        if let Some(ref f) = cb {
-                            f(nid.clone());
-                        }
-                        EventResult::Consume
+        let badge = View::new()
+            .key(format!("lint-badge-{}", item.node_id))
+            .role(lumina::Role::Button)
+            .label(&a11y_label)
+            .style(
+                Style::new()
+                    .min_width(pill_w)
+                    .height(pill_h)
+                    .padding_vh(Space::Px(0.0), Space::Px(4.0))
+                    .background(bg)
+                    .border(1.0, tc.background.with_alpha(0.85))
+                    .corner_radius(Radius::Full)
+                    .justify(JustifyContent::Center)
+                    .align(AlignItems::Center)
+                    .cursor(CursorStyle::Pointer)
+                    .pointer_events(true),
+            )
+            .child(
+                label(&text)
+                    .caption()
+                    .color(ink)
+                    .build()
+                    .with_style(|s| s.pointer_events(false)),
+            )
+            .on_click_event(clone!(
+                [item.node_id => nid, selection => sel, on_click_cb => cb],
+                move |_| {
+                    sel.update(|s| {
+                        s.clear();
+                        s.insert(nid.clone());
+                    });
+                    if let Some(ref f) = cb {
+                        f(nid.clone());
                     }
-                )),
+                    EventResult::Consume
+                }
+            ));
+
+        children.push(
+            Tooltip::new(&a11y_label)
+                .key(format!("lint-badge-{}", item.node_id))
+                .trigger(badge)
+                .build()
+                .with_style(move |s| s.absolute().left(left).top(top)),
         );
     }
 

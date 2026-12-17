@@ -20,8 +20,8 @@ use lumina_ui::widgets::{
     confirm_dialog, scroll_view, select_items, select_option, shortcut_overlay, with_control_size,
 };
 use lumina_ui::{
-    FieldRule, NavPath, NavTransition, NavigationStack, PresentExt, Radius, StateStore,
-    ToastLayerExt, Tooltip, ValidationState,
+    Alignment as OverlayAlignment, FieldRule, NavPath, NavTransition, NavigationStack, PresentExt,
+    Radius, StateStore, ToastLayerExt, Tooltip, ValidationState,
 };
 
 use crate::a11y_audit::{
@@ -814,13 +814,45 @@ impl PreviewState {
             mods.alt,
             mods.meta,
         ) {
-            let next = !self.shortcut_overlay_visible.get_untracked();
-            self.shortcut_overlay_visible.set(next);
+            if !proj.keyboard_shortcuts.is_empty() || self.shortcut_overlay_visible.get_untracked()
+            {
+                let next = !self.shortcut_overlay_visible.get_untracked();
+                self.shortcut_overlay_visible.set(next);
+            }
             return true;
         }
-        // Alt+S cycles visual states on the visible preview screen (§1.16).
-        if key == Key::S && mods.alt && !mods.ctrl && !mods.meta && !mods.shift {
+        // Cycle visual states on the visible preview screen (§1.16, default Alt+S / ⌥S).
+        if self.actions.matches_action(
+            crate::keybindings::PREVIEW_CYCLE_STATES,
+            key,
+            mods.ctrl,
+            mods.shift,
+            mods.alt,
+            mods.meta,
+        ) {
             return self.cycle_visible_states();
+        }
+        // Flip preview viewport orientation (default Cmd/Ctrl+Shift+R).
+        if self.actions.matches_action(
+            crate::keybindings::VIEW_FLIP_ARTBOARD_ORIENTATION,
+            key,
+            mods.ctrl,
+            mods.shift,
+            mods.alt,
+            mods.meta,
+        ) {
+            self.viewport_size.update(|(w, h)| std::mem::swap(w, h));
+            return true;
+        }
+        // Restart preview from the start screen (Cmd+R / Ctrl+R).
+        let primary_down = if lumina::platform::mac_keyboard_conventions() {
+            mods.meta && !mods.ctrl
+        } else {
+            mods.ctrl && !mods.meta
+        };
+        if key == Key::R && primary_down && !mods.shift && !mods.alt {
+            self.restart();
+            return true;
         }
         false
     }
@@ -892,14 +924,26 @@ impl PreviewState {
             .join(" \u{203A} ");
 
         let active_node_states = self.node_states.get();
+        let _ = self.actions.revision().get();
         let hud_items: Vec<View> = with_control_size(ControlSize::Small, || {
+            let back_tip = if can_pop {
+                "Go back to previous screen (Esc)"
+            } else {
+                "At the starting screen"
+            };
             let mut hud_items: Vec<View> = vec![
-                widgets::button("\u{2190} Back")
-                    .variant(UiButtonVariant::Secondary)
-                    .disabled(!can_pop)
-                    .on_click(clone!([self.nav => nav], move || {
-                        nav.back();
-                    }))
+                Tooltip::new(back_tip)
+                    .key("preview-back-tip")
+                    .placement(OverlayAlignment::Bottom)
+                    .trigger(
+                        widgets::button("\u{2190} Back")
+                            .variant(UiButtonVariant::Secondary)
+                            .disabled(!can_pop)
+                            .on_click(clone!([self.nav => nav], move || {
+                                nav.back();
+                            }))
+                            .build(),
+                    )
                     .build(),
                 label(if trail.is_empty() {
                     "Preview".to_string()
@@ -913,7 +957,7 @@ impl PreviewState {
                 .build()
                 .with_style(|s| s.flex_shrink(1.0).min_width(0.0)),
                 label(format!(
-                    "{}\u{00D7}{} \u{00B7} {} \u{00B7} Default: {}",
+                    "{}\u{00D7}{} \u{00B7} {} \u{00B7} Transition: {}",
                     artboard_w.round() as i32,
                     artboard_h.round() as i32,
                     proj.breakpoints.classify(artboard_w).label(),
@@ -929,15 +973,21 @@ impl PreviewState {
             // Adaptive Light/Dark appearance toggle in Preview HUD
             if proj.is_adaptive() {
                 hud_items.push(
-                    widgets::segmented_control_controlled(
-                        &["Light", "Dark"],
-                        Some(usize::from(dark)),
-                        clone!([self.dark_mode => dm], move |idx| dm.set(idx == 1)),
-                    )
-                    .key("preview-appearance-pole")
-                    .label("Preview appearance")
-                    .theme(&*studio)
-                    .build(),
+                    Tooltip::new("Switch between Light and Dark mode for this Follow-OS theme")
+                        .key("preview-appearance-pole")
+                        .placement(OverlayAlignment::Bottom)
+                        .trigger(
+                            widgets::segmented_control_controlled(
+                                &["Light", "Dark"],
+                                Some(usize::from(dark)),
+                                clone!([self.dark_mode => dm], move |idx| dm.set(idx == 1)),
+                            )
+                            .key("preview-appearance-pole")
+                            .label("Preview appearance")
+                            .theme(&*studio)
+                            .build(),
+                        )
+                        .build(),
                 );
             }
 
@@ -949,13 +999,27 @@ impl PreviewState {
                         let pw = preset.width;
                         let ph = preset.height;
                         let active = (artboard_w - pw).abs() < 1.0 && (artboard_h - ph).abs() < 1.0;
-                        widgets::button(preset.name)
-                            .key(format!("preview-vp-{}", preset.name.to_ascii_lowercase()))
-                            .variant(UiButtonVariant::Ghost)
-                            .active(active)
-                            .on_click(clone!([self.viewport_size => vp_sig], move || {
-                                vp_sig.set((pw, ph))
-                            }))
+                        let preset_slug = preset.name.to_ascii_lowercase();
+                        let preset_cls = proj.breakpoints.classify(pw).label();
+                        let tip = format!(
+                            "{} viewport ({}\u{00D7}{} \u{00B7} {preset_cls})",
+                            preset.name,
+                            pw.round() as i32,
+                            ph.round() as i32
+                        );
+                        Tooltip::new(tip)
+                            .key(format!("preview-vp-{preset_slug}"))
+                            .placement(OverlayAlignment::Bottom)
+                            .trigger(
+                                widgets::button(preset.name)
+                                    .key(format!("preview-vp-{preset_slug}"))
+                                    .variant(UiButtonVariant::Ghost)
+                                    .active(active)
+                                    .on_click(clone!([self.viewport_size => vp_sig], move || {
+                                        vp_sig.set((pw, ph))
+                                    }))
+                                    .build(),
+                            )
                             .build()
                     })
                     .collect();
@@ -1010,41 +1074,64 @@ impl PreviewState {
 
             if current_has_validation {
                 hud_items.push(
-                    widgets::button("Validate Form")
-                        .variant(UiButtonVariant::Secondary)
-                        .on_click(clone!([self => st], move || {
-                            let (ok, errors) = st.validate_current_screen();
-                            if ok {
-                                st.toasts.success("All fields are valid");
-                            } else {
-                                st.toasts.error(format!(
-                                    "{errors} validation error{} found",
-                                    if errors == 1 { "" } else { "s" }
-                                ));
-                            }
-                        }))
+                    Tooltip::new("Run validation rules on all fields in the current screen")
+                        .key("preview-validate-tip")
+                        .placement(OverlayAlignment::Bottom)
+                        .trigger(
+                            widgets::button("Validate Form")
+                                .variant(UiButtonVariant::Secondary)
+                                .on_click(clone!([self => st], move || {
+                                    let (ok, errors) = st.validate_current_screen();
+                                    if ok {
+                                        st.toasts.success("All fields are valid");
+                                    } else {
+                                        st.toasts.error(format!(
+                                            "{errors} validation error{} found",
+                                            if errors == 1 { "" } else { "s" }
+                                        ));
+                                    }
+                                }))
+                                .build(),
+                        )
                         .build(),
                 );
             }
 
             if !proj.keyboard_shortcuts.is_empty() {
                 let count = proj.keyboard_shortcuts.len();
+                let sc_tip = crate::keybindings::tooltip_with_shortcut(
+                    "Show app keyboard shortcuts",
+                    &self.actions,
+                    crate::keybindings::APP_KEYBOARD_DIRECTORY,
+                );
                 hud_items.push(
-                    widgets::button(format!("Shortcuts ({count})"))
-                        .variant(UiButtonVariant::Secondary)
-                        .build()
+                    Tooltip::new(sc_tip)
                         .key("preview-shortcuts-btn")
-                        .on_click(clone!([self.shortcut_overlay_visible => vis], move || {
-                            vis.set(!vis.get_untracked());
-                        })),
+                        .placement(OverlayAlignment::Bottom)
+                        .trigger(
+                            widgets::button(format!("Shortcuts ({count})"))
+                                .variant(UiButtonVariant::Secondary)
+                                .build()
+                                .key("preview-shortcuts-btn")
+                                .on_click(clone!([self.shortcut_overlay_visible => vis], move || {
+                                    vis.set(!vis.get_untracked());
+                                })),
+                        )
+                        .build(),
                 );
             }
 
             if self.edge_replay.borrow().is_some() {
                 hud_items.push(
-                    widgets::button("\u{21BB} Replay Transition")
-                        .variant(UiButtonVariant::Secondary)
-                        .on_click(clone!([self => st], move || st.replay_edge()))
+                    Tooltip::new("Replay the previewed screen transition")
+                        .key("preview-replay-tip")
+                        .placement(OverlayAlignment::Bottom)
+                        .trigger(
+                            widgets::button("\u{21BB} Replay Transition")
+                                .variant(UiButtonVariant::Secondary)
+                                .on_click(clone!([self => st], move || st.replay_edge()))
+                                .build(),
+                        )
                         .build(),
                 );
             }
@@ -1054,32 +1141,60 @@ impl PreviewState {
                 let sim_bar_open = self.sim_bar_open.get();
                 let sim_any = sim.is_any_active();
                 let btn_label = if sim_any {
-                    format!("A11y \u{00B7} {}", sim.active_summary())
+                    format!("Accessibility \u{00B7} {}", sim.active_summary())
                 } else {
-                    "A11y".to_string()
+                    "Accessibility".to_string()
                 };
+                let sim_tip = crate::keybindings::tooltip_with_shortcut(
+                    "Toggle Accessibility & Color Vision simulation bar",
+                    &self.actions,
+                    crate::keybindings::VIEW_CYCLE_COLOR_VISION,
+                );
                 hud_items.push(
-                    widgets::button(btn_label)
-                        .key("preview-a11y-sim-btn")
-                        .variant(UiButtonVariant::Secondary)
-                        .active(sim_any || sim_bar_open)
-                        .on_click(clone!([self.sim_bar_open => open_sig], move || {
-                            open_sig.set(!open_sig.get_untracked());
-                        }))
+                    Tooltip::new(sim_tip)
+                        .key("preview-a11y-sim-tip")
+                        .placement(OverlayAlignment::Bottom)
+                        .trigger(
+                            widgets::button(btn_label)
+                                .key("preview-a11y-sim-btn")
+                                .variant(UiButtonVariant::Secondary)
+                                .active(sim_any || sim_bar_open)
+                                .on_click(clone!([self.sim_bar_open => open_sig], move || {
+                                    open_sig.set(!open_sig.get_untracked());
+                                }))
+                                .build(),
+                        )
                         .build(),
                 );
             }
 
             hud_items.push(
-                widgets::button("Restart")
-                    .variant(UiButtonVariant::Ghost)
-                    .on_click(clone!([self => st], move || st.restart()))
+                Tooltip::new("Reset navigation stack, form inputs, overlays, and widget states")
+                    .key("preview-restart-tip")
+                    .placement(OverlayAlignment::Bottom)
+                    .trigger(
+                        widgets::button("Restart")
+                            .variant(UiButtonVariant::Ghost)
+                            .on_click(clone!([self => st], move || st.restart()))
+                            .build(),
+                    )
                     .build(),
             );
+            let exit_tip = crate::keybindings::tooltip_with_shortcut(
+                "Return to design workspace",
+                &self.actions,
+                crate::keybindings::CANVAS_PREVIEW,
+            );
             hud_items.push(
-                widgets::button("Exit Preview")
-                    .variant(UiButtonVariant::Secondary)
-                    .on_click(clone!([self => st], move || st.close()))
+                Tooltip::new(exit_tip)
+                    .key("preview-exit-tip")
+                    .placement(OverlayAlignment::Bottom)
+                    .trigger(
+                        widgets::button("Exit Preview")
+                            .variant(UiButtonVariant::Secondary)
+                            .on_click(clone!([self => st], move || st.close()))
+                            .build(),
+                    )
                     .build(),
             );
             hud_items
@@ -1232,7 +1347,7 @@ impl PreviewState {
                     )
                     .on_pointer_down(clone!([self => st_shield], move |_| {
                         st_shield.toasts.info(
-                            "Screen Reader mode is keyboard-only \u{2014} use Tab, Shift+Tab, Enter, or Esc",
+                            "Screen Reader mode is keyboard-only \u{2014} use Tab, Shift+Tab, Arrows, Enter/Space, or Esc",
                         );
                         EventResult::Consume
                     })),
@@ -1461,25 +1576,34 @@ impl PreviewState {
 
         let make_chip = |key: &'static str,
                          text: &'static str,
+                         tip: &'static str,
                          active: bool,
+                         disabled: bool,
                          on_toggle: Box<dyn Fn() + 'static>|
          -> View {
-            let bg = if active {
+            let effective_active = active && !disabled;
+            let bg = if effective_active {
                 chip_active_bg
             } else {
                 stc.surface_elevated
             };
-            let border = if active {
+            let border = if effective_active {
                 chip_active_border
             } else {
                 stc.border
             };
-            let fg = if active { chip_active_fg } else { stc.text };
-            View::new()
+            let fg = if disabled {
+                stc.text_tertiary
+            } else if effective_active {
+                chip_active_fg
+            } else {
+                stc.text
+            };
+            let mut chip = View::new()
                 .key(key)
                 .role(Role::Button)
                 .label(text)
-                .a11y_checked(active)
+                .a11y_checked(effective_active)
                 .style(
                     Style::new()
                         .height(24.0)
@@ -1490,20 +1614,20 @@ impl PreviewState {
                         .row()
                         .align(AlignItems::Center)
                         .gap(Space::Px(5.0))
-                        .cursor(CursorStyle::Pointer)
+                        .cursor(if disabled {
+                            CursorStyle::Default
+                        } else {
+                            CursorStyle::Pointer
+                        })
+                        .opacity(if disabled { 0.6 } else { 1.0 })
                         .flex_shrink(0.0),
                 )
-                .hover_style(StyleOverride::new().background(if active {
-                    chip_active_hover_bg
-                } else {
-                    stc.hover_on(stc.surface_elevated)
-                }))
                 .children(vec![
                     View::new().style(
                         Style::new()
                             .size(6.0, 6.0)
                             .corner_radius(Radius::Full)
-                            .background(if active {
+                            .background(if effective_active {
                                 chip_active_fg
                             } else {
                                 stc.text_tertiary
@@ -1513,15 +1637,28 @@ impl PreviewState {
                     label(text)
                         .typography(caption)
                         .color(fg)
-                        .weight(if active {
+                        .weight(if effective_active {
                             FontWeight::SemiBold
                         } else {
                             FontWeight::Medium
                         })
                         .build()
                         .with_style(|s| s.pointer_events_none()),
-                ])
-                .on_click(on_toggle)
+                ]);
+            if !disabled {
+                chip = chip
+                    .hover_style(StyleOverride::new().background(if effective_active {
+                        chip_active_hover_bg
+                    } else {
+                        stc.hover_on(stc.surface_elevated)
+                    }))
+                    .on_click(on_toggle);
+            }
+            Tooltip::new(tip)
+                .key(format!("{key}-tip"))
+                .placement(OverlayAlignment::Bottom)
+                .trigger(chip)
+                .build()
         };
 
         let cvd_idx = ColorVisionMode::ALL
@@ -1532,6 +1669,8 @@ impl PreviewState {
             .iter()
             .map(|m| m.short_label())
             .collect();
+        let hc_mode = self.project.get().high_contrast_mode;
+        let hc_off = hc_mode == crate::description::HighContrastMode::Off;
 
         let mut items = vec![
             label("Accessibility Simulation")
@@ -1543,7 +1682,9 @@ impl PreviewState {
             make_chip(
                 "preview-sim-screen-reader",
                 "Screen Reader",
+                "Simulate keyboard-only screen reader navigation and spoken announcements",
                 sim.screen_reader,
+                false,
                 Box::new(clone!([self => st], move || {
                     let mut next = st.simulation.get_untracked();
                     next.screen_reader = !next.screen_reader;
@@ -1553,7 +1694,9 @@ impl PreviewState {
             make_chip(
                 "preview-sim-reduced-motion",
                 "Reduced Motion",
+                "Replace animated transitions and spinners with instant/static equivalents",
                 sim.reduced_motion,
+                false,
                 Box::new(clone!([self => st], move || {
                     let mut next = st.simulation.get_untracked();
                     next.reduced_motion = !next.reduced_motion;
@@ -1562,12 +1705,18 @@ impl PreviewState {
             ),
             make_chip(
                 "preview-sim-high-contrast",
-                match self.project.get().high_contrast_mode {
+                match hc_mode {
                     crate::description::HighContrastMode::BuiltIn => "High Contrast",
                     crate::description::HighContrastMode::Custom => "High Contrast (Custom)",
                     crate::description::HighContrastMode::Off => "High Contrast (Off)",
                 },
+                if hc_off {
+                    "High Contrast is set to Off in Theme workspace — switch to Built-in or Custom to simulate"
+                } else {
+                    "Simulate OS High Contrast theme"
+                },
                 sim.high_contrast,
+                hc_off,
                 Box::new(clone!([self => st], move || {
                     let mut next = st.simulation.get_untracked();
                     next.high_contrast = !next.high_contrast;
@@ -1577,7 +1726,9 @@ impl PreviewState {
             make_chip(
                 "preview-sim-large-text",
                 "200% Text",
+                "Scale app typography to 200% to verify WCAG reflow and clipping",
                 sim.large_text,
+                false,
                 Box::new(clone!([self => st], move || {
                     let mut next = st.simulation.get_untracked();
                     next.large_text = !next.large_text;
@@ -1663,10 +1814,9 @@ impl PreviewState {
         let accent = Color::hex(0xF59E0B);
         let warn = Color::hex(0xF87171);
 
-        let spoken_text = current
-            .as_ref()
-            .map(|a| a.spoken.as_str())
-            .unwrap_or("Press Tab to navigate focusable elements, Enter/Space to activate");
+        let spoken_text = current.as_ref().map(|a| a.spoken.as_str()).unwrap_or(
+            "Press Tab or Arrow keys to navigate focusable elements, Enter/Space to activate",
+        );
         let needs_warn = current
             .as_ref()
             .is_some_and(|a| a.missing_label || a.missing_role);
@@ -1743,7 +1893,7 @@ impl PreviewState {
                         .weight(FontWeight::Bold)
                         .build(),
                     ),
-                label("Keyboard-only \u{00B7} Tab / Shift+Tab / Enter / Esc")
+                label("Keyboard-only \u{00B7} Tab / Shift+Tab / Arrows / Enter / Esc")
                     .typography(caption)
                     .color(dark_muted)
                     .build()
@@ -3547,8 +3697,14 @@ impl PreviewState {
             }
         }
 
+        let _ = self.actions.revision().get();
+        let cycle_tip = crate::keybindings::tooltip_with_shortcut(
+            "Cycle visual states",
+            &self.actions,
+            crate::keybindings::PREVIEW_CYCLE_STATES,
+        );
         bar_items.push(
-            Tooltip::new("Cycle states (Alt+S)")
+            Tooltip::new(cycle_tip)
                 .key("preview-cycle-all-tooltip")
                 .trigger(
                     widgets::button("Cycle")

@@ -14,7 +14,7 @@ use lumina::{
     Shortcut, Signal, Style, StyleOverride, View, clone,
 };
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration, Tooltip};
 use lumina_ui::theme::{Space, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{
@@ -474,7 +474,7 @@ fn build_dialog_inner(state: &KeyboardDirectoryState) -> View {
         .build();
 
     dialog_shell("Keyboard Shortcuts", body_view)
-        .subtitle("Click any shortcut to remap it. Right-click a customized binding to reset.")
+        .subtitle("Click any shortcut to remap it. Right-click a binding to reset or unbind.")
         .size(base_w, base_h)
         .footer_leading(reset_all_btn)
         .cancel_label("Close")
@@ -598,18 +598,25 @@ fn shortcut_row(
     match entry {
         DirectoryEntry::ReadOnly { keys, description } => {
             let desc = label(*description).caption().build().flex_fill();
-            let badge = label(keys.display())
-                .caption()
-                .tertiary()
-                .weight(FontWeight::Medium)
-                .build()
-                .with_style(|s| {
-                    s.padding_vh(Space::Px(2.0), Space::Px(8.0))
-                        .background(tc.surface.with_alpha(0.4))
-                        .corner_radius(Radius::Px(4.0))
-                        .border(1.0, tc.border.with_alpha(0.6))
-                        .flex_shrink(0.0)
-                });
+            let badge = Tooltip::new(
+                "Hold Space while dragging to pan the canvas (built-in, non-remappable)",
+            )
+            .trigger(
+                label(keys.display())
+                    .caption()
+                    .tertiary()
+                    .weight(FontWeight::Medium)
+                    .build()
+                    .with_style(|s| {
+                        s.padding_vh(Space::Px(2.0), Space::Px(8.0))
+                            .background(tc.surface.with_alpha(0.3))
+                            .corner_radius(Radius::Px(4.0))
+                            .border(1.0, tc.border.with_alpha(0.45))
+                            .flex_shrink(0.0)
+                    }),
+            )
+            .build()
+            .no_shrink();
             hstack(vec![desc, badge]).build().with_style(|s| {
                 s.width_percent(100.0)
                     .padding_vh(Space::Px(4.0), Space::Px(0.0))
@@ -715,7 +722,35 @@ fn shortcut_row(
                 ));
             }
 
-            hstack(vec![desc, badge]).build().with_style(|s| {
+            let mut row_children = vec![desc];
+            if !is_capturing
+                && !is_custom
+                && let Some(ref alt) = binding.alternate_shortcut
+            {
+                let alt_badge = Tooltip::new(format!(
+                    "Alternate default shortcut for {}",
+                    binding.display_name
+                ))
+                .trigger(
+                    label(alt.display())
+                        .caption()
+                        .tertiary()
+                        .build()
+                        .with_style(|s| {
+                            s.padding_vh(Space::Px(2.0), Space::Px(6.0))
+                                .background(tc.surface.with_alpha(0.3))
+                                .corner_radius(Radius::Px(4.0))
+                                .border(1.0, tc.border.with_alpha(0.5))
+                                .flex_shrink(0.0)
+                        }),
+                )
+                .build()
+                .no_shrink();
+                row_children.push(alt_badge);
+            }
+            row_children.push(badge);
+
+            hstack(row_children).gap(Space::Xs).build().with_style(|s| {
                 s.width_percent(100.0)
                     .padding_vh(Space::Px(4.0), Space::Px(0.0))
                     .align(AlignItems::Center)

@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use lumina::{Color, FontWeight, Signal, Space, View, clone};
 use lumina_ui::layout::{hstack, label, vstack};
-use lumina_ui::overlay::{Modal, ModalBackdrop};
+use lumina_ui::overlay::{Modal, ModalBackdrop, Tooltip};
 use lumina_ui::theme::{StyledText, TextMetrics, ThemeColors};
 use lumina_ui::widgets::{
     ColorSwatchState, NumberInputState, SelectState, ToastHost, color_swatch, number_input,
@@ -22,6 +22,16 @@ use crate::validation::Bounds;
 // Shared Property Control Rows
 // =============================================================================
 
+/// Wraps `view` in a standard hover tooltip, preserving `view`'s existing key
+/// when present so animations, focus, and keyed lookups remain intact.
+pub(crate) fn tipped(view: View, tip: impl Into<String>) -> View {
+    let mut tooltip = Tooltip::new(tip);
+    if let Some(k) = view.get_key() {
+        tooltip = tooltip.key(k.to_owned());
+    }
+    tooltip.trigger(view).build()
+}
+
 /// Paired horizontal slider and numeric input stacked beneath a caption label.
 ///
 /// Passing `slider_key: Some(...)` preserves pointer drag capture across
@@ -29,6 +39,32 @@ use crate::validation::Bounds;
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn slider_num_row(
     title: &str,
+    slider_key: Option<&str>,
+    state: &NumberInputState,
+    slider_range: (f32, f32),
+    bounds: Bounds,
+    step: f32,
+    precision: usize,
+    on_change: impl Fn(f32) + 'static,
+) -> View {
+    slider_num_row_with_tip(
+        title,
+        None,
+        slider_key,
+        state,
+        slider_range,
+        bounds,
+        step,
+        precision,
+        on_change,
+    )
+}
+
+/// Like [`slider_num_row`], attaching an explanatory hover tooltip to the label.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn slider_num_row_with_tip(
+    title: &str,
+    tip: Option<&str>,
     slider_key: Option<&str>,
     state: &NumberInputState,
     slider_range: (f32, f32),
@@ -62,12 +98,15 @@ pub(crate) fn slider_num_row(
         .build()
         .with_style(|s| s.width(84.0).flex_shrink(0.0));
 
-    vstack([
-        label(title).caption().build(),
-        hstack([s, ni]).gap(Space::Sm).build(),
-    ])
-    .gap(Space::Px(2.0))
-    .build()
+    let heading = label(title).caption().build();
+    let heading = match tip {
+        Some(t) => tipped(heading, t),
+        None => heading,
+    };
+
+    vstack([heading, hstack([s, ni]).gap(Space::Sm).build()])
+        .gap(Space::Px(2.0))
+        .build()
 }
 
 /// Label on the left, toggle switch on the right.
@@ -76,8 +115,24 @@ pub(crate) fn toggle_row(
     checked: &Signal<bool>,
     on_change: impl Fn(bool) + 'static,
 ) -> View {
+    toggle_row_with_tip(title, None, checked, on_change)
+}
+
+/// Like [`toggle_row`], attaching an explanatory hover tooltip to the row label.
+pub(crate) fn toggle_row_with_tip(
+    title: &str,
+    tip: Option<&str>,
+    checked: &Signal<bool>,
+    on_change: impl Fn(bool) + 'static,
+) -> View {
+    let lbl = label(title).body().build();
+    let lbl = match tip {
+        Some(t) => tipped(lbl, t),
+        None => lbl,
+    }
+    .with_style(|s| s.flex_grow(1.0));
     hstack([
-        label(title).body().build().with_style(|s| s.flex_grow(1.0)),
+        lbl,
         toggle(checked, "")
             .on_change(on_change)
             .build()
@@ -92,8 +147,24 @@ pub(crate) fn swatch_row(
     state: &ColorSwatchState,
     on_change: impl Fn(Color) + 'static,
 ) -> View {
+    swatch_row_with_tip(title, None, state, on_change)
+}
+
+/// Like [`swatch_row`], attaching an explanatory hover tooltip to the row label.
+pub(crate) fn swatch_row_with_tip(
+    title: &str,
+    tip: Option<&str>,
+    state: &ColorSwatchState,
+    on_change: impl Fn(Color) + 'static,
+) -> View {
+    let lbl = label(title).body().build();
+    let lbl = match tip {
+        Some(t) => tipped(lbl, t),
+        None => lbl,
+    }
+    .with_style(|s| s.flex_grow(1.0));
     hstack([
-        label(title).body().build().with_style(|s| s.flex_grow(1.0)),
+        lbl,
         color_swatch(state)
             .label(title)
             .on_change(on_change)
@@ -109,8 +180,24 @@ pub(crate) fn select_row(
     state: &SelectState,
     on_change: impl Fn(usize) + 'static,
 ) -> View {
+    select_row_with_tip(title, None, options, state, on_change)
+}
+
+/// Like [`select_row`], attaching an explanatory hover tooltip to the label.
+pub(crate) fn select_row_with_tip(
+    title: &str,
+    tip: Option<&str>,
+    options: &[&str],
+    state: &SelectState,
+    on_change: impl Fn(usize) + 'static,
+) -> View {
+    let heading = label(title).caption().build();
+    let heading = match tip {
+        Some(t) => tipped(heading, t),
+        None => heading,
+    };
     vstack([
-        label(title).caption().build(),
+        heading,
         select_with_state(options, state)
             .on_change(move |idx, _| on_change(idx))
             .build()

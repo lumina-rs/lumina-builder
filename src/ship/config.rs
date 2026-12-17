@@ -86,7 +86,18 @@ pub fn parse_cargo_toml_meta(source: &str) -> Option<ExportedCrateMeta> {
 
 /// Default reverse-DNS bundle identifier for a crate slug.
 pub fn default_identifier(slug: &str) -> String {
-    format!("com.example.{slug}")
+    default_identifier_with_prefix(crate::preferences::DEFAULT_BUNDLE_ID_PREFIX, slug)
+}
+
+/// Default reverse-DNS bundle identifier combining a user-configured prefix
+/// (e.g. `com.acme`) with `slug`.
+pub fn default_identifier_with_prefix(prefix: &str, slug: &str) -> String {
+    let cleaned = prefix.trim().trim_matches('.');
+    if cleaned.is_empty() {
+        format!("{}.{slug}", crate::preferences::DEFAULT_BUNDLE_ID_PREFIX)
+    } else {
+        format!("{cleaned}.{slug}")
+    }
 }
 
 /// Validate a reverse-DNS bundle identifier (e.g. `com.example.order-history`).

@@ -23,6 +23,7 @@ pub const FILE_OPEN: ActionId = ActionId("file.open");
 pub const FILE_SAVE: ActionId = ActionId("file.save");
 pub const FILE_SAVE_AS: ActionId = ActionId("file.save_as");
 pub const FILE_EXPORT: ActionId = ActionId("file.export");
+pub const FILE_VERSION_HISTORY: ActionId = ActionId("file.version_history");
 
 pub const EDIT_UNDO: ActionId = ActionId("edit.undo");
 pub const EDIT_REDO: ActionId = ActionId("edit.redo");
@@ -31,12 +32,22 @@ pub const EDIT_COPY: ActionId = ActionId("edit.copy");
 pub const EDIT_PASTE: ActionId = ActionId("edit.paste");
 pub const EDIT_DUPLICATE: ActionId = ActionId("edit.duplicate");
 pub const EDIT_DELETE: ActionId = ActionId("edit.delete");
+pub const EDIT_SELECT_ALL: ActionId = ActionId("edit.select_all");
+pub const EDIT_TOGGLE_LOCK: ActionId = ActionId("edit.toggle_lock");
+pub const EDIT_TOGGLE_HIDE: ActionId = ActionId("edit.toggle_hide");
 
 pub const CANVAS_WRAP: ActionId = ActionId("canvas.wrap");
 pub const CANVAS_UNWRAP: ActionId = ActionId("canvas.unwrap");
 pub const CANVAS_SEARCH: ActionId = ActionId("canvas.search");
 pub const CANVAS_PREVIEW: ActionId = ActionId("canvas.preview");
+pub const PREVIEW_CYCLE_STATES: ActionId = ActionId("preview.cycle_states");
 pub const CANVAS_DISMISS: ActionId = ActionId("canvas.dismiss");
+
+pub const WORKSPACE_SCREENS: ActionId = ActionId("workspace.screens");
+pub const WORKSPACE_FLOW: ActionId = ActionId("workspace.flow");
+pub const WORKSPACE_THEME: ActionId = ActionId("workspace.theme");
+pub const WORKSPACE_MATERIALS: ActionId = ActionId("workspace.materials");
+pub const WORKSPACE_DISTRIBUTE: ActionId = ActionId("workspace.distribute");
 
 pub const TOOLS_SELECT: ActionId = ActionId("tools.select");
 pub const TOOLS_HAND: ActionId = ActionId("tools.hand");
@@ -44,6 +55,7 @@ pub const TOOLS_HAND: ActionId = ActionId("tools.hand");
 pub const VIEW_ZOOM_IN: ActionId = ActionId("view.zoom_in");
 pub const VIEW_ZOOM_OUT: ActionId = ActionId("view.zoom_out");
 pub const VIEW_ZOOM_FIT: ActionId = ActionId("view.zoom_fit");
+pub const VIEW_ZOOM_100: ActionId = ActionId("view.zoom_100");
 pub const VIEW_ZOOM_SELECTION: ActionId = ActionId("view.zoom_selection");
 pub const VIEW_UI_SCALE_UP: ActionId = ActionId("view.ui_scale_up");
 pub const VIEW_UI_SCALE_DOWN: ActionId = ActionId("view.ui_scale_down");
@@ -51,9 +63,13 @@ pub const VIEW_CYCLE_THEME: ActionId = ActionId("view.cycle_theme");
 pub const VIEW_CYCLE_ARTBOARD_PRESET: ActionId = ActionId("view.cycle_artboard_preset");
 pub const VIEW_FLIP_ARTBOARD_ORIENTATION: ActionId = ActionId("view.flip_artboard_orientation");
 pub const VIEW_FOCUS_OVERLAY: ActionId = ActionId("view.focus_overlay");
+pub const VIEW_FOCUS_PREV: ActionId = ActionId("view.focus_prev");
+pub const VIEW_FOCUS_NEXT: ActionId = ActionId("view.focus_next");
 pub const VIEW_CYCLE_COLOR_VISION: ActionId = ActionId("view.cycle_color_vision");
+pub const VIEW_A11Y_REPORT: ActionId = ActionId("view.a11y_report");
 pub const VIEW_DESIGN_LINT: ActionId = ActionId("view.design_lint");
 pub const VIEW_LINT_BADGES: ActionId = ActionId("view.lint_badges");
+pub const VIEW_CANVAS_GRID: ActionId = ActionId("view.canvas_grid");
 
 pub const ALIGN_LEFT: ActionId = ActionId("alignment.left");
 pub const ALIGN_RIGHT: ActionId = ActionId("alignment.right");
@@ -61,6 +77,8 @@ pub const ALIGN_TOP: ActionId = ActionId("alignment.top");
 pub const ALIGN_BOTTOM: ActionId = ActionId("alignment.bottom");
 pub const ALIGN_CENTER_H: ActionId = ActionId("alignment.center_h");
 pub const ALIGN_CENTER_V: ActionId = ActionId("alignment.center_v");
+pub const ALIGN_DISTRIBUTE_H: ActionId = ActionId("alignment.distribute_h");
+pub const ALIGN_DISTRIBUTE_V: ActionId = ActionId("alignment.distribute_v");
 
 pub const APP_PREFERENCES: ActionId = ActionId("app.preferences");
 pub const APP_KEYBOARD_DIRECTORY: ActionId = ActionId("app.keyboard_directory");
@@ -86,6 +104,9 @@ pub fn spec_for(id: ActionId) -> ActionSpec {
         "file.export" => ActionSpec::new(FILE_EXPORT, "Export Rust project")
             .category("File")
             .default_shortcut(shortcuts::export()),
+        "file.version_history" => ActionSpec::new(FILE_VERSION_HISTORY, "Version history")
+            .category("File")
+            .default_shortcut(shortcuts::version_history()),
 
         "edit.undo" => ActionSpec::new(EDIT_UNDO, "Undo")
             .category("Edit")
@@ -109,6 +130,15 @@ pub fn spec_for(id: ActionId) -> ActionSpec {
             .category("Edit")
             .default_shortcut(shortcuts::delete_selected())
             .alternate_shortcut(shortcuts::delete_selected_forward()),
+        "edit.select_all" => ActionSpec::new(EDIT_SELECT_ALL, "Select all")
+            .category("Edit")
+            .default_shortcut(shortcuts::select_all()),
+        "edit.toggle_lock" => ActionSpec::new(EDIT_TOGGLE_LOCK, "Lock / unlock selected")
+            .category("Edit")
+            .default_shortcut(shortcuts::toggle_lock()),
+        "edit.toggle_hide" => ActionSpec::new(EDIT_TOGGLE_HIDE, "Hide / show selected")
+            .category("Edit")
+            .default_shortcut(shortcuts::toggle_hide()),
 
         "canvas.wrap" => ActionSpec::new(CANVAS_WRAP, "Wrap in container")
             .category("Canvas")
@@ -123,6 +153,22 @@ pub fn spec_for(id: ActionId) -> ActionSpec {
             .category("Canvas")
             .default_shortcut(shortcuts::dismiss())
             .global(true),
+
+        "workspace.screens" => ActionSpec::new(WORKSPACE_SCREENS, "Screens workspace")
+            .category("Workspace")
+            .default_shortcut(shortcuts::workspace_screens()),
+        "workspace.flow" => ActionSpec::new(WORKSPACE_FLOW, "Flow workspace")
+            .category("Workspace")
+            .default_shortcut(shortcuts::workspace_flow()),
+        "workspace.theme" => ActionSpec::new(WORKSPACE_THEME, "Theme workspace")
+            .category("Workspace")
+            .default_shortcut(shortcuts::workspace_theme()),
+        "workspace.materials" => ActionSpec::new(WORKSPACE_MATERIALS, "Materials workspace")
+            .category("Workspace")
+            .default_shortcut(shortcuts::workspace_materials()),
+        "workspace.distribute" => ActionSpec::new(WORKSPACE_DISTRIBUTE, "Distribute workspace")
+            .category("Workspace")
+            .default_shortcut(shortcuts::workspace_distribute()),
 
         "tools.select" => ActionSpec::new(TOOLS_SELECT, "Selection tool")
             .category("Tools")
@@ -141,12 +187,18 @@ pub fn spec_for(id: ActionId) -> ActionSpec {
         "view.zoom_fit" => ActionSpec::new(VIEW_ZOOM_FIT, "Zoom to fit")
             .category("View")
             .default_shortcut(shortcuts::zoom_to_fit()),
+        "view.zoom_100" => ActionSpec::new(VIEW_ZOOM_100, "Zoom to 100%")
+            .category("View")
+            .default_shortcut(shortcuts::zoom_to_100()),
         "view.zoom_selection" => ActionSpec::new(VIEW_ZOOM_SELECTION, "Zoom to selection")
             .category("View")
             .default_shortcut(shortcuts::zoom_to_selection()),
         "canvas.preview" => ActionSpec::new(CANVAS_PREVIEW, "Live Preview")
             .category("View")
             .default_shortcut(shortcuts::preview()),
+        "preview.cycle_states" => ActionSpec::new(PREVIEW_CYCLE_STATES, "Cycle preview states")
+            .category("View")
+            .default_shortcut(shortcuts::preview_cycle_states()),
         "view.ui_scale_up" => ActionSpec::new(VIEW_UI_SCALE_UP, "Increase UI size")
             .category("View")
             .default_shortcut(shortcuts::increase_ui_size()),
@@ -166,20 +218,32 @@ pub fn spec_for(id: ActionId) -> ActionSpec {
                 .category("View")
                 .default_shortcut(shortcuts::flip_artboard_orientation())
         }
-        "view.focus_overlay" => ActionSpec::new(VIEW_FOCUS_OVERLAY, "Keyboard navigation overlay")
+        "view.focus_overlay" => ActionSpec::new(VIEW_FOCUS_OVERLAY, "Focus order overlay")
             .category("View")
             .default_shortcut(shortcuts::focus_overlay()),
+        "view.focus_prev" => ActionSpec::new(VIEW_FOCUS_PREV, "Previous focus stop")
+            .category("View")
+            .default_shortcut(shortcuts::focus_prev_stop()),
+        "view.focus_next" => ActionSpec::new(VIEW_FOCUS_NEXT, "Next focus stop")
+            .category("View")
+            .default_shortcut(shortcuts::focus_next_stop()),
         "view.cycle_color_vision" => {
             ActionSpec::new(VIEW_CYCLE_COLOR_VISION, "Cycle color vision profile")
                 .category("View")
                 .default_shortcut(shortcuts::cycle_color_vision())
         }
+        "view.a11y_report" => ActionSpec::new(VIEW_A11Y_REPORT, "Accessibility report")
+            .category("View")
+            .default_shortcut(shortcuts::a11y_report()),
         "view.design_lint" => ActionSpec::new(VIEW_DESIGN_LINT, "Design Lint panel")
             .category("View")
             .default_shortcut(shortcuts::design_lint()),
         "view.lint_badges" => ActionSpec::new(VIEW_LINT_BADGES, "Canvas lint badges")
             .category("View")
             .default_shortcut(shortcuts::lint_badges()),
+        "view.canvas_grid" => ActionSpec::new(VIEW_CANVAS_GRID, "Canvas pasteboard grid")
+            .category("View")
+            .default_shortcut(shortcuts::canvas_grid()),
 
         "alignment.left" => ActionSpec::new(ALIGN_LEFT, "Align left")
             .category("Alignment")
@@ -199,6 +263,12 @@ pub fn spec_for(id: ActionId) -> ActionSpec {
         "alignment.center_v" => ActionSpec::new(ALIGN_CENTER_V, "Center vertically")
             .category("Alignment")
             .default_shortcut(shortcuts::center_vertically()),
+        "alignment.distribute_h" => ActionSpec::new(ALIGN_DISTRIBUTE_H, "Distribute horizontally")
+            .category("Alignment")
+            .default_shortcut(shortcuts::distribute_horizontally()),
+        "alignment.distribute_v" => ActionSpec::new(ALIGN_DISTRIBUTE_V, "Distribute vertically")
+            .category("Alignment")
+            .default_shortcut(shortcuts::distribute_vertically()),
 
         "app.preferences" => ActionSpec::new(APP_PREFERENCES, "Preferences")
             .category("App")
@@ -223,6 +293,7 @@ pub const ALL_ACTION_IDS: &[ActionId] = &[
     FILE_SAVE,
     FILE_SAVE_AS,
     FILE_EXPORT,
+    FILE_VERSION_HISTORY,
     EDIT_UNDO,
     EDIT_REDO,
     EDIT_CUT,
@@ -230,32 +301,48 @@ pub const ALL_ACTION_IDS: &[ActionId] = &[
     EDIT_PASTE,
     EDIT_DUPLICATE,
     EDIT_DELETE,
+    EDIT_SELECT_ALL,
+    EDIT_TOGGLE_LOCK,
+    EDIT_TOGGLE_HIDE,
     CANVAS_WRAP,
     CANVAS_UNWRAP,
     CANVAS_SEARCH,
     CANVAS_DISMISS,
+    WORKSPACE_SCREENS,
+    WORKSPACE_FLOW,
+    WORKSPACE_THEME,
+    WORKSPACE_MATERIALS,
+    WORKSPACE_DISTRIBUTE,
     TOOLS_SELECT,
     TOOLS_HAND,
     VIEW_ZOOM_IN,
     VIEW_ZOOM_OUT,
     VIEW_ZOOM_FIT,
+    VIEW_ZOOM_100,
     VIEW_ZOOM_SELECTION,
     CANVAS_PREVIEW,
+    PREVIEW_CYCLE_STATES,
     VIEW_UI_SCALE_UP,
     VIEW_UI_SCALE_DOWN,
     VIEW_CYCLE_THEME,
     VIEW_CYCLE_ARTBOARD_PRESET,
     VIEW_FLIP_ARTBOARD_ORIENTATION,
     VIEW_FOCUS_OVERLAY,
+    VIEW_FOCUS_PREV,
+    VIEW_FOCUS_NEXT,
     VIEW_CYCLE_COLOR_VISION,
+    VIEW_A11Y_REPORT,
     VIEW_DESIGN_LINT,
     VIEW_LINT_BADGES,
+    VIEW_CANVAS_GRID,
     ALIGN_LEFT,
     ALIGN_RIGHT,
     ALIGN_TOP,
     ALIGN_BOTTOM,
     ALIGN_CENTER_H,
     ALIGN_CENTER_V,
+    ALIGN_DISTRIBUTE_H,
+    ALIGN_DISTRIBUTE_V,
     APP_PREFERENCES,
     APP_KEYBOARD_DIRECTORY,
     APP_VIEW_GUIDE,
@@ -707,5 +794,44 @@ mod tests {
         );
         assert_eq!(reg.shortcut(EDIT_COPY), None);
         assert_eq!(reg.shortcut(EDIT_DUPLICATE), None);
+    }
+
+    #[test]
+    fn all_default_shortcuts_are_unique_and_not_os_reserved() {
+        let reg = default_registry();
+        let bindings = reg.bindings();
+        for mac in [true, false] {
+            lumina::platform::set_mac_keyboard_conventions(Some(mac));
+            for b in &bindings {
+                let Some(ref sc) = b.default_shortcut else {
+                    continue;
+                };
+                let conflicts = validate_binding(sc, b.id, b.global, &bindings);
+                for c in &conflicts {
+                    match c {
+                        BindingConflict::DirectCollision { action, name } => {
+                            panic!(
+                                "default shortcut {} on {:?} collides with {:?} ({name})",
+                                sc.display(),
+                                b.id,
+                                action
+                            );
+                        }
+                        BindingConflict::OsReserved { reason } => {
+                            // APP_QUIT intentionally binds Cmd+Q on macOS.
+                            if b.id != APP_QUIT {
+                                panic!(
+                                    "default shortcut {} on {:?} is OS-reserved (mac={mac}): {reason}",
+                                    sc.display(),
+                                    b.id
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        lumina::platform::set_mac_keyboard_conventions(None);
     }
 }

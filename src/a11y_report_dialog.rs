@@ -14,10 +14,11 @@ use lumina::{
 };
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
+use lumina_ui::overlay::{Alignment as OverlayAlignment, Tooltip};
 use lumina_ui::theme::{Space, ThemeContext};
 use lumina_ui::widgets::{
     AlertVariant, ButtonVariant, ControlSize, ScrollController, ToastHost, alert, button,
-    dialog_shell, interactive_surface, scroll_view, segmented_control_controlled,
+    dialog_shell, icon_button, interactive_surface, scroll_view, segmented_control_controlled,
     with_control_size,
 };
 
@@ -139,34 +140,45 @@ fn build_dialog_content_inner(
 
     // ── Header trailing controls ────────────────────────────────────────
     let header_trailing = hstack(vec![
-        segmented_control_controlled(
-            &["WCAG AA", "WCAG AAA"],
-            Some(usize::from(level == WcagLevel::Aaa)),
-            clone!([state.wcag_level => level_sig], move |idx| {
-                level_sig.set(if idx == 1 {
-                    WcagLevel::Aaa
-                } else {
-                    WcagLevel::Aa
-                });
-            }),
+        Tooltip::new(
+            "WCAG AA (4.5:1 normal text, 3:1 large) vs. WCAG AAA (7:1 normal, 4.5:1 large)",
         )
         .key("a11y-report-wcag-level")
-        .label("WCAG conformance level")
+        .placement(OverlayAlignment::Bottom)
+        .trigger(
+            segmented_control_controlled(
+                &["WCAG AA", "WCAG AAA"],
+                Some(usize::from(level == WcagLevel::Aaa)),
+                clone!([state.wcag_level => level_sig], move |idx| {
+                    level_sig.set(if idx == 1 {
+                        WcagLevel::Aaa
+                    } else {
+                        WcagLevel::Aa
+                    });
+                }),
+            )
+            .key("a11y-report-wcag-level")
+            .label("WCAG conformance level")
+            .build(),
+        )
         .build(),
-        button("\u{00D7}")
-            .key("a11y-report-close-x")
-            .variant(ButtonVariant::Ghost)
-            .on_click(clone!([state.visible => visible], move || visible.set(false)))
-            .build()
-            .label("Close accessibility report"),
+        icon_button(
+            lumina_ui::WidgetIcons::builtin().close,
+            "Close accessibility report",
+        )
+        .size(12.0)
+        .color(tc.text_secondary)
+        .on_click(clone!([state.visible => visible], move || visible.set(false)))
+        .build()
+        .key("a11y-report-close-x"),
     ])
     .gap(Space::Sm)
     .build();
 
     // ── Scorecard + Filter Bar (sticky, flex_shrink = 0) ────────────────
-    let score_color = if report.fail_widgets > 0 {
+    let score_color = if report.total_failures > 0 {
         tc.error
-    } else if report.warning_widgets > 0 {
+    } else if report.total_warnings > 0 {
         tc.warning
     } else {
         tc.success
@@ -206,12 +218,8 @@ fn build_dialog_content_inner(
         )
         .children(vec![
             make_kpi("Score", format!("{}%", report.score_percent), score_color),
-            make_kpi("Failed", format!("{}", report.fail_widgets), tc.error),
-            make_kpi(
-                "Warnings",
-                format!("{}", report.warning_widgets),
-                tc.warning,
-            ),
+            make_kpi("Failed", format!("{}", report.total_failures), tc.error),
+            make_kpi("Warnings", format!("{}", report.total_warnings), tc.warning),
             make_kpi("Passed", format!("{}", report.pass_widgets), tc.success),
             make_kpi(
                 "Tab Stops",
@@ -565,13 +573,17 @@ fn build_dialog_content_inner(
     let dlg_w = 820.0_f32.min(900.0 / density);
     let dlg_h = 620.0_f32.min(700.0 / density);
 
+    let screen_count = report.screens.len();
+    let widget_count = report.total_widgets;
     dialog_shell("Accessibility Audit Report", dialog_body)
         .subtitle(format!(
-            "{} \u{00B7} {} \u{00B7} {} screens \u{00B7} {} widgets",
+            "{} \u{00B7} {} \u{00B7} {} screen{} \u{00B7} {} widget{}",
             report.project_name,
             report.theme_name,
-            report.screens.len(),
-            report.total_widgets
+            screen_count,
+            if screen_count == 1 { "" } else { "s" },
+            widget_count,
+            if widget_count == 1 { "" } else { "s" },
         ))
         .header_trailing(header_trailing)
         .footer_leading(footer_leading)
@@ -652,24 +664,30 @@ fn build_widget_audit_row(
     if let Some(reveal) = on_reveal {
         let screen_idx = w.screen_idx;
         top_row_items.push(
-            interactive_surface(
-                label("Show me")
-                    .caption()
-                    .color(crate::theme::accent_ink(tc.primary, tc.surface))
-                    .weight(FontWeight::Medium)
+            Tooltip::new("Close report and select this widget on the canvas")
+                .key(format!("a11y-show-tip-{}", w.node_id))
+                .placement(OverlayAlignment::Top)
+                .trigger(
+                    interactive_surface(
+                        label("Show on canvas")
+                            .caption()
+                            .color(crate::theme::accent_ink(tc.primary, tc.surface))
+                            .weight(FontWeight::Medium)
+                            .build()
+                            .with_style(|s| s.pointer_events_none()),
+                    )
+                    .label(format!("Show {} on canvas", w.node_name))
+                    .padding_vh(Space::Px(0.0), Space::Px(8.0))
+                    .background(tc.surface)
+                    .border(1.0, tc.border)
+                    .on_click(clone!([reveal => cb, w.node_id => node_id], move || {
+                        visible.set(false);
+                        cb(screen_idx, &node_id);
+                    }))
                     .build()
-                    .with_style(|s| s.pointer_events_none()),
-            )
-            .label(format!("Show {} on canvas", w.node_name))
-            .padding_vh(Space::Px(0.0), Space::Px(8.0))
-            .background(tc.surface)
-            .border(1.0, tc.border)
-            .on_click(clone!([reveal => cb, w.node_id => node_id], move || {
-                visible.set(false);
-                cb(screen_idx, &node_id);
-            }))
-            .build()
-            .with_style(|s| s.height(22.0).center().flex_shrink(0.0)),
+                    .with_style(|s| s.height(22.0).center().flex_shrink(0.0)),
+                )
+                .build(),
         );
     }
 

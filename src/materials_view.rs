@@ -34,7 +34,7 @@ use lumina::{
 };
 use lumina_ui::StateStore;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
-use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration, Tooltip};
 use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant, ColorSwatchState, ControlSize, HandleVisibility, MenuEntry,
@@ -586,6 +586,31 @@ impl MaterialsViewState {
         self.ctx_visible.set(false);
     }
 
+    /// Handles Escape in the Materials workspace: closes context menu or cancels inline rename.
+    pub fn handle_escape(&self) {
+        if self.ctx_visible.get_untracked() {
+            self.ctx_visible.set(false);
+        } else if self.renaming.get_untracked().is_some() {
+            self.renaming.set(None);
+        }
+    }
+
+    /// Deletes the currently selected named project material (no-op on built-in presets).
+    pub fn delete_selected(&self) {
+        if let MaterialSelection::Named(name) = self.selected.get_untracked() {
+            self.delete_named(&name);
+        }
+    }
+
+    /// Duplicates the currently selected named project material (or forks the active preset).
+    pub fn duplicate_selected(&self) {
+        match self.selected.get_untracked() {
+            MaterialSelection::Named(name) => self.duplicate_named(&name),
+            MaterialSelection::Preset(preset) => self.fork_preset(preset),
+            MaterialSelection::Inline { .. } => {}
+        }
+    }
+
     /// Copies the standalone Rust snippet for the active material to the system
     /// clipboard and shows a confirmation toast.
     pub fn copy_rust(&self) -> String {
@@ -867,21 +892,39 @@ impl MaterialsViewState {
                 // Usage count badge — click jumps straight to the first using widget
                 if let Some(first_usage) = usages.first().cloned() {
                     let count_text = format!("{}×", usages.len());
-                    let badge = interactive_surface(label(&count_text).caption().build())
-                        .padding_vh(Space::Px(1.0), Space::Px(5.0))
-                        .corner_radius(Radius::Full)
-                        .background(tc.surface_elevated)
-                        .label(format!(
-                            "Jump to {} on {}",
+                    let usage_tip = if usages.len() == 1 {
+                        format!(
+                            "Used by {} on {} — click to jump",
                             first_usage.node_name, first_usage.screen_name
-                        ))
-                        .on_click(clone!([self => st], move || {
-                            st.jump_to_widget(
-                                first_usage.screen_idx,
-                                first_usage.node_id.0.clone(),
-                            );
-                        }))
-                        .build();
+                        )
+                    } else {
+                        format!(
+                            "Used by {} widgets — click to jump to {} on {}",
+                            usages.len(),
+                            first_usage.node_name,
+                            first_usage.screen_name
+                        )
+                    };
+                    let badge = Tooltip::new(usage_tip)
+                        .trigger(
+                            interactive_surface(label(&count_text).caption().build())
+                                .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                                .corner_radius(Radius::Full)
+                                .background(tc.surface_elevated)
+                                .label(format!(
+                                    "Jump to {} on {}",
+                                    first_usage.node_name, first_usage.screen_name
+                                ))
+                                .on_click(clone!([self => st], move || {
+                                    st.jump_to_widget(
+                                        first_usage.screen_idx,
+                                        first_usage.node_id.0.clone(),
+                                    );
+                                }))
+                                .build(),
+                        )
+                        .build()
+                        .no_shrink();
                     row_children.push(badge);
                 }
 
@@ -994,6 +1037,11 @@ impl MaterialsViewState {
                     EventResult::Consume
                 }));
 
+                let row_tipped = Tooltip::new(preset.description())
+                    .trigger(row)
+                    .build()
+                    .fill_width();
+
                 list_items.push(
                     View::new()
                         .style(Style::new().padding_edges(
@@ -1002,7 +1050,7 @@ impl MaterialsViewState {
                             Space::Px(1.0),
                             Space::Sm,
                         ))
-                        .child(row),
+                        .child(row_tipped),
                 );
             }
         }
@@ -1035,48 +1083,93 @@ impl MaterialsViewState {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
 
-        // ── Stage top bar: backdrop picker, shape toggle, image button, reset
-        let backdrop_picker = select_with_state(StageBackdrop::LABELS, &self.backdrop_select)
-            .on_change(clone!([self => st], move |idx, _| {
-                st.backdrop.set(StageBackdrop::from_index(idx));
-            }))
+        // ── Stage top bar: backdrop picker, shape toggle, preview radius, image button, reset
+        let backdrop_picker = Tooltip::new("Choose the test backdrop behind the preview card")
+            .trigger(
+                select_with_state(StageBackdrop::LABELS, &self.backdrop_select)
+                    .on_change(clone!([self => st], move |idx, _| {
+                        st.backdrop.set(StageBackdrop::from_index(idx));
+                    }))
+                    .build()
+                    .with_style(|s| s.width(140.0)),
+            )
             .build()
-            .with_style(|s| s.width(140.0));
+            .no_shrink();
 
         let current_shape = self.card_shape.get();
-        let shape_btn = widgets::button(match current_shape {
-            CardShape::RoundedRect => "Rect",
-            CardShape::Ellipse => "Ellipse",
-        })
-        .key("materials-card-shape")
-        .variant(ButtonVariant::Secondary)
-        .on_click(clone!([self.card_shape => shape], move || {
-            shape.set(match shape.get_untracked() {
-                CardShape::RoundedRect => CardShape::Ellipse,
-                CardShape::Ellipse => CardShape::RoundedRect,
-            });
-        }))
-        .build();
+        let shape_btn =
+            Tooltip::new("Toggle preview card shape between rounded rectangle and ellipse")
+                .key("materials-card-shape")
+                .trigger(
+                    widgets::button(match current_shape {
+                        CardShape::RoundedRect => "Rect",
+                        CardShape::Ellipse => "Ellipse",
+                    })
+                    .key("materials-card-shape")
+                    .variant(ButtonVariant::Secondary)
+                    .on_click(clone!([self.card_shape => shape], move || {
+                        shape.set(match shape.get_untracked() {
+                            CardShape::RoundedRect => CardShape::Ellipse,
+                            CardShape::Ellipse => CardShape::RoundedRect,
+                        });
+                    }))
+                    .build(),
+                )
+                .build()
+                .no_shrink();
 
-        let reset_btn = widgets::button("Reset Card")
-            .variant(ButtonVariant::Ghost)
-            .on_click(clone!([self => st], move || st.reset_stage_card()))
-            .build();
+        let reset_btn =
+            Tooltip::new("Reset preview card position, rotation, shape, and corner radius")
+                .trigger(
+                    widgets::button("Reset Card")
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(clone!([self => st], move || st.reset_stage_card()))
+                        .build(),
+                )
+                .build()
+                .no_shrink();
 
         let mut bar_items = vec![label("Backdrop").caption().build(), backdrop_picker];
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let img_btn = widgets::button("Image\u{2026}")
-                .variant(ButtonVariant::Secondary)
-                .on_click(clone!([self => st], move || st.pick_backdrop_image()))
-                .build();
+            let img_btn = Tooltip::new("Load a custom image file as the preview stage backdrop")
+                .trigger(
+                    widgets::button("Image\u{2026}")
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(clone!([self => st], move || st.pick_backdrop_image()))
+                        .build(),
+                )
+                .build()
+                .no_shrink();
             bar_items.push(img_btn);
         }
 
         bar_items.push(spacer().into());
         bar_items.push(label("Shape").caption().build());
         bar_items.push(shape_btn);
+        if current_shape == CardShape::RoundedRect {
+            let radius_input = Tooltip::new(
+                "Corner radius of the preview card on this stage (not saved on the material)",
+            )
+            .key("mat-card-radius")
+            .trigger(
+                number_input(&self.card_radius)
+                    .key("mat-card-radius")
+                    .range(0.0, DEFAULT_CARD_H * 0.5)
+                    .step(2.0)
+                    .precision(0)
+                    .on_change(clone!([self.card_radius => card_radius], move |v| {
+                        card_radius.set(v.clamp(0.0, DEFAULT_CARD_H * 0.5));
+                    }))
+                    .build()
+                    .with_style(|s| s.width(64.0).flex_shrink(0.0)),
+            )
+            .build()
+            .no_shrink();
+            bar_items.push(label("Radius").caption().build());
+            bar_items.push(radius_input);
+        }
         bar_items.push(reset_btn);
 
         let stage_bar = hstack(bar_items)
@@ -1231,12 +1324,17 @@ impl MaterialsViewState {
         let tc = theme.colors();
 
         // Header: material title + "Copy Rust" button (+ "Save to Project" for presets)
-        let copy_btn = widgets::button("Copy Rust")
-            .variant(ButtonVariant::Primary)
-            .on_click(clone!([self => st], move || {
-                let _ = st.copy_rust();
-            }))
-            .build();
+        let copy_btn = Tooltip::new("Copy standalone Rust Material code to clipboard")
+            .trigger(
+                widgets::button("Copy Rust")
+                    .variant(ButtonVariant::Primary)
+                    .on_click(clone!([self => st], move || {
+                        let _ = st.copy_rust();
+                    }))
+                    .build(),
+            )
+            .build()
+            .no_shrink();
 
         let header = hstack([
             label(title)
@@ -1255,10 +1353,15 @@ impl MaterialsViewState {
 
         // Preset callout banner (explains auto-fork + offers explicit button)
         if let Some(preset) = preset_opt {
-            let fork_btn = widgets::button("Save to Project")
-                .variant(ButtonVariant::Secondary)
-                .on_click(clone!([self => st], move || st.fork_preset(preset)))
-                .build();
+            let fork_btn = Tooltip::new("Copy this built-in preset into Project Materials so you can customize and reuse it")
+                .trigger(
+                    widgets::button("Save to Project")
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(clone!([self => st], move || st.fork_preset(preset)))
+                        .build(),
+                )
+                .build()
+                .no_shrink();
             let banner = hstack([
                 label("Built-in preset \u{2014} editing any control copies it into your project.")
                     .caption()
@@ -1528,8 +1631,9 @@ impl MaterialsViewState {
                     });
                 }),
             ));
-            rows.push(select_row(
+            rows.push(select_row_tipped(
                 "Algorithm",
+                "Blur kernel: Kawase is fast and smooth, Gaussian is mathematically exact, DualFilter gives wide soft blur with low cost.",
                 "mat-blur-alg",
                 &["Kawase", "Gaussian", "DualFilter"],
                 &alg,
@@ -1542,8 +1646,9 @@ impl MaterialsViewState {
                     });
                 }),
             ));
-            rows.push(select_row(
+            rows.push(select_row_tipped(
                 "Blur Ramp",
+                "Spatial falloff for blur radius across the surface (Uniform, top-to-bottom fade, or radial focus).",
                 "mat-blur-ramp",
                 &["Uniform", "Top to Bottom", "Bottom to Top", "Radial Focus"],
                 &ramp,
@@ -1554,8 +1659,9 @@ impl MaterialsViewState {
                     });
                 }),
             ));
-            rows.push(slider_num_row(
+            rows.push(slider_num_row_tipped(
                 "Vibrancy",
+                "Color saturation multiplier applied to the blurred backdrop (1.0 = neutral, >1.0 boosts vividness).",
                 "mat-vibrancy",
                 &vibrancy,
                 (0.0, 3.0),
@@ -1584,8 +1690,9 @@ impl MaterialsViewState {
                     });
                 }),
             ));
-            rows.push(slider_num_row(
+            rows.push(slider_num_row_tipped(
                 "Effect Mix",
+                "Blends between raw backdrop (0.0) and full blur + refraction effect (1.0).",
                 "mat-effect-strength",
                 &effect_strength,
                 (0.0, 1.0),
@@ -1599,8 +1706,9 @@ impl MaterialsViewState {
                     });
                 }),
             ));
-            rows.push(swatch_row(
+            rows.push(swatch_row_tipped(
                 "Tint",
+                "Translucent color wash blended directly over the blurred backdrop.",
                 &swatch_tint,
                 clone!([self => st], move |color| {
                     st.mutate_active(|c| {
@@ -1608,8 +1716,9 @@ impl MaterialsViewState {
                     });
                 }),
             ));
-            rows.push(swatch_row(
+            rows.push(swatch_row_tipped(
                 "Glass Fill",
+                "Internal body fill color of the glass material, layered above the backdrop tint.",
                 &swatch_glass_fill,
                 clone!([self => st], move |color| {
                     st.mutate_active(|c| {
@@ -1634,8 +1743,9 @@ impl MaterialsViewState {
                     });
                 }),
             ));
-            rows.push(toggle_row(
+            rows.push(toggle_row_tipped(
                 "Blue Noise",
+                "Uses blue-noise dithering instead of white noise for smoother, less clumpy frosted glass grain.",
                 &blue_noise,
                 clone!([self => st], move |enabled| {
                     st.mutate_active(|c| {
@@ -1720,8 +1830,9 @@ impl MaterialsViewState {
                 let disp_edge_width = self
                     .controls
                     .number("disp_edge_width", bc.displacement_edge_width);
-                rows.push(slider_num_row(
+                rows.push(slider_num_row_tipped(
                     "Edge Pull",
+                    "How strongly pixels near the glass perimeter refract inward (logical px).",
                     "mat-disp-edge-pull",
                     &disp_edge_pull,
                     (0.0, 80.0),
@@ -1735,8 +1846,9 @@ impl MaterialsViewState {
                         });
                     }),
                 ));
-                rows.push(slider_num_row(
+                rows.push(slider_num_row_tipped(
                     "Edge Width",
+                    "Thickness of the refractive perimeter band around the glass edge (logical px).",
                     "mat-disp-edge-width",
                     &disp_edge_width,
                     (0.5, 32.0),
@@ -1777,8 +1889,9 @@ impl MaterialsViewState {
                     let disp_edge_strength = self
                         .controls
                         .number("disp_edge_strength", bc.displacement_edge_strength);
-                    rows.push(slider_num_row(
+                    rows.push(slider_num_row_tipped(
                         "Edge Strength",
+                        "Extra refraction boost near the curved rim of the lens.",
                         "mat-disp-edge-strength",
                         &disp_edge_strength,
                         (0.0, 1.0),
@@ -1794,8 +1907,9 @@ impl MaterialsViewState {
                     ));
                 }
                 let disp_ior = self.controls.number("disp_ior", bc.displacement_ior);
-                rows.push(slider_num_row(
+                rows.push(slider_num_row_tipped(
                     "IOR",
+                    "Index of refraction (1.0 = air/none, 1.33 = water, 1.5 = glass, 2.4 = diamond).",
                     "mat-disp-ior",
                     &disp_ior,
                     (1.0, 3.0),
@@ -1856,9 +1970,10 @@ impl MaterialsViewState {
         ])
         .build();
 
-        vstack([
-            slider_num_row(
+        let mut rows = vec![
+            slider_num_row_tipped(
                 "Specular",
+                "Brightness of the glossy surface reflection highlight.",
                 "mat-specular",
                 &specular_intensity,
                 (0.0, 1.0),
@@ -1868,8 +1983,9 @@ impl MaterialsViewState {
                     st.mutate_active(|c| c.specular_intensity = v)
                 }),
             ),
-            slider_num_row(
+            slider_num_row_tipped(
                 "Sharpness",
+                "Specular exponent: lower values give a broad matte sheen, higher values create a tight mirror highlight.",
                 "mat-spec-power",
                 &specular_power,
                 (1.0, 64.0),
@@ -1879,8 +1995,9 @@ impl MaterialsViewState {
                     st.mutate_active(|c| c.specular_power = v)
                 }),
             ),
-            slider_num_row(
+            slider_num_row_tipped(
                 "Fresnel Rim",
+                "Grazing-angle edge glow that simulates light reflecting off curved glass edges.",
                 "mat-fresnel",
                 &fresnel_intensity,
                 (0.0, 2.0),
@@ -1906,7 +2023,9 @@ impl MaterialsViewState {
                     });
                 }),
             ),
-            slider_num_row(
+        ];
+        if cfg.lighting_mode != LightingMode::Static {
+            rows.push(slider_num_row(
                 "Light Strength",
                 "mat-light-strength",
                 &lighting_strength,
@@ -1916,23 +2035,25 @@ impl MaterialsViewState {
                 clone!([self => st], move |v| {
                     st.mutate_active(|c| c.lighting_strength = v)
                 }),
-            ),
-            select_row(
-                "Surface Effect",
-                "mat-surface-effect",
-                &["Static", "Shimmer", "Pulse", "Ripple"],
-                &effect,
-                clone!([self => st], move |idx| {
-                    let eff = index_to_surface_effect(idx);
-                    st.mutate_active(|c| {
-                        c.surface_effect = eff;
-                        if eff != SurfaceEffect::Static && c.surface_effect_intensity <= 0.0 {
-                            c.surface_effect_intensity = 0.15;
-                        }
-                    });
-                }),
-            ),
-            slider_num_row(
+            ));
+        }
+        rows.push(select_row(
+            "Surface Effect",
+            "mat-surface-effect",
+            &["Static", "Shimmer", "Pulse", "Ripple"],
+            &effect,
+            clone!([self => st], move |idx| {
+                let eff = index_to_surface_effect(idx);
+                st.mutate_active(|c| {
+                    c.surface_effect = eff;
+                    if eff != SurfaceEffect::Static && c.surface_effect_intensity <= 0.0 {
+                        c.surface_effect_intensity = 0.15;
+                    }
+                });
+            }),
+        ));
+        if cfg.surface_effect != SurfaceEffect::Static {
+            rows.push(slider_num_row(
                 "Effect Intensity",
                 "mat-effect-int",
                 &surface_effect_intensity,
@@ -1942,10 +2063,9 @@ impl MaterialsViewState {
                 clone!([self => st], move |v| {
                     st.mutate_active(|c| c.surface_effect_intensity = v)
                 }),
-            ),
-        ])
-        .gap(Space::Sm)
-        .build()
+            ));
+        }
+        vstack(rows).gap(Space::Sm).build()
     }
 
     fn build_bevel_border_controls(&self, cfg: &MaterialConfig) -> View {
@@ -2182,8 +2302,9 @@ impl MaterialsViewState {
             .controls
             .synced_bool("shadow_enabled", outer_shadow.is_some());
         let mut rows = vec![
-            slider_num_row(
+            slider_num_row_tipped(
                 "Corner Smoothing",
+                "Continuous superellipse (squircle) curvature blend (0 = circular corners, 0.6 = Apple-style squircle).",
                 "mat-corner-smooth",
                 &corner_smoothing,
                 (0.0, 1.0),
@@ -2191,17 +2312,6 @@ impl MaterialsViewState {
                 2,
                 clone!([self => st], move |v| {
                     st.mutate_active(|c| c.corner_smoothing = v)
-                }),
-            ),
-            slider_num_row(
-                "Preview Radius",
-                "mat-card-radius",
-                &self.card_radius,
-                (0.0, DEFAULT_CARD_H * 0.5),
-                NON_NEGATIVE,
-                0,
-                clone!([self.card_radius => card_radius], move |v| {
-                    card_radius.set(v)
                 }),
             ),
             toggle_row(
@@ -2279,8 +2389,9 @@ impl MaterialsViewState {
                     });
                 }),
             ));
-            rows.push(select_row(
+            rows.push(select_row_tipped(
                 "Shadow Mode",
+                "Solid casts a normal tinted drop shadow; Caustic projects refracted light from the glass tint into the shadow.",
                 "mat-shadow-mode",
                 &["Solid", "Caustic (Glass)"],
                 &shadow_mode,
@@ -2781,12 +2892,56 @@ fn border_edge_row(
     .build()
 }
 
+#[allow(clippy::too_many_arguments)]
+fn slider_num_row_tipped(
+    title: &str,
+    tip: &str,
+    slider_key: &str,
+    state: &NumberInputState,
+    slider_range: (f32, f32),
+    bounds: Bounds,
+    precision: usize,
+    on_change: impl Fn(f32) + 'static,
+) -> View {
+    let (slider_min, slider_max) = slider_range;
+    let step = ((slider_max - slider_min) / 50.0).max(0.005);
+    crate::editor_ui::slider_num_row_with_tip(
+        title,
+        Some(tip),
+        Some(slider_key),
+        state,
+        slider_range,
+        bounds,
+        step,
+        precision,
+        on_change,
+    )
+}
+
 fn toggle_row(title: &str, checked: &Signal<bool>, on_change: impl Fn(bool) + 'static) -> View {
     crate::editor_ui::toggle_row(title, checked, on_change)
 }
 
+fn toggle_row_tipped(
+    title: &str,
+    tip: &str,
+    checked: &Signal<bool>,
+    on_change: impl Fn(bool) + 'static,
+) -> View {
+    crate::editor_ui::toggle_row_with_tip(title, Some(tip), checked, on_change)
+}
+
 fn swatch_row(title: &str, state: &ColorSwatchState, on_change: impl Fn(Color) + 'static) -> View {
     crate::editor_ui::swatch_row(title, state, on_change)
+}
+
+fn swatch_row_tipped(
+    title: &str,
+    tip: &str,
+    state: &ColorSwatchState,
+    on_change: impl Fn(Color) + 'static,
+) -> View {
+    crate::editor_ui::swatch_row_with_tip(title, Some(tip), state, on_change)
 }
 
 fn select_row(
@@ -2797,6 +2952,17 @@ fn select_row(
     on_change: impl Fn(usize) + 'static,
 ) -> View {
     crate::editor_ui::select_row(title, options, state, on_change)
+}
+
+fn select_row_tipped(
+    title: &str,
+    tip: &str,
+    _key: &str,
+    options: &[&str],
+    state: &SelectState,
+    on_change: impl Fn(usize) + 'static,
+) -> View {
+    crate::editor_ui::select_row_with_tip(title, Some(tip), options, state, on_change)
 }
 
 // =============================================================================

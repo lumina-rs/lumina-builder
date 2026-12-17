@@ -460,8 +460,21 @@ impl Workspace {
                 self.touch_recent(path);
                 self.record_project_template(&project, self.active_screen.get_untracked());
 
-                // Snapshot the just-saved state into version history.
-                if let Err(e) = crate::version_history::write_snapshot(path, &project) {
+                // Snapshot the just-saved state into version history when enabled.
+                let (history_enabled, max_snapshots) = {
+                    let s = self.settings.borrow();
+                    (
+                        s.project.version_history_enabled,
+                        s.project.effective_max_history_snapshots(),
+                    )
+                };
+                if history_enabled
+                    && let Err(e) = crate::version_history::write_snapshot_with_limit(
+                        path,
+                        &project,
+                        max_snapshots,
+                    )
+                {
                     eprintln!("Failed to write history snapshot: {e}");
                 }
 
@@ -619,8 +632,29 @@ impl Workspace {
                 Some(resolved.to_string_lossy().into_owned())
             } else {
                 let slug = crate::export::crate_slug(&project.metadata.name);
-                self.last_used_directory()
-                    .map(|base| base.join(&slug).to_string_lossy().into_owned())
+                let configured_export = self
+                    .settings
+                    .borrow()
+                    .project
+                    .default_export_dir
+                    .trim()
+                    .to_string();
+                let base_dir = if !configured_export.is_empty() {
+                    let expanded = if let Some(rest) = configured_export.strip_prefix("~/") {
+                        dirs::home_dir()
+                            .map(|h| h.join(rest))
+                            .unwrap_or_else(|| std::path::PathBuf::from(&configured_export))
+                    } else if configured_export == "~" {
+                        dirs::home_dir()
+                            .unwrap_or_else(|| std::path::PathBuf::from(&configured_export))
+                    } else {
+                        std::path::PathBuf::from(&configured_export)
+                    };
+                    Some(expanded)
+                } else {
+                    self.last_used_directory()
+                };
+                base_dir.map(|base| base.join(&slug).to_string_lossy().into_owned())
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -800,7 +834,9 @@ impl Workspace {
     /// crate slug.
     pub fn open_export(&self) {
         let default_dir = self.resolve_export_directory_string();
-        self.export_dialog.open(default_dir.as_deref());
+        let save_in_crate = self.settings.borrow().project.save_project_in_crate_default;
+        self.export_dialog
+            .open_with_save_default(default_dir.as_deref(), save_in_crate);
     }
 
     /// Persists the last exported crate directory on the project (`"."` when

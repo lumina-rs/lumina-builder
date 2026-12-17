@@ -230,6 +230,7 @@ impl Workspace {
                         .into(),
                     menu_separator(),
                     menu_item("Version History\u{2026}")
+                        .shortcut_opt(actions.shortcut(keybindings::FILE_VERSION_HISTORY))
                         .action(clone!([self => ws], move || {
                             #[cfg(not(target_arch = "wasm32"))]
                             ws.show_version_history();
@@ -314,6 +315,27 @@ impl Workspace {
                         .disabled(!has_selection)
                         .action(clone!([self.canvas => canvas], move || canvas.delete_selected()))
                         .into(),
+                    menu_item("Select All")
+                        .shortcut_opt(actions.shortcut(keybindings::EDIT_SELECT_ALL))
+                        .action(clone!([self.canvas => canvas], move || canvas.select_all()))
+                        .into(),
+                    menu_separator(),
+                    menu_item("Lock / Unlock")
+                        .shortcut_opt(actions.shortcut(keybindings::EDIT_TOGGLE_LOCK))
+                        .disabled(!has_selection)
+                        .action(clone!(
+                            [self.canvas => canvas],
+                            move || canvas.toggle_lock_selected()
+                        ))
+                        .into(),
+                    menu_item("Hide / Show")
+                        .shortcut_opt(actions.shortcut(keybindings::EDIT_TOGGLE_HIDE))
+                        .disabled(!has_selection)
+                        .action(clone!(
+                            [self.canvas => canvas],
+                            move || canvas.toggle_hide_selected()
+                        ))
+                        .into(),
                     menu_separator(),
                     menu_item("Wrap in VStack")
                         .shortcut_opt(actions.shortcut(keybindings::CANVAS_WRAP))
@@ -342,9 +364,9 @@ impl Workspace {
             menu_bar_item("View", {
                 let focus_on = self.canvas.focus_overlay.get();
                 let focus_menu_label = if focus_on {
-                    "Hide Keyboard Navigation Overlay"
+                    "Hide Focus Order Overlay"
                 } else {
-                    "Show Keyboard Navigation Overlay"
+                    "Show Focus Order Overlay"
                 };
                 let active_mode = self.mode.get();
                 #[cfg(not(target_arch = "wasm32"))]
@@ -355,30 +377,35 @@ impl Workspace {
                 #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                 let mut view_items = vec![
                     menu_item("Screens Workspace")
+                        .shortcut_opt(actions.shortcut(keybindings::WORKSPACE_SCREENS))
                         .disabled(!live_active && active_mode == WorkspaceMode::Screens)
                         .action(clone!([self => ws], move || {
                             ws.switch_mode(WorkspaceMode::Screens)
                         }))
                         .into(),
                     menu_item("Flow Workspace")
+                        .shortcut_opt(actions.shortcut(keybindings::WORKSPACE_FLOW))
                         .disabled(!live_active && active_mode == WorkspaceMode::Flow)
                         .action(clone!([self => ws], move || {
                             ws.switch_mode(WorkspaceMode::Flow)
                         }))
                         .into(),
                     menu_item("Theme Workspace")
+                        .shortcut_opt(actions.shortcut(keybindings::WORKSPACE_THEME))
                         .disabled(!live_active && active_mode == WorkspaceMode::Theme)
                         .action(clone!([self => ws], move || {
                             ws.switch_mode(WorkspaceMode::Theme)
                         }))
                         .into(),
                     menu_item("Materials Workspace")
+                        .shortcut_opt(actions.shortcut(keybindings::WORKSPACE_MATERIALS))
                         .disabled(!live_active && active_mode == WorkspaceMode::Materials)
                         .action(clone!([self => ws], move || {
                             ws.switch_mode(WorkspaceMode::Materials)
                         }))
                         .into(),
                     menu_item("Distribute Workspace")
+                        .shortcut_opt(actions.shortcut(keybindings::WORKSPACE_DISTRIBUTE))
                         .disabled(!live_active && active_mode == WorkspaceMode::Distribute)
                         .action(clone!([self => ws], move || {
                             ws.switch_mode(WorkspaceMode::Distribute)
@@ -411,8 +438,18 @@ impl Workspace {
                     .disabled(not_screens)
                     .action(clone!([self => ws], move || ws.toggle_lint_badges()))
                     .into(),
+                    menu_item(if self.canvas.grid_visible.get() {
+                        "Hide Canvas Grid"
+                    } else {
+                        "Show Canvas Grid"
+                    })
+                    .shortcut_opt(actions.shortcut(keybindings::VIEW_CANVAS_GRID))
+                    .disabled(not_screens)
+                    .action(clone!([self => ws], move || ws.toggle_canvas_grid()))
+                    .into(),
                     menu_item("Accessibility Audit Report\u{2026}")
-                        .action(clone!([self.a11y_report_dialog => dlg], move || dlg.open()))
+                        .shortcut_opt(actions.shortcut(keybindings::VIEW_A11Y_REPORT))
+                        .action(clone!([self => ws], move || ws.open_a11y_report()))
                         .into(),
                     menu_separator(),
                     menu_item(if self.canvas.a11y_simulation.get().high_contrast {
@@ -486,6 +523,11 @@ impl Workspace {
                         .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_SELECTION))
                         .disabled(not_screens || !has_selection)
                         .action(clone!([self.canvas => c], move || c.zoom_to_selection()))
+                        .into(),
+                    menu_item("Zoom to 100%")
+                        .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_100))
+                        .disabled(not_screens)
+                        .action(clone!([self.canvas => c], move || c.zoom_to_100()))
                         .into(),
                     menu_separator(),
                     menu_item("Cycle Artboard Size Preset")
@@ -671,7 +713,7 @@ impl Workspace {
             report.broken_image_count()
         };
 
-        let make_tab = |tab: LeftBottomTab, text: String, warn: bool| -> View {
+        let make_tab = |tab: LeftBottomTab, text: String, tip: String, warn: bool| -> View {
             let is_active = active_tab == tab;
             let text_col = if is_active {
                 tc.text
@@ -691,7 +733,7 @@ impl Workspace {
                 LeftBottomTab::Assets => "left-bottom-tab-assets",
                 LeftBottomTab::Tokens => "left-bottom-tab-tokens",
             };
-            View::new()
+            let tab_view = View::new()
                 .key(key)
                 .role(Role::Tab)
                 .label(&text)
@@ -730,20 +772,55 @@ impl Workspace {
                             clear_hl.set(None);
                         }
                     }
-                ))
+                ));
+            Tooltip::new(tip)
+                .key(format!("{key}-tip"))
+                .placement(OverlayAlignment::Top)
+                .trigger(tab_view)
+                .build()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0))
         };
 
-        let assets_label = if broken_count > 0 {
-            format!("Assets ({broken_count}!)")
+        let (assets_label, assets_tip) = if broken_count > 0 {
+            (
+                format!("Assets ({broken_count}!)"),
+                format!(
+                    "Project images and icons ({broken_count} missing or broken image reference{})",
+                    if broken_count == 1 { "" } else { "s" }
+                ),
+            )
         } else {
-            "Assets".to_string()
+            (
+                "Assets".to_string(),
+                "Project images, icons, and broken-link checker".to_string(),
+            )
         };
 
         lumina_ui::layout::hstack(vec![
-            make_tab(LeftBottomTab::Widgets, "Widgets".to_string(), false),
-            make_tab(LeftBottomTab::Icons, "Icons".to_string(), false),
-            make_tab(LeftBottomTab::Assets, assets_label, broken_count > 0),
-            make_tab(LeftBottomTab::Tokens, "Tokens".to_string(), false),
+            make_tab(
+                LeftBottomTab::Widgets,
+                "Widgets".to_string(),
+                "Searchable widget catalog — drag onto the canvas or press Enter".to_string(),
+                false,
+            ),
+            make_tab(
+                LeftBottomTab::Icons,
+                "Icons".to_string(),
+                "Search Lucide, Material, and custom SVG icon libraries".to_string(),
+                false,
+            ),
+            make_tab(
+                LeftBottomTab::Assets,
+                assets_label,
+                assets_tip,
+                broken_count > 0,
+            ),
+            make_tab(
+                LeftBottomTab::Tokens,
+                "Tokens".to_string(),
+                "Inspect design tokens, usage counts, and batch adjustments".to_string(),
+                false,
+            ),
         ])
         .gap(Space::Px(2.0))
         .build()
@@ -912,7 +989,15 @@ impl Workspace {
             .on_click(clone!([self => ws], move || ws.switch_mode(target)))
             .build()
             .with_style(|s| s.height(btn_size).center());
-            Tooltip::new(tip)
+            let action_id = match target {
+                WorkspaceMode::Screens => keybindings::WORKSPACE_SCREENS,
+                WorkspaceMode::Flow => keybindings::WORKSPACE_FLOW,
+                WorkspaceMode::Theme => keybindings::WORKSPACE_THEME,
+                WorkspaceMode::Materials => keybindings::WORKSPACE_MATERIALS,
+                WorkspaceMode::Distribute => keybindings::WORKSPACE_DISTRIBUTE,
+            };
+            let full_tip = keybindings::tooltip_with_shortcut(tip, actions, action_id);
+            Tooltip::new(full_tip)
                 .key(format!("tb-mode-tip-{slug}"))
                 .trigger(pill)
                 .placement(OverlayAlignment::Bottom)
@@ -1172,7 +1257,7 @@ impl Workspace {
 
         let focus_on = self.canvas.focus_overlay.get();
         let focus_tip = keybindings::tooltip_with_shortcut(
-            "Keyboard navigation overlay",
+            "Focus Order Overlay",
             actions,
             keybindings::VIEW_FOCUS_OVERLAY,
         );
@@ -1192,7 +1277,7 @@ impl Workspace {
                 .active(focus_on)
                 .corner_radius(Radius::Px(btn_radius))
                 .background(bg)
-                .label("Keyboard navigation overlay")
+                .label("Focus Order Overlay")
                 .on_click(clone!([self.canvas => canvas], move || {
                     canvas.toggle_focus_overlay()
                 }))
@@ -1480,17 +1565,32 @@ impl Workspace {
                         .build()
                         .fill_width();
 
+                    let hc_off = hc_mode == HighContrastMode::Off;
                     let hc_label = match hc_mode {
                         HighContrastMode::BuiltIn => "High Contrast",
                         HighContrastMode::Custom => "High Contrast (Custom)",
                         HighContrastMode::Off => "High Contrast (Off in Theme)",
                     };
-                    let hc_toggle = widgets::checkbox(cur.high_contrast, hc_label)
+                    let hc_cb = widgets::checkbox(cur.high_contrast && !hc_off, hc_label)
+                        .disabled(hc_off)
                         .build()
-                        .key("a11y-sim-popover-hc")
-                        .on_click(clone!([sim_sig], move || {
+                        .key("a11y-sim-popover-hc");
+                    let hc_cb = if hc_off {
+                        hc_cb
+                    } else {
+                        hc_cb.on_click(clone!([sim_sig], move || {
                             sim_sig.update(|s| s.high_contrast = !s.high_contrast)
-                        }));
+                        }))
+                    };
+                    let hc_toggle = Tooltip::new(if hc_off {
+                        "Set High Contrast to Built-in or Custom in Theme workspace to simulate"
+                    } else {
+                        "Simulate OS High Contrast theme on the canvas"
+                    })
+                    .key("a11y-sim-popover-hc")
+                    .placement(OverlayAlignment::Start)
+                    .trigger(hc_cb)
+                    .build();
 
                     let lt_toggle = widgets::checkbox(cur.large_text, "Large Text (200%)")
                         .build()
@@ -1585,11 +1685,26 @@ impl Workspace {
             .active_app_theme_for_pole(active_pole == crate::theme_editor::ThemePole::Dark)
             .index();
         self.app_theme.sync(Some(displayed_theme_idx));
-        let theme_select = widgets::select_with_state(&theme_names, &self.app_theme)
-            .in_status_bar()
-            .on_change(clone!([self => ws], move |idx: usize, _label: &str| {
-                ws.select_status_bar_theme(idx, has_custom);
-            }))
+        let theme_select_tip = if proj.is_adaptive() {
+            format!(
+                "App theme (Follow OS: Light = {}, Dark = {}). Picking a paired family updates both modes.",
+                proj.app_theme.name(),
+                proj.effective_dark_app_theme().name(),
+            )
+        } else {
+            "App theme applied to the design canvas and exported app".to_string()
+        };
+        let theme_select = Tooltip::new(theme_select_tip)
+            .key("sb-theme-select-tip")
+            .placement(OverlayAlignment::Top)
+            .trigger(
+                widgets::select_with_state(&theme_names, &self.app_theme)
+                    .in_status_bar()
+                    .on_change(clone!([self => ws], move |idx: usize, _label: &str| {
+                        ws.select_status_bar_theme(idx, has_custom);
+                    }))
+                    .build(),
+            )
             .build();
 
         let actions = &self.keyboard_directory.actions;
@@ -1814,12 +1929,20 @@ impl Workspace {
                 crate::theme_editor::ThemePole::Dark
             };
             let tip_text = if is_dark {
-                "Preview Light mode on canvas"
+                format!(
+                    "Follow OS pair: Light ({}) / Dark ({}) \u{2014} click to preview Light mode",
+                    proj.app_theme.name(),
+                    proj.effective_dark_app_theme().name(),
+                )
             } else {
-                "Preview Dark mode on canvas"
+                format!(
+                    "Follow OS pair: Light ({}) / Dark ({}) \u{2014} click to preview Dark mode",
+                    proj.app_theme.name(),
+                    proj.effective_dark_app_theme().name(),
+                )
             };
             let (app_bg, app_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
-            Tooltip::new(tip_text)
+            Tooltip::new(&tip_text)
                 .key("sb-appearance-tip")
                 .trigger(
                     interactive_surface(
@@ -1832,7 +1955,7 @@ impl Workspace {
                     .padding_vh(Space::Px(1.0), Space::Px(6.0))
                     .background(app_bg)
                     .corner_radius(Radius::Px(4.0))
-                    .label(tip_text)
+                    .label(&tip_text)
                     .on_click(clone!([self => ws], move || {
                         ws.theme_view.active_pole.set(next_pole);
                         ws.sync_app_theme_picker();
@@ -1916,7 +2039,15 @@ impl Workspace {
 
         let mut left_items = vec![label(&file_text).caption().color(file_color).build()];
         if dirty && self.autosave_saved_at.get().is_some() {
-            left_items.push(label("Draft saved").caption().tertiary().build());
+            left_items.push(
+                Tooltip::new(
+                    "Crash-recovery draft saved automatically (your .lumina file is unchanged until you Save)",
+                )
+                .key("sb-draft-saved-tip")
+                .placement(OverlayAlignment::Top)
+                .trigger(label("Draft saved").caption().tertiary().build())
+                .build(),
+            );
         }
         left_items.push(label(&sel_text).tier(TextTier::Caption).build());
 

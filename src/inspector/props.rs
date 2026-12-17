@@ -61,21 +61,28 @@ fn bindable_prop(
     if let Some(expr) = bound_expr {
         let state = ctx.text_state(&format!("__bind_{prop_key}__"), expr);
         let (bound_bg, bound_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
-        let unbind_btn = button("\u{1F517} Bound")
-            .variant(UiButtonVariant::Ghost)
-            .theme(ctx.theme)
-            .build()
-            .with_style(move |s| {
-                s.background(bound_bg)
-                    .border(1.0, bound_fg)
-                    .corner_radius(Radius::Px(4.0))
-                    .flex_shrink(0.0)
-            })
-            .on_click(clone!([handle, key], move || {
-                handle.update_node(clone!([key], move |node| {
-                    node.bindings.remove(&key);
-                }));
-            }));
+        let unbind_btn = lumina_ui::overlay::Tooltip::new(
+            "Bound to repeater item data \u{2014} click to unbind and edit a static value",
+        )
+        .trigger(
+            button("\u{1F517} Bound")
+                .variant(UiButtonVariant::Ghost)
+                .theme(ctx.theme)
+                .build()
+                .with_style(move |s| {
+                    s.background(bound_bg)
+                        .border(1.0, bound_fg)
+                        .corner_radius(Radius::Px(4.0))
+                        .flex_shrink(0.0)
+                })
+                .on_click(clone!([handle, key], move || {
+                    handle.update_node(clone!([key], move |node| {
+                        node.bindings.remove(&key);
+                    }));
+                })),
+        )
+        .build()
+        .no_shrink();
 
         let header = hstack(vec![
             label(label_text)
@@ -255,7 +262,7 @@ pub(super) fn build_property_editors(
                         *ratio = val;
                     }
                 }),
-                bool_editor(ctx, "Vertical", *vertical, |w, val| {
+                bool_editor(ctx, "Stack Vertically", *vertical, |w, val| {
                     if let Widget::SplitView { vertical, .. } = w {
                         *vertical = val;
                     }
@@ -548,7 +555,7 @@ pub(super) fn build_property_editors(
                 }),
                 optional_number_editor(
                     ctx,
-                    "Precision",
+                    "Decimal Places",
                     precision.map(|p| p as f32),
                     0.0,
                     PRECISION,
@@ -846,12 +853,20 @@ pub(super) fn build_property_editors(
         }
         Widget::ProgressBar { value, label: lbl } => {
             vec![
-                bindable_prop(ctx, "value", "Value", bctx, || {
-                    number_editor_with_precision(ctx, "Value", *value, UNIT, 2, 0.05, |w, val| {
-                        if let Widget::ProgressBar { value, .. } = w {
-                            *value = val;
-                        }
-                    })
+                bindable_prop(ctx, "value", "Progress (0.0\u{2013}1.0)", bctx, || {
+                    number_editor_with_precision(
+                        ctx,
+                        "Progress (0.0\u{2013}1.0)",
+                        *value,
+                        UNIT,
+                        2,
+                        0.05,
+                        |w, val| {
+                            if let Widget::ProgressBar { value, .. } = w {
+                                *value = val;
+                            }
+                        },
+                    )
                 }),
                 bindable_prop(ctx, "label", "Label", bctx, || {
                     optional_text_editor(ctx, "Label", lbl.as_deref(), "(none)", |w, val| {
@@ -1217,8 +1232,8 @@ pub(super) fn build_property_editors(
                         }
                     })
                 }),
-                bindable_prop(ctx, "label", "Label", bctx, || {
-                    text_editor(ctx, "Label", lbl, |w, val| {
+                bindable_prop(ctx, "label", "Accessible Label", bctx, || {
+                    text_editor(ctx, "Accessible Label", lbl, |w, val| {
                         if let Widget::IconButton { label, .. } = w {
                             *label = val;
                         }

@@ -66,9 +66,9 @@ impl ColorVisionMode {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Normal => "Normal Vision",
-            Self::Deuteranopia => "Deuteranopia",
-            Self::Protanopia => "Protanopia",
-            Self::Tritanopia => "Tritanopia",
+            Self::Deuteranopia => "Deuteranopia (red-green)",
+            Self::Protanopia => "Protanopia (red-green)",
+            Self::Tritanopia => "Tritanopia (blue-yellow)",
         }
     }
 
@@ -1345,15 +1345,14 @@ fn collect_widget_audit_rows(
             | Widget::NumberInput { .. }
             | Widget::Select { .. }
     );
+    let audit_pole =
+        if !project.is_adaptive() && project.active_color_scheme() == lumina::ColorScheme::Dark {
+            crate::theme_editor::ThemePole::Dark
+        } else {
+            crate::theme_editor::ThemePole::Light
+        };
     let contrast = renders_text
-        .then(|| {
-            evaluate_node_contrast(
-                project,
-                screen_idx,
-                &node.id.0,
-                crate::theme_editor::ThemePole::Light,
-            )
-        })
+        .then(|| evaluate_node_contrast(project, screen_idx, &node.id.0, audit_pole))
         .flatten()
         .map(|c| {
             let is_large = c.target_aa <= 3.0;

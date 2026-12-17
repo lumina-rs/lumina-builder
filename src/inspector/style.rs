@@ -244,20 +244,25 @@ fn token_pill(name: &str, theme: &dyn lumina_ui::theme::Theme) -> View {
     let tc = theme.colors();
     let small = theme.text_style(TextTier::Caption);
     let (bg, fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
-    View::new()
-        .style(
-            Style::new()
-                .padding_vh(Space::Px(1.0), Space::Px(5.0))
-                .corner_radius(Radius::Sm)
-                .background(bg)
-                .flex_shrink(0.0),
+    lumina_ui::overlay::Tooltip::new(format!("Bound to design token \"{name}\""))
+        .trigger(
+            View::new()
+                .style(
+                    Style::new()
+                        .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                        .corner_radius(Radius::Sm)
+                        .background(bg)
+                        .flex_shrink(0.0),
+                )
+                .child(
+                    label(name)
+                        .font_size((small.size - 1.0).max(9.0))
+                        .color(fg)
+                        .build(),
+                ),
         )
-        .child(
-            label(name)
-                .font_size((small.size - 1.0).max(9.0))
-                .color(fg)
-                .build(),
-        )
+        .build()
+        .no_shrink()
 }
 
 /// Edges editor — uniform or individual (T/R/B/L) number inputs for padding/margin,
@@ -586,18 +591,35 @@ pub(super) fn inline_contrast_badge(
     };
 
     let primary_text = format!("{glyph} {:.1}:1 {grade_text}", info.ratio);
+    let contrast_tip = if info.passes_aa {
+        format!(
+            "WCAG contrast ratio {:.1}:1 ({grade_text} pass: \u{2265}4.5:1 AA, \u{2265}7.0:1 AAA)",
+            info.ratio
+        )
+    } else {
+        format!(
+            "WCAG contrast ratio {:.1}:1 — below 4.5:1 AA threshold for normal text",
+            info.ratio
+        )
+    };
     let mut row_items = vec![
-        View::new()
+        lumina_ui::overlay::Tooltip::new(contrast_tip)
             .key("inspector-contrast-badge")
-            .style(
-                Style::new()
-                    .padding_vh(Space::Px(2.0), Space::Px(6.0))
-                    .background(tone.with_alpha(0.14))
-                    .border(1.0, tone.with_alpha(0.42))
-                    .corner_radius(Radius::Sm)
-                    .flex_shrink(0.0),
+            .trigger(
+                View::new()
+                    .key("inspector-contrast-badge")
+                    .style(
+                        Style::new()
+                            .padding_vh(Space::Px(2.0), Space::Px(6.0))
+                            .background(tone.with_alpha(0.14))
+                            .border(1.0, tone.with_alpha(0.42))
+                            .corner_radius(Radius::Sm)
+                            .flex_shrink(0.0),
+                    )
+                    .child(label(&primary_text).caption().color(tone).build()),
             )
-            .child(label(&primary_text).caption().color(tone).build()),
+            .build()
+            .no_shrink(),
     ];
 
     if let Some((other_pole, other_ratio)) = info.other_pole_fail {
@@ -1358,25 +1380,35 @@ pub(super) fn build_style_editors(
             let eff_radius = resolved_tokens.effective_corner_radius(style);
             let is_full_radius = style.tokens.corner_radius.as_deref() == Some("full")
                 || eff_radius.is_some_and(|r| (r - full_radius).abs() < 0.01);
-            let full_radius_btn = widgets::button("Full")
-                .key("style-corner-radius-full")
-                .variant(widgets::ButtonVariant::Ghost)
-                .active(is_full_radius)
-                .build()
-                .on_click_event({
-                    let handle = ctx.handle();
-                    move |_| {
-                        handle.update_style(move |s| {
-                            s.tokens.corner_radius = None;
-                            s.corner_radius = if is_full_radius {
-                                None
-                            } else {
-                                Some(full_radius)
-                            };
-                        });
-                        EventResult::Consume
-                    }
-                });
+            let full_radius_btn = lumina_ui::overlay::Tooltip::new(if is_full_radius {
+                "Clear full pill corner radius"
+            } else {
+                "Set full pill / circle corner radius (9999px)"
+            })
+            .key("style-corner-radius-full")
+            .trigger(
+                widgets::button("Full")
+                    .key("style-corner-radius-full")
+                    .variant(widgets::ButtonVariant::Ghost)
+                    .active(is_full_radius)
+                    .build()
+                    .on_click_event({
+                        let handle = ctx.handle();
+                        move |_| {
+                            handle.update_style(move |s| {
+                                s.tokens.corner_radius = None;
+                                s.corner_radius = if is_full_radius {
+                                    None
+                                } else {
+                                    Some(full_radius)
+                                };
+                            });
+                            EventResult::Consume
+                        }
+                    }),
+            )
+            .build()
+            .no_shrink();
             let opacity_entries: Vec<(String, String)> = resolved_tokens
                 .opacity_names()
                 .into_iter()

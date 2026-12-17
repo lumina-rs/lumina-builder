@@ -399,8 +399,14 @@ impl PaletteState {
         let filter = search_text.trim().to_lowercase();
         let is_searching = !filter.is_empty();
 
-        // Compute the first matching built-in widget so Enter in search inserts it.
-        let top_match_name: Option<&'static str> = if is_searching {
+        // Compute the first matching widget (built-in, Slot, or custom manifest)
+        // so Enter in search inserts it directly.
+        enum TopPaletteMatch {
+            Builtin(&'static str),
+            CustomSlot,
+            CustomManifest(crate::custom_widgets::CustomWidgetManifest),
+        }
+        let top_match: Option<TopPaletteMatch> = if is_searching {
             CATEGORIES
                 .iter()
                 .flat_map(|c| c.widgets.iter())
@@ -408,7 +414,22 @@ impl PaletteState {
                     w.name.to_lowercase().contains(&filter)
                         || w.description.to_lowercase().contains(&filter)
                 })
-                .map(|w| w.name)
+                .map(|w| TopPaletteMatch::Builtin(w.name))
+                .or_else(|| {
+                    if "slot".contains(&filter) || "custom".contains(&filter) {
+                        Some(TopPaletteMatch::CustomSlot)
+                    } else {
+                        self.custom_widgets
+                            .borrow()
+                            .iter()
+                            .find(|m| {
+                                m.name.to_lowercase().contains(&filter)
+                                    || m.constructor.to_lowercase().contains(&filter)
+                            })
+                            .cloned()
+                            .map(TopPaletteMatch::CustomManifest)
+                    }
+                })
         } else {
             None
         };
@@ -416,16 +437,43 @@ impl PaletteState {
         let search_input = text_input(&self.search)
             .placeholder("Search widgets\u{2026}")
             .on_submit(clone!([self => pal], move |_| {
-                if let Some(name) = top_match_name {
-                    add_widget_to_project(
-                        &pal.project,
-                        &pal.active_screen,
-                        &pal.selection,
-                        &pal.undo,
-                        &pal.toasts,
-                        name,
-                    );
-                    pal.search.set("");
+                match &top_match {
+                    Some(TopPaletteMatch::Builtin(name)) => {
+                        add_widget_to_project(
+                            &pal.project,
+                            &pal.active_screen,
+                            &pal.selection,
+                            &pal.undo,
+                            &pal.toasts,
+                            name,
+                        );
+                        pal.search.set("");
+                    }
+                    Some(TopPaletteMatch::CustomSlot) => {
+                        let node = build_custom_palette_node(None);
+                        insert_palette_node(
+                            &pal.project,
+                            &pal.active_screen,
+                            &pal.selection,
+                            &pal.undo,
+                            &pal.toasts,
+                            node,
+                        );
+                        pal.search.set("");
+                    }
+                    Some(TopPaletteMatch::CustomManifest(manifest)) => {
+                        let node = build_custom_palette_node(Some(manifest));
+                        insert_palette_node(
+                            &pal.project,
+                            &pal.active_screen,
+                            &pal.selection,
+                            &pal.undo,
+                            &pal.toasts,
+                            node,
+                        );
+                        pal.search.set("");
+                    }
+                    None => {}
                 }
             }))
             .build()

@@ -404,7 +404,14 @@ impl Workspace {
             build_runner.clone(),
             assets.clone(),
             assets_revision.clone(),
-        );
+        )
+        .with_bundle_prefix(clone!([settings], move || {
+            settings
+                .borrow()
+                .project
+                .effective_bundle_id_prefix()
+                .to_string()
+        }));
         #[cfg(target_arch = "wasm32")]
         let distribute_view =
             crate::ship::DistributeViewState::new(project.clone(), undo.clone(), toasts.clone());
@@ -638,15 +645,27 @@ impl Workspace {
             }
         ));
         let a11y_report_dialog = crate::a11y_report_dialog::A11yReportDialogState::new();
-        let lint_panel = lint_panel.with_on_open_audit_report(clone!(
-            [a11y_report_dialog => dlg],
-            move || dlg.open()
-        ));
+        let open_audit_report = clone!(
+            [a11y_report_dialog => dlg, settings => audit_settings],
+            move || {
+                dlg.wcag_level
+                    .set(audit_settings.borrow().editor.default_wcag_level);
+                dlg.open();
+            }
+        );
+        let lint_panel = lint_panel.with_on_open_audit_report(open_audit_report.clone());
         let canvas = canvas
             .with_on_lint_badge_click(clone!([lint_panel => lp], move |node_id| {
                 lp.open_for_node(node_id)
             }))
-            .with_on_open_audit_report(clone!([a11y_report_dialog => dlg], move || dlg.open()));
+            .with_on_open_audit_report(open_audit_report);
+        #[cfg(not(target_arch = "wasm32"))]
+        let live_connect = {
+            let lc = crate::live_connect::LiveConnectState::new().with_toasts(toasts.clone());
+            lc.address_input
+                .set(settings.borrow().project.effective_live_connect_address());
+            lc
+        };
         Self {
             project,
             active_screen,
@@ -664,7 +683,7 @@ impl Workspace {
             theme_view,
             materials_view,
             #[cfg(not(target_arch = "wasm32"))]
-            live_connect: crate::live_connect::LiveConnectState::new().with_toasts(toasts.clone()),
+            live_connect,
             #[cfg(not(target_arch = "wasm32"))]
             build_runner,
             distribute_view,
@@ -825,6 +844,8 @@ impl Workspace {
             } else {
                 crate::theme_editor::ThemePole::Light
             };
+            let prev_light = proj.app_theme.clone();
+            let prev_dark = proj.effective_dark_app_theme();
             let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
                 p.set_adaptive_builtin_theme(chosen.clone());
             });
@@ -833,6 +854,15 @@ impl Workspace {
                 self.sync_app_theme_picker();
                 self.theme_view.refresh_chrome_preview();
                 let updated = self.project.get_untracked();
+                let new_light = updated.app_theme.clone();
+                let new_dark = updated.effective_dark_app_theme();
+                if new_light != prev_light && new_dark != prev_dark {
+                    self.show_info_toast(&format!(
+                        "Paired theme: {} / {}",
+                        new_light.name(),
+                        new_dark.name()
+                    ));
+                }
                 self.record_project_template(&updated, self.active_screen.get_untracked());
             } else {
                 self.sync_app_theme_picker();
@@ -1347,9 +1377,27 @@ impl Workspace {
         }
     }
 
-    /// Returns `true` when any blocking modal dialog or search overlay is open,
-    /// so app-level shortcuts cannot mutate the canvas or stack modals behind it.
-    pub fn has_open_modal(&self) -> bool {
+    /// Returns `true` when the desktop Live Connect 3-pane workspace is active.
+    pub fn is_live_connect_active(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.live_connect.view_active.get_untracked()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    /// Returns `true` when the `Screens` design canvas is the active visible
+    /// workspace (not covered by Live Connect or another workspace mode).
+    pub fn is_screens_canvas_active(&self) -> bool {
+        !self.is_live_connect_active() && self.mode.get_untracked() == WorkspaceMode::Screens
+    }
+
+    /// Returns `true` when any blocking modal dialog or search overlay OTHER
+    /// than the Welcome modal is open.
+    fn has_non_welcome_modal(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         let version_history_open = self.version_history.visible.get_untracked();
         #[cfg(target_arch = "wasm32")]
@@ -1360,8 +1408,7 @@ impl Workspace {
         #[cfg(target_arch = "wasm32")]
         let live_connect_open = false;
 
-        self.welcome.visible.get_untracked()
-            || self.prefs.visible.get_untracked()
+        self.prefs.visible.get_untracked()
             || self.keyboard_directory.visible.get_untracked()
             || self.recovery_dialog.visible.get_untracked()
             || version_history_open
@@ -1371,6 +1418,18 @@ impl Workspace {
             || self.asset_sidebar.relink_visible.get_untracked()
             || self.inspector.delete_state_modal_visible.get_untracked()
             || self.search_visible.get_untracked()
+    }
+
+    /// Returns `true` when any blocking modal dialog or search overlay is open,
+    /// so app-level shortcuts cannot mutate the canvas or stack modals behind it.
+    pub fn has_open_modal(&self) -> bool {
+        self.welcome.visible.get_untracked() || self.has_non_welcome_modal()
+    }
+
+    /// Returns `true` when the Welcome screen is the only open modal (so launch
+    /// shortcuts like New Project and Open Project remain usable from Welcome).
+    pub fn is_only_welcome_modal_open(&self) -> bool {
+        self.welcome.visible.get_untracked() && !self.has_non_welcome_modal()
     }
 
     /// Whether the app may quit: asks first when quitting would interrupt an
@@ -1429,6 +1488,31 @@ impl Workspace {
         self.prefs
             .settings_revision()
             .update(|r| *r = r.wrapping_add(1));
+    }
+
+    /// Toggles the canvas pasteboard grid and persists the preference.
+    pub fn toggle_canvas_grid(&self) {
+        let next = !self.canvas.grid_visible.get_untracked();
+        self.canvas.grid_visible.set(next);
+        {
+            let shared = self.prefs.shared_settings();
+            let mut settings = shared.borrow_mut();
+            settings.editor.grid_visible = next;
+            if let Err(e) = settings.save() {
+                eprintln!("Failed to save preferences: {e}");
+            }
+        }
+        self.prefs
+            .settings_revision()
+            .update(|r| *r = r.wrapping_add(1));
+    }
+
+    /// Opens the Accessibility Audit Report seeded with the user's preferred WCAG level.
+    pub fn open_a11y_report(&self) {
+        self.a11y_report_dialog
+            .wcag_level
+            .set(self.settings.borrow().editor.default_wcag_level);
+        self.a11y_report_dialog.open();
     }
 
     /// Advances the active color-vision deficiency simulation profile

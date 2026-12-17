@@ -192,6 +192,9 @@ pub struct LiveConnectState {
     /// Authored editable style and active live-override state for the currently
     /// selected widget, populated via `RequestNodeStyle` / `NodeStyle`.
     pub node_style: Signal<Option<LiveStyleSnapshot>>,
+    /// Set to `Some(node_id)` when the target app replied `NodeStyleNotFound`
+    /// so the inspector shows an unavailable state instead of spinning forever.
+    pub node_style_unavailable: Signal<Option<u64>>,
     /// Total active live property overrides across the connected app.
     pub total_override_count: Signal<usize>,
     /// Search/filter query for the Live Tree panel.
@@ -229,6 +232,7 @@ impl LiveConnectState {
             selected_id: Signal::new(None),
             hovered_id: Signal::new(None),
             node_style: Signal::new(None),
+            node_style_unavailable: Signal::new(None),
             total_override_count: Signal::new(0),
             search_query: TextFieldState::new(""),
             expanded_paths: Signal::new(HashSet::new()),
@@ -410,12 +414,14 @@ impl LiveConnectState {
         }
         match id {
             Some(node_id) => {
-                if changed
-                    && self
+                if changed {
+                    self.node_style_unavailable.set(None);
+                    if self
                         .node_style
                         .with_untracked(|s| s.as_ref().is_some_and(|st| st.id != node_id))
-                {
-                    self.node_style.set(None);
+                    {
+                        self.node_style.set(None);
+                    }
                 }
                 self.send_command(InspectorCommand::Select { id: node_id });
                 self.send_command(InspectorCommand::RequestNodeStyle { id: node_id });
@@ -423,6 +429,7 @@ impl LiveConnectState {
             None => {
                 self.hovered_id.set(None);
                 self.node_style.set(None);
+                self.node_style_unavailable.set(None);
                 self.send_command(InspectorCommand::ClearSelection);
             }
         }
@@ -620,12 +627,14 @@ impl LiveConnectState {
                 LiveEvent::NodeStyle { session, style } if session == active_session => {
                     self.total_override_count.set(style.total_override_count);
                     if self.selected_id.get_untracked() == Some(style.id) {
+                        self.node_style_unavailable.set(None);
                         self.node_style.set(Some(style));
                     }
                 }
                 LiveEvent::NodeStyleNotFound { session, id } if session == active_session => {
                     if self.selected_id.get_untracked() == Some(id) {
                         self.node_style.set(None);
+                        self.node_style_unavailable.set(Some(id));
                     }
                 }
                 LiveEvent::Disconnected { session } if session == active_session => {
@@ -636,6 +645,7 @@ impl LiveConnectState {
                     self.selected_id.set(None);
                     self.hovered_id.set(None);
                     self.node_style.set(None);
+                    self.node_style_unavailable.set(None);
                     self.total_override_count.set(0);
                     self.editor_cache.clear();
                 }

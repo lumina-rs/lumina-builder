@@ -6,8 +6,8 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use lumina::{
-    AlignItems, Color, CursorStyle, EventResult, FontWeight, GesturePhase, JustifyContent,
-    Overflow, Rect, Signal, Style, StyleOverride, View, clone,
+    AlignItems, Color, CursorStyle, EventResult, FontWeight, GesturePhase, Gradient,
+    JustifyContent, Overflow, Rect, Signal, Style, StyleOverride, View, clone,
 };
 use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label};
@@ -137,7 +137,8 @@ impl CanvasState {
             CursorStyle::Default
         };
 
-        let mut vp_children = vec![surface, marquee_overlay];
+        let grid_layer = self.build_pasteboard_grid(pasteboard);
+        let mut vp_children = vec![grid_layer, surface, marquee_overlay];
         if let Some(switcher) = self.build_state_switcher_bar() {
             vp_children.push(switcher);
         }
@@ -168,6 +169,104 @@ impl CanvasState {
         lumina_ui::record_build_phase("canvas:compose", compose_start.elapsed());
 
         composed
+    }
+
+    /// Builds an isolated GPU-native repeating-gradient pasteboard grid behind
+    /// the artboard surface.
+    ///
+    /// Subscribes only to `grid_visible`, `grid_spacing`, and `zoom` (not `pan_x`
+    /// / `pan_y`) so panning shifts the 2-quad grid via `NodeTransform` in
+    /// `sync_selection_overlay` with zero rebuilds and zero layout overhead.
+    #[inline(never)]
+    fn build_pasteboard_grid(&self, pasteboard: Color) -> View {
+        let grid_visible = self.grid_visible.clone();
+        let grid_spacing = self.grid_spacing.clone();
+        let zoom_sig = self.zoom.clone();
+
+        // Linear luminance of the pasteboard determines subtle light vs. dark hairlines.
+        let luma = 0.2126 * pasteboard.r + 0.7152 * pasteboard.g + 0.0722 * pasteboard.b;
+        let line_color = if luma > 0.25 {
+            Color::BLACK.with_alpha(0.065)
+        } else {
+            Color::WHITE.with_alpha(0.055)
+        };
+
+        lumina_ui::component("canvas_grid", move || {
+            if !grid_visible.get() {
+                return View::new()
+                    .key("canvas-grid-hidden")
+                    .style(Style::new().absolute().size(0.0, 0.0).pointer_events(false));
+            }
+            let zoom = zoom_sig.get().max(0.05);
+            let step = super::adaptive_grid_step(grid_spacing.get(), zoom);
+            let line_frac = (1.0 / step).clamp(0.01, 0.25);
+
+            let v_grad = Gradient::linear(0.0)
+                .stop(line_color, 0.0)
+                .stop(line_color, line_frac)
+                .stop(Color::TRANSPARENT, line_frac)
+                .stop(Color::TRANSPARENT, 1.0)
+                .repeating()
+                .period_px(step)
+                .build();
+            let h_grad = Gradient::linear(90.0)
+                .stop(line_color, 0.0)
+                .stop(line_color, line_frac)
+                .stop(Color::TRANSPARENT, line_frac)
+                .stop(Color::TRANSPARENT, 1.0)
+                .repeating()
+                .period_px(step)
+                .build();
+
+            // Oversized by `step` on all edges; `sync_selection_overlay` shifts
+            // `canvas-grid-lines` by `(pan_x % step, pan_y % step)` via NodeTransform
+            // so the lines stay locked to world origin with zero rebuilds on pan.
+            let lines = View::new()
+                .key("canvas-grid-lines")
+                .style(
+                    Style::new()
+                        .absolute()
+                        .left(-step)
+                        .top(-step)
+                        .right(-step)
+                        .bottom(-step)
+                        .pointer_events(false),
+                )
+                .children(vec![
+                    View::new().key("canvas-grid-v").style(
+                        Style::new()
+                            .absolute()
+                            .left(0.0)
+                            .top(0.0)
+                            .right(0.0)
+                            .bottom(0.0)
+                            .inline_gradient(v_grad)
+                            .pointer_events(false),
+                    ),
+                    View::new().key("canvas-grid-h").style(
+                        Style::new()
+                            .absolute()
+                            .left(0.0)
+                            .top(0.0)
+                            .right(0.0)
+                            .bottom(0.0)
+                            .inline_gradient(h_grad)
+                            .pointer_events(false),
+                    ),
+                ]);
+
+            View::new()
+                .style(
+                    Style::new()
+                        .absolute()
+                        .left(0.0)
+                        .top(0.0)
+                        .right(0.0)
+                        .bottom(0.0)
+                        .pointer_events(false),
+                )
+                .child(lines)
+        })
     }
 
     /// Floating step-through HUD anchored at bottom-center while the keyboard
@@ -675,19 +774,24 @@ impl CanvasState {
                     // Right-clicked on a node — full context menu
                     let proj = canvas.project.get_untracked();
                     let idx = canvas.active_screen.get_untracked();
-                    let (is_container, is_repeater, is_locked, is_hidden) = proj
+                    let is_root = proj
+                        .screens
+                        .get(idx)
+                        .is_some_and(|s| s.root.id.0 == *nid);
+                    let (is_container, has_children, is_repeater, is_locked, is_hidden) = proj
                         .screens
                         .get(idx)
                         .and_then(|s| s.root.find_node(nid))
                         .map(|n| {
                             (
                                 n.widget.is_container(),
+                                !n.children.is_empty(),
                                 n.repeater.is_some(),
                                 n.locked,
                                 n.hidden,
                             )
                         })
-                        .unwrap_or((false, false, false, false));
+                        .unwrap_or((false, false, false, false, false));
                     let repeater_label = if is_repeater {
                         "Disable Repeater"
                     } else {
@@ -700,6 +804,7 @@ impl CanvasState {
                     vec![
                         menu_item("Cut")
                             .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_CUT))
+                            .disabled(is_root || is_locked)
                             .action(clone!([canvas => c], move || c.cut_selected()))
                             .into(),
                         menu_item("Copy")
@@ -717,6 +822,7 @@ impl CanvasState {
                             .into(),
                         menu_item("Delete")
                             .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_DELETE))
+                            .disabled(is_root || is_locked)
                             .action(clone!([canvas => c], move || c.delete_selected()))
                             .into(),
                         menu_separator(),
@@ -743,7 +849,7 @@ impl CanvasState {
                             .into(),
                         menu_item("Unwrap")
                             .shortcut_opt(canvas.actions.shortcut(keybindings::CANVAS_UNWRAP))
-                            .disabled(!is_container)
+                            .disabled(!is_container || !has_children)
                             .action(clone!([canvas => c], move || c.unwrap_selected()))
                             .into(),
                         menu_item(repeater_label)
@@ -794,9 +900,19 @@ impl CanvasState {
     ) -> View {
         viewport
             .on_scroll(clone!(
-                [self.zoom => zoom_sig, self.pan_x => pan_x, self.pan_y => pan_y, self.cursor_local => cursor, self.viewport_size => viewport],
+                [
+                    self.zoom => zoom_sig,
+                    self.pan_x => pan_x,
+                    self.pan_y => pan_y,
+                    self.cursor_local => cursor,
+                    self.viewport_size => viewport,
+                    self.scroll_wheel_zooms => wheel_zooms,
+                ],
                 move |event| {
-                    if event.modifiers.meta || event.modifiers.ctrl {
+                    let should_zoom = event.modifiers.meta
+                        || event.modifiers.ctrl
+                        || (wheel_zooms.get_untracked() && !event.modifiers.shift);
+                    if should_zoom {
                         let [cx, cy] = cursor.get_untracked();
                         if event.precise {
                             // Trackpad: proportional zoom scaled by delta magnitude

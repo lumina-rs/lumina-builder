@@ -257,6 +257,14 @@ pub struct LiveAppearance {
     pub canvas_background: Signal<CanvasBackground>,
     /// Default canvas zoom factor (1.0 = 100%).
     pub default_zoom: Signal<f32>,
+    /// Whether the canvas pasteboard grid is visible.
+    pub grid_visible: Signal<bool>,
+    /// Base pasteboard grid spacing in logical pixels (`8..=64`).
+    pub grid_spacing: Signal<f32>,
+    /// Whether plain scroll wheel zooms the canvas without holding `Cmd`/`Ctrl`.
+    pub scroll_wheel_zooms: Signal<bool>,
+    /// Whether artboard resize handles snap to presets and project breakpoints.
+    pub snap_artboard_resize: Signal<bool>,
     /// Whether on-canvas Design Lint badges are shown over flagged widgets.
     pub lint_badges_visible: Signal<bool>,
 }
@@ -287,6 +295,10 @@ impl LiveAppearance {
                     .default_zoom
                     .clamp(crate::canvas::MIN_ZOOM, crate::canvas::MAX_ZOOM),
             ),
+            grid_visible: Signal::new(settings.editor.grid_visible),
+            grid_spacing: Signal::new(settings.editor.effective_grid_spacing()),
+            scroll_wheel_zooms: Signal::new(settings.editor.scroll_wheel_zooms),
+            snap_artboard_resize: Signal::new(settings.editor.snap_artboard_resize),
             lint_badges_visible: Signal::new(settings.editor.lint_badges_visible),
         };
         if let BuilderTheme::File(ref path) = settings.appearance.builder_theme
@@ -437,6 +449,27 @@ impl LiveAppearance {
             .set(zoom.clamp(crate::canvas::MIN_ZOOM, crate::canvas::MAX_ZOOM));
     }
 
+    /// Show or hide the canvas pasteboard grid.
+    pub fn set_grid_visible(&self, visible: bool) {
+        self.grid_visible.set(visible);
+    }
+
+    /// Set the pasteboard grid spacing in logical pixels (`8..=64`).
+    pub fn set_grid_spacing(&self, spacing: f32) {
+        self.grid_spacing
+            .set(spacing.clamp(MIN_GRID_SPACING, MAX_GRID_SPACING));
+    }
+
+    /// Toggle whether plain scroll wheel zooms the canvas.
+    pub fn set_scroll_wheel_zooms(&self, zooms: bool) {
+        self.scroll_wheel_zooms.set(zooms);
+    }
+
+    /// Toggle whether artboard resize handles snap to presets and breakpoints.
+    pub fn set_snap_artboard_resize(&self, snap: bool) {
+        self.snap_artboard_resize.set(snap);
+    }
+
     /// Show or hide on-canvas Design Lint badges.
     pub fn set_lint_badges_visible(&self, visible: bool) {
         self.lint_badges_visible.set(visible);
@@ -502,6 +535,30 @@ pub const MAX_AUTOSAVE_INTERVAL_SECS: u32 = 600;
 /// Maximum number of recent projects to remember.
 #[cfg(not(target_arch = "wasm32"))]
 pub const MAX_RECENT_PROJECTS: usize = 10;
+
+/// Minimum allowed version history snapshot retention cap.
+pub const MIN_HISTORY_SNAPSHOTS: usize = 5;
+
+/// Default version history snapshot retention cap.
+pub const DEFAULT_HISTORY_SNAPSHOTS: usize = 50;
+
+/// Maximum allowed version history snapshot retention cap.
+pub const MAX_HISTORY_SNAPSHOTS: usize = 200;
+
+/// Default reverse-DNS bundle identifier prefix for Distribute.
+pub const DEFAULT_BUNDLE_ID_PREFIX: &str = "com.example";
+
+/// Default Live Connect target address (`host:port`).
+pub const DEFAULT_LIVE_CONNECT_ADDRESS: &str = "localhost:9229";
+
+/// Minimum allowed pasteboard grid spacing in logical pixels.
+pub const MIN_GRID_SPACING: f32 = 8.0;
+
+/// Default pasteboard grid spacing in logical pixels.
+pub const DEFAULT_GRID_SPACING: f32 = 24.0;
+
+/// Maximum allowed pasteboard grid spacing in logical pixels.
+pub const MAX_GRID_SPACING: f32 = 64.0;
 
 /// Remembered starter theme and canvas dimensions for `File > New Project` (§1.7).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -620,9 +677,19 @@ pub struct ProjectSettings {
     #[serde(default = "default_save_dir")]
     pub default_save_dir: String,
 
+    /// Optional default parent directory for exported Rust crates. Empty means
+    /// derive from the current project directory (or `default_save_dir`).
+    #[serde(default)]
+    pub default_export_dir: String,
+
     /// Whether to show the Welcome screen when the builder launches.
     #[serde(default = "default_true")]
     pub show_welcome_on_startup: bool,
+
+    /// Whether to automatically reopen the most recent project on desktop launch
+    /// (skipped when a CLI path is passed or crash-recovery drafts exist).
+    #[serde(default)]
+    pub reopen_last_project: bool,
 
     /// Whether `New Project` inherits the last-used built-in theme and canvas size (§1.7).
     #[serde(default = "default_true")]
@@ -631,6 +698,28 @@ pub struct ProjectSettings {
     /// Last-used built-in theme and screen dimensions applied to new projects (§1.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_project_template: Option<ProjectTemplateDefaults>,
+
+    /// Whether the Export Crate dialog defaults to co-locating `<slug>.lumina`
+    /// inside the exported Cargo crate when exporting an unsaved project.
+    #[serde(default = "default_true")]
+    pub save_project_in_crate_default: bool,
+
+    /// Whether saving a `.lumina` file automatically writes a Version History snapshot.
+    #[serde(default = "default_true")]
+    pub version_history_enabled: bool,
+
+    /// Maximum Version History snapshots retained per project (`5..=200`).
+    #[serde(default = "default_max_history_snapshots")]
+    pub max_history_snapshots: usize,
+
+    /// Default reverse-DNS organization prefix used for Distribute bundle IDs
+    /// (e.g. `"com.example"` → `"com.example.my-app"`).
+    #[serde(default = "default_bundle_id_prefix")]
+    pub default_bundle_id_prefix: String,
+
+    /// Default WebSocket address (`host:port`) seeded in Live Connect.
+    #[serde(default = "default_live_connect_address")]
+    pub default_live_connect_address: String,
 
     /// Recently opened projects, most-recent first. Capped at
     /// [`MAX_RECENT_PROJECTS`]; older entries are dropped on insert.
@@ -698,6 +787,34 @@ impl ProjectSettings {
             .clamp(MIN_AUTOSAVE_INTERVAL_SECS, MAX_AUTOSAVE_INTERVAL_SECS)
     }
 
+    /// Returns the snapshot retention cap clamped to `[5, 200]`.
+    pub fn effective_max_history_snapshots(&self) -> usize {
+        self.max_history_snapshots
+            .clamp(MIN_HISTORY_SNAPSHOTS, MAX_HISTORY_SNAPSHOTS)
+    }
+
+    /// Returns the cleaned reverse-DNS bundle ID prefix, falling back to `com.example`.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn effective_bundle_id_prefix(&self) -> &str {
+        let trimmed = self.default_bundle_id_prefix.trim().trim_matches('.');
+        if trimmed.is_empty() {
+            DEFAULT_BUNDLE_ID_PREFIX
+        } else {
+            trimmed
+        }
+    }
+
+    /// Returns the trimmed default Live Connect address, falling back to `localhost:9229`.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn effective_live_connect_address(&self) -> &str {
+        let trimmed = self.default_live_connect_address.trim();
+        if trimmed.is_empty() {
+            DEFAULT_LIVE_CONNECT_ADDRESS
+        } else {
+            trimmed
+        }
+    }
+
     /// Records `project`'s built-in theme and active screen dimensions as the
     /// starter template for future new projects when `remember_project_template`
     /// is enabled. Returns `true` if the stored template changed.
@@ -724,6 +841,18 @@ impl ProjectSettings {
 
 fn default_autosave_interval_secs() -> u32 {
     DEFAULT_AUTOSAVE_INTERVAL_SECS
+}
+
+fn default_max_history_snapshots() -> usize {
+    DEFAULT_HISTORY_SNAPSHOTS
+}
+
+fn default_bundle_id_prefix() -> String {
+    DEFAULT_BUNDLE_ID_PREFIX.to_string()
+}
+
+fn default_live_connect_address() -> String {
+    DEFAULT_LIVE_CONNECT_ADDRESS.to_string()
 }
 
 /// Returns the current Unix timestamp in seconds, or `0` on systems where
@@ -755,9 +884,16 @@ impl Default for ProjectSettings {
     fn default() -> Self {
         Self {
             default_save_dir: default_save_dir(),
+            default_export_dir: String::new(),
             show_welcome_on_startup: true,
+            reopen_last_project: false,
             remember_project_template: true,
             last_project_template: None,
+            save_project_in_crate_default: true,
+            version_history_enabled: true,
+            max_history_snapshots: default_max_history_snapshots(),
+            default_bundle_id_prefix: default_bundle_id_prefix(),
+            default_live_connect_address: default_live_connect_address(),
             recent_projects: Vec::new(),
             autosave_enabled: true,
             autosave_interval_secs: default_autosave_interval_secs(),
@@ -772,29 +908,25 @@ impl Default for ProjectSettings {
 /// Editor / canvas settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EditorSettings {
-    /// Whether the grid is visible on the canvas.
+    /// Whether the pasteboard grid is visible on the canvas.
     #[serde(default = "default_true")]
     pub grid_visible: bool,
 
-    /// Grid spacing in logical pixels.
+    /// Base pasteboard grid spacing in logical pixels (`8..=64`).
     #[serde(default = "default_grid_spacing")]
     pub grid_spacing: f32,
 
-    /// Whether widgets snap to the grid when dragged.
-    #[serde(default = "default_true")]
-    pub snap_to_grid: bool,
+    /// Whether plain scroll wheel zooms the canvas without holding `Cmd`/`Ctrl`.
+    #[serde(default)]
+    pub scroll_wheel_zooms: bool,
 
-    /// Whether rulers are visible along the edges.
+    /// Whether artboard resize handles snap to device presets and project breakpoints.
     #[serde(default = "default_true")]
-    pub rulers_visible: bool,
+    pub snap_artboard_resize: bool,
 
     /// Default zoom level (1.0 = 100%).
     #[serde(default = "default_zoom")]
     pub default_zoom: f32,
-
-    /// Whether pan has inertia (momentum on trackpad release).
-    #[serde(default = "default_true")]
-    pub pan_inertia: bool,
 
     /// Whether on-canvas Design Lint warning/error badges are overlaid on
     /// flagged widgets. Disabling hides only the canvas overlay — the Design
@@ -802,6 +934,10 @@ pub struct EditorSettings {
     /// Gate stay active.
     #[serde(default = "default_true")]
     pub lint_badges_visible: bool,
+
+    /// Default WCAG conformance level (`AA` or `AAA`) for Accessibility Audit reports.
+    #[serde(default)]
+    pub default_wcag_level: crate::a11y_audit::WcagLevel,
 
     /// Workspace views whose on-demand guide popover has been opened at least
     /// once (canonical keys from [`WorkspaceMode::key`]). Empty by default so
@@ -812,6 +948,10 @@ pub struct EditorSettings {
 }
 
 impl EditorSettings {
+    /// Returns the pasteboard grid spacing clamped to `[8, 64]` logical px.
+    pub fn effective_grid_spacing(&self) -> f32 {
+        self.grid_spacing.clamp(MIN_GRID_SPACING, MAX_GRID_SPACING)
+    }
     /// Returns `true` when the user has already opened the guide for `mode`.
     pub fn is_view_guide_seen(&self, mode: WorkspaceMode) -> bool {
         let key = mode.key();
@@ -847,7 +987,7 @@ fn default_true() -> bool {
 }
 
 fn default_grid_spacing() -> f32 {
-    8.0
+    DEFAULT_GRID_SPACING
 }
 
 fn default_zoom() -> f32 {
@@ -858,12 +998,12 @@ impl Default for EditorSettings {
     fn default() -> Self {
         Self {
             grid_visible: true,
-            grid_spacing: 8.0,
-            snap_to_grid: true,
-            rulers_visible: true,
+            grid_spacing: DEFAULT_GRID_SPACING,
+            scroll_wheel_zooms: false,
+            snap_artboard_resize: true,
             default_zoom: 1.0,
-            pan_inertia: true,
             lint_badges_visible: true,
+            default_wcag_level: crate::a11y_audit::WcagLevel::Aa,
             seen_view_guides: Vec::new(),
         }
     }
@@ -972,14 +1112,21 @@ mod tests {
             CanvasBackground::ThemeDefault
         );
         assert!(s.editor.grid_visible);
-        assert!((s.editor.grid_spacing - 8.0).abs() < f32::EPSILON);
-        assert!(s.editor.snap_to_grid);
-        assert!(s.editor.rulers_visible);
+        assert!((s.editor.grid_spacing - DEFAULT_GRID_SPACING).abs() < f32::EPSILON);
+        assert!(!s.editor.scroll_wheel_zooms);
+        assert!(s.editor.snap_artboard_resize);
         assert!((s.editor.default_zoom - 1.0).abs() < f32::EPSILON);
-        assert!(s.editor.pan_inertia);
+        assert_eq!(
+            s.editor.default_wcag_level,
+            crate::a11y_audit::WcagLevel::Aa
+        );
         assert!(s.project.autosave_enabled);
         assert_eq!(s.project.autosave_interval_secs, 60);
         assert_eq!(s.project.effective_autosave_interval_secs(), 60);
+        assert!(s.project.version_history_enabled);
+        assert_eq!(s.project.effective_max_history_snapshots(), 50);
+        assert_eq!(s.project.effective_bundle_id_prefix(), "com.example");
+        assert_eq!(s.project.effective_live_connect_address(), "localhost:9229");
     }
 
     #[test]
@@ -1130,7 +1277,12 @@ mod tests {
         assert_eq!(s.appearance.size_preset, SizePreset::Compact);
         // New sections default cleanly
         assert!(s.editor.grid_visible);
-        assert!(s.editor.snap_to_grid);
+        assert!(s.editor.snap_artboard_resize);
+        // Legacy removed fields (`snap_to_grid`, `rulers_visible`, `pan_inertia`)
+        // are ignored gracefully on deserialize.
+        let legacy_json = r#"{"version":1,"editor":{"snap_to_grid":false,"rulers_visible":false,"pan_inertia":false}}"#;
+        let legacy: Settings = serde_json::from_str(legacy_json).unwrap();
+        assert!(legacy.editor.grid_visible);
     }
 
     #[test]
@@ -1171,11 +1323,11 @@ mod tests {
             editor: EditorSettings {
                 grid_visible: false,
                 grid_spacing: 16.0,
-                snap_to_grid: false,
-                rulers_visible: false,
+                scroll_wheel_zooms: true,
+                snap_artboard_resize: false,
                 default_zoom: 1.5,
-                pan_inertia: false,
                 lint_badges_visible: false,
+                default_wcag_level: crate::a11y_audit::WcagLevel::Aaa,
                 seen_view_guides: vec!["theme".to_string()],
             },
             ..Default::default()
@@ -1184,11 +1336,14 @@ mod tests {
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert!(!restored.editor.grid_visible);
         assert!((restored.editor.grid_spacing - 16.0).abs() < f32::EPSILON);
-        assert!(!restored.editor.snap_to_grid);
-        assert!(!restored.editor.rulers_visible);
+        assert!(restored.editor.scroll_wheel_zooms);
+        assert!(!restored.editor.snap_artboard_resize);
         assert!((restored.editor.default_zoom - 1.5).abs() < f32::EPSILON);
-        assert!(!restored.editor.pan_inertia);
         assert!(!restored.editor.lint_badges_visible);
+        assert_eq!(
+            restored.editor.default_wcag_level,
+            crate::a11y_audit::WcagLevel::Aaa
+        );
     }
 
     #[test]

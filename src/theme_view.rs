@@ -230,6 +230,22 @@ impl ThemeViewState {
         self.ctx_visible.set(false);
     }
 
+    /// Handles Escape in the Theme workspace: closes context menu, then source
+    /// drawer, then provenance banner, then temporary builder-chrome preview.
+    pub fn handle_escape(&self) {
+        if self.ctx_visible.get_untracked() {
+            self.ctx_visible.set(false);
+        } else if self.show_source_drawer.get_untracked() {
+            self.show_source_drawer.set(false);
+            self.source_drawer_maximized.set(false);
+        } else if self.inspected_target.get_untracked().is_some() {
+            self.inspected_target.set(None);
+            self.highlighted_role.set(None);
+        } else if self.preview_on_builder.get_untracked() {
+            self.stop_chrome_preview();
+        }
+    }
+
     /// Registers a callback invoked when the user clicks "Edit in Materials"
     /// for a linked `$material`.
     pub fn with_edit_material(mut self, f: impl Fn(&str) + 'static) -> Self {
@@ -857,6 +873,8 @@ impl ThemeViewState {
             return;
         };
         let project = self.project.get_untracked();
+        let prev_light = project.app_theme.clone();
+        let prev_dark = project.effective_dark_app_theme();
         let pole = self.active_pole.get_untracked();
         if project.is_adaptive() && pole == ThemePole::Dark {
             let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
@@ -869,6 +887,16 @@ impl ThemeViewState {
             if committed {
                 self.sync_app_theme_idx();
                 self.refresh_chrome_preview();
+                let updated = self.project.get_untracked();
+                let new_light = updated.app_theme.clone();
+                let new_dark = updated.effective_dark_app_theme();
+                if new_light != prev_light && new_dark != prev_dark {
+                    self.toasts.info(format!(
+                        "Paired theme: {} / {}",
+                        new_light.name(),
+                        new_dark.name()
+                    ));
+                }
             }
             return;
         }
@@ -882,6 +910,18 @@ impl ThemeViewState {
         if committed {
             self.sync_app_theme_idx();
             self.refresh_chrome_preview();
+            let updated = self.project.get_untracked();
+            if updated.is_adaptive() {
+                let new_light = updated.app_theme.clone();
+                let new_dark = updated.effective_dark_app_theme();
+                if new_light != prev_light && new_dark != prev_dark {
+                    self.toasts.info(format!(
+                        "Paired theme: {} / {}",
+                        new_light.name(),
+                        new_dark.name()
+                    ));
+                }
+            }
         }
     }
 

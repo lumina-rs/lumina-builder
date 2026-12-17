@@ -15,7 +15,7 @@ use lumina::{
     clone,
 };
 use lumina_ui::layout::{divider, hstack, label, vstack};
-use lumina_ui::overlay::Modal;
+use lumina_ui::overlay::{Modal, Tooltip};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     AlertVariant, ButtonVariant, ControlSize, TextFieldState, ToastHost, TreeNode, alert, button,
@@ -477,12 +477,22 @@ impl AssetSidebarState {
                             ImageAssetHealth::Missing { .. } => "Missing".to_string(),
                         };
 
+                        let name_tip = if is_missing {
+                            format!("Missing image: {source}")
+                        } else {
+                            format!("{source} \u{00B7} Drag onto canvas to place")
+                        };
                         let mut row_parts = vec![
                             thumb,
-                            label(short_name)
-                                .body()
-                                .color(if is_missing { error_col } else { text_col })
-                                .truncate()
+                            Tooltip::new(name_tip)
+                                .trigger(
+                                    label(short_name)
+                                        .body()
+                                        .color(if is_missing { error_col } else { text_col })
+                                        .truncate()
+                                        .build()
+                                        .fill_width(),
+                                )
                                 .build()
                                 .flex_fill(),
                             label(&meta)
@@ -495,16 +505,21 @@ impl AssetSidebarState {
                         if is_missing {
                             let uc = *usage_count;
                             row_parts.push(
-                                button("Fix")
-                                    .variant(ButtonVariant::Secondary)
+                                Tooltip::new("Re-link this broken image path across all referencing widgets")
+                                    .trigger(
+                                        button("Re-link\u{2026}")
+                                            .variant(ButtonVariant::Secondary)
+                                            .build()
+                                            .on_click_event(clone!(
+                                                [st_row => st_r, source => src_r],
+                                                move |_| {
+                                                    st_r.open_relink(src_r.clone(), uc);
+                                                    EventResult::Consume
+                                                }
+                                            )),
+                                    )
                                     .build()
-                                    .on_click_event(clone!(
-                                        [st_row => st_r, source => src_r],
-                                        move |_| {
-                                            st_r.open_relink(src_r.clone(), uc);
-                                            EventResult::Consume
-                                        }
-                                    )),
+                                    .no_shrink(),
                             );
                         }
 
@@ -679,6 +694,9 @@ impl AssetSidebarState {
         let mut input_row_children = vec![
             text_input(&self.relink_new_source)
                 .placeholder("assets/replacement.png")
+                .on_submit(clone!([self => st_submit], move |_| {
+                    st_submit.commit_relink();
+                }))
                 .build()
                 .flex_fill(),
         ];

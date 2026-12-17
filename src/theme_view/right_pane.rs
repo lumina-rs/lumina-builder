@@ -27,8 +27,9 @@ use crate::validation::{Bounds, NON_NEGATIVE, SPRING_BOUNCE};
 use super::helpers::{
     button_order_to_idx, control_shape_to_idx, density_to_idx, elevation_to_idx, feedback_to_idx,
     idx_to_button_order, idx_to_control_shape, idx_to_density, idx_to_elevation, idx_to_feedback,
-    idx_to_separator, idx_to_text_field, select_row, separator_to_idx, slider_num_row, swatch_row,
-    text_field_to_idx, toggle_row,
+    idx_to_separator, idx_to_text_field, select_row, select_row_with_tip, separator_to_idx,
+    slider_num_row, slider_num_row_tipped, swatch_row, text_field_to_idx, toggle_row,
+    toggle_row_with_tip,
 };
 use super::{ThemeCtxTarget, ThemeViewState};
 
@@ -440,8 +441,8 @@ impl ThemeViewState {
     ) -> View {
         let dark_toggle = if is_adaptive {
             let pole_badge = match active_pole {
-                ThemePole::Light => "Light pole",
-                ThemePole::Dark => "Dark pole",
+                ThemePole::Light => "Light mode",
+                ThemePole::Dark => "Dark mode",
             };
             vstack([
                 hstack([
@@ -452,7 +453,7 @@ impl ThemeViewState {
                     badge(pole_badge).variant(BadgeVariant::Default).build(),
                 ])
                 .build(),
-                label("Controlled by the Light / Dark pole selector in Follow OS mode.")
+                label("Controlled by the Light / Dark mode selector in Follow OS mode.")
                     .caption()
                     .tertiary()
                     .build(),
@@ -507,8 +508,9 @@ impl ThemeViewState {
         .build();
 
         let neutral_hue = self.controls.number("neutral_hue", seed.neutral_hue);
-        let hue_row = slider_num_row(
+        let hue_row = slider_num_row_tipped(
             "Neutral Hue (\u{00B0})",
+            "OKLCH hue angle used to tint neutral backgrounds and borders (e.g. 250\u{00B0} cool slate, 55\u{00B0} warm stone).",
             &neutral_hue,
             (0.0, 360.0),
             Bounds::new(0.0, 360.0),
@@ -522,8 +524,9 @@ impl ThemeViewState {
         );
 
         let neutral_chroma = self.controls.number("neutral_chroma", seed.neutral_chroma);
-        let chroma_row = slider_num_row(
+        let chroma_row = slider_num_row_tipped(
             "Neutral Chroma",
+            "How strongly Neutral Hue tints grays and surfaces (0.000 = pure achromatic gray).",
             &neutral_chroma,
             (0.0, 0.04),
             Bounds::new(0.0, 0.04),
@@ -539,8 +542,9 @@ impl ThemeViewState {
         let surface_contrast = self
             .controls
             .number("surface_contrast", seed.surface_contrast);
-        let depth_row = slider_num_row(
+        let depth_row = slider_num_row_tipped(
             "Surface Depth",
+            "Lightness separation between Background, Surface, and Elevated Surface layers.",
             &surface_contrast,
             (0.5, 2.0),
             Bounds::new(0.5, 2.0),
@@ -589,7 +593,7 @@ impl ThemeViewState {
             .iter()
             .map(|(name, color)| {
                 let c = *color;
-                View::new()
+                let dot = View::new()
                     .style(
                         Style::new()
                             .size(18.0, 18.0)
@@ -605,7 +609,11 @@ impl ThemeViewState {
                             doc.ensure_seed(res).accent = c;
                             doc.clear_color_override(ThemeColorRole::Primary);
                         });
-                    }))
+                    }));
+                Tooltip::new(format!("Set primary accent to {name}"))
+                    .trigger(dot)
+                    .build()
+                    .no_shrink()
             })
             .collect();
 
@@ -613,8 +621,11 @@ impl ThemeViewState {
             "auto_harmonize",
             seed.success.is_none() && seed.warning.is_none() && seed.error.is_none(),
         );
-        let auto_harm = toggle_row(
+        let auto_harm = toggle_row_with_tip(
             "Auto-harmonize semantics",
+            Some(
+                "Automatically derive Success, Warning, and Error colors to match the primary accent and surface contrast.",
+            ),
             &auto_harmonize,
             clone!([self => st], move |auto_on| {
                 st.edit_doc(|doc, res| {
@@ -866,8 +877,11 @@ impl ThemeViewState {
         let button_order = self
             .controls
             .select_index("button_order", button_order_to_idx(resolved.button_order));
-        let order_row = select_row(
+        let order_row = select_row_with_tip(
             "Dialog Button Order",
+            Some(
+                "Primary Trailing places Confirm on the right (macOS/web style); Primary Leading places Confirm on the left (Windows style).",
+            ),
             &["Primary Trailing", "Primary Leading"],
             &button_order,
             clone!([self => st], move |idx| {
@@ -1184,38 +1198,55 @@ impl ThemeViewState {
         let mut items = vec![label_col];
         if !doc.palette.is_empty() {
             let pal_keys: Vec<String> = doc.palette.keys().cloned().collect();
+            let pal_tip = match &pal_ref {
+                Some(r) => format!(
+                    "Linked to palette variable ${r} — click to cycle palette variables or unlink"
+                ),
+                None => "Link this color role to a named palette variable ($name)".to_string(),
+            };
             items.push(
-                widgets::button(if pal_ref.is_some() { "$*" } else { "$" })
+                Tooltip::new(pal_tip)
                     .key(format!("theme-palette-ref-{role_idx}"))
-                    .variant(ButtonVariant::Ghost)
-                    .on_click(clone!([self => st, pal_ref => cur_ref], move || {
-                        let next_key = match cur_ref.as_deref() {
-                            None => pal_keys.first().cloned(),
-                            Some(cur) => {
-                                let idx = pal_keys.iter().position(|k| k == cur);
-                                match idx {
-                                    Some(i) => pal_keys.get(i + 1).cloned(),
+                    .trigger(
+                        widgets::button(if pal_ref.is_some() { "$*" } else { "$" })
+                            .key(format!("theme-palette-ref-{role_idx}"))
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(clone!([self => st, pal_ref => cur_ref], move || {
+                                let next_key = match cur_ref.as_deref() {
                                     None => pal_keys.first().cloned(),
-                                }
-                            }
-                        };
-                        st.edit_doc(|d, _| match next_key.as_deref() {
-                            Some(k) => d.set_color_palette_ref(role, k),
-                            None => d.clear_color_override(role),
-                        });
-                    }))
-                    .build(),
+                                    Some(cur) => {
+                                        let idx = pal_keys.iter().position(|k| k == cur);
+                                        match idx {
+                                            Some(i) => pal_keys.get(i + 1).cloned(),
+                                            None => pal_keys.first().cloned(),
+                                        }
+                                    }
+                                };
+                                st.edit_doc(|d, _| match next_key.as_deref() {
+                                    Some(k) => d.set_color_palette_ref(role, k),
+                                    None => d.clear_color_override(role),
+                                });
+                            }))
+                            .build(),
+                    )
+                    .build()
+                    .no_shrink(),
             );
         }
         items.push(swatch);
         if overridden {
             items.push(
-                widgets::button("\u{21BA}")
-                    .variant(ButtonVariant::Ghost)
-                    .on_click(clone!([self => st], move || {
-                        st.edit_doc(|d, _| d.clear_color_override(role));
-                    }))
-                    .build(),
+                Tooltip::new(format!("Reset {} to derived value", role.label()))
+                    .trigger(
+                        widgets::button("\u{21BA}")
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(clone!([self => st], move || {
+                                st.edit_doc(|d, _| d.clear_color_override(role));
+                            }))
+                            .build(),
+                    )
+                    .build()
+                    .no_shrink(),
             );
         }
 
@@ -1624,12 +1655,17 @@ impl ThemeViewState {
                     let mut row_items = vec![lbl_col, sw];
                     if overridden {
                         row_items.push(
-                            widgets::button("\u{21BA}")
-                                .variant(ButtonVariant::Ghost)
-                                .on_click(clone!([self => st], move || {
-                                    st.edit_doc(|d, _| d.clear_widget_field(section, field));
-                                }))
-                                .build(),
+                            Tooltip::new(format!("Reset {} to theme default", spec.label))
+                                .trigger(
+                                    widgets::button("\u{21BA}")
+                                        .variant(ButtonVariant::Ghost)
+                                        .on_click(clone!([self => st], move || {
+                                            st.edit_doc(|d, _| d.clear_widget_field(section, field));
+                                        }))
+                                        .build(),
+                                )
+                                .build()
+                                .no_shrink(),
                         );
                     }
                     rows.push(hstack(row_items).gap(Space::Xs).build());
@@ -1664,12 +1700,17 @@ impl ThemeViewState {
                         rows.push(
                             hstack([
                                 control.flex_fill(),
-                                widgets::button("\u{21BA}")
-                                    .variant(ButtonVariant::Ghost)
-                                    .on_click(clone!([self => st], move || {
-                                        st.edit_doc(|d, _| d.clear_widget_field(section, field));
-                                    }))
-                                    .build(),
+                                Tooltip::new(format!("Reset {} to theme default", spec.label))
+                                    .trigger(
+                                        widgets::button("\u{21BA}")
+                                            .variant(ButtonVariant::Ghost)
+                                            .on_click(clone!([self => st], move || {
+                                                st.edit_doc(|d, _| d.clear_widget_field(section, field));
+                                            }))
+                                            .build(),
+                                    )
+                                    .build()
+                                    .no_shrink(),
                             ])
                             .gap(Space::Xs)
                             .build(),

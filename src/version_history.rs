@@ -28,6 +28,7 @@ use crate::project_file::ProjectFileError;
 /// Maximum number of snapshots retained per project. Older snapshots are
 /// dropped on insert. Conservative cap because each snapshot is a full
 /// project clone.
+#[cfg(test)]
 pub const MAX_SNAPSHOTS: usize = 50;
 
 /// Suffix appended to a project path to compute its history directory.
@@ -118,9 +119,20 @@ pub fn list_snapshots(project_path: &Path) -> Vec<SnapshotEntry> {
 /// Failures are returned as `ProjectFileError` so the caller can decide
 /// whether to surface them — for the save flow, history failures should
 /// be logged but not blocking, since the primary save already succeeded.
+#[cfg(test)]
 pub fn write_snapshot(
     project_path: &Path,
     project: &Project,
+) -> Result<SnapshotEntry, ProjectFileError> {
+    write_snapshot_with_limit(project_path, project, MAX_SNAPSHOTS)
+}
+
+/// Writes a new snapshot of `project` into the history directory for
+/// `project_path`, retaining at most `max_snapshots` entries (at least 1).
+pub fn write_snapshot_with_limit(
+    project_path: &Path,
+    project: &Project,
+    max_snapshots: usize,
 ) -> Result<SnapshotEntry, ProjectFileError> {
     let dir = history_dir_for(project_path);
     std::fs::create_dir_all(&dir)?;
@@ -141,7 +153,7 @@ pub fn write_snapshot(
 
     // Trim oldest entries past the cap. Errors here are non-fatal — we
     // already wrote the new snapshot successfully.
-    let _ = trim_oldest(&dir, MAX_SNAPSHOTS);
+    let _ = trim_oldest(&dir, max_snapshots.max(1));
 
     Ok(entry)
 }

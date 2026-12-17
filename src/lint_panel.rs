@@ -16,8 +16,8 @@ use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    ButtonVariant, ControlSize, ScrollController, ToastHost, button, interactive_surface,
-    scroll_view, with_control_size,
+    ButtonVariant, ControlSize, ScrollController, ToastHost, button, icon_button,
+    interactive_surface, scroll_view, with_control_size,
 };
 use lumina_ui::{ActionRegistry, Radius, StyledText};
 
@@ -231,7 +231,12 @@ impl LintPanelState {
                 tc.text_tertiary
             };
             let text = format!("{} {count}", sev.icon_glyph());
-            interactive_surface(
+            let tip = if active {
+                format!("Showing {} only — click to clear filter", sev.label())
+            } else {
+                format!("Filter by {} ({count})", sev.label())
+            };
+            let pill = interactive_surface(
                 label(&text)
                     .caption()
                     .color(fg)
@@ -264,7 +269,8 @@ impl LintPanelState {
                 }
             ))
             .build()
-            .no_shrink()
+            .no_shrink();
+            crate::editor_ui::tipped(pill, tip).no_shrink()
         };
 
         let (pill_bg, pill_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
@@ -323,24 +329,35 @@ impl LintPanelState {
             header_items.push(make_cat_chip(Some(cat), cat.label()));
         }
 
-        if node_filter.is_some() {
+        if let Some(ref nid) = node_filter {
+            let widget_name = self.project.with_untracked(|proj| {
+                proj.screens
+                    .iter()
+                    .find_map(|s| s.root.find_node(nid).map(|n| n.display_name().to_string()))
+            });
+            let chip_label = match widget_name {
+                Some(ref name) => format!("Widget: {name} \u{00D7}"),
+                None => "Widget filter \u{00D7}".to_string(),
+            };
+            let chip = interactive_surface(
+                label(&chip_label)
+                    .caption()
+                    .color(pill_fg)
+                    .build()
+                    .with_style(|s| s.pointer_events(false)),
+            )
+            .key("lint-node-filter-chip")
+            .label("Clear widget filter")
+            .padding_vh(Space::Px(2.0), Space::Px(7.0))
+            .background(pill_bg)
+            .border(1.0, pill_border)
+            .corner_radius(Radius::Full)
+            .on_click(clone!([self.node_filter => nf_sig], move || nf_sig.set(None)))
+            .build()
+            .no_shrink();
             header_items.push(
-                interactive_surface(
-                    label("Widget filter \u{00D7}")
-                        .caption()
-                        .color(pill_fg)
-                        .build()
-                        .with_style(|s| s.pointer_events(false)),
-                )
-                .key("lint-node-filter-chip")
-                .label("Clear widget filter")
-                .padding_vh(Space::Px(2.0), Space::Px(7.0))
-                .background(pill_bg)
-                .border(1.0, pill_border)
-                .corner_radius(Radius::Full)
-                .on_click(clone!([self.node_filter => nf_sig], move || nf_sig.set(None)))
-                .build()
-                .no_shrink(),
+                crate::editor_ui::tipped(chip, "Click to clear widget filter and show all issues")
+                    .no_shrink(),
             );
         }
 
@@ -425,7 +442,7 @@ impl LintPanelState {
 
         if let Some(ref on_report) = self.on_open_audit_report {
             let report_pill = interactive_surface(
-                label("A11y Report")
+                label("Accessibility Report")
                     .tier(TextTier::Caption)
                     .build()
                     .with_style(|s| s.pointer_events(false)),
@@ -482,16 +499,18 @@ impl LintPanelState {
         }
 
         header_items.push(
-            button("\u{00D7}")
-                .key("lint-panel-close")
-                .variant(ButtonVariant::Ghost)
-                .theme(&*theme)
-                .build()
-                .label("Close Design Lint panel")
-                .on_click_event(clone!([self.open => open_sig], move |_| {
-                    open_sig.set(false);
-                    EventResult::Consume
-                })),
+            icon_button(
+                lumina_ui::WidgetIcons::builtin().close,
+                "Close Design Lint panel",
+            )
+            .size(12.0)
+            .color(tc.text_secondary)
+            .on_click(clone!([self.open => open_sig], move || {
+                open_sig.set(false);
+            }))
+            .build()
+            .key("lint-panel-close")
+            .no_shrink(),
         );
 
         let header = hstack(header_items)
@@ -675,27 +694,42 @@ impl LintPanelState {
             .build()
             .with_style(|s| s.width_percent(100.0).min_width(0.0));
 
-        let text_col = vstack(vec![top_line, detail_line])
-            .gap(Space::Px(2.0))
+        let full_issue_tip = format!("{}\n{}", issue.summary, issue.detail);
+        let text_col = Tooltip::new(full_issue_tip)
+            .trigger(
+                vstack(vec![top_line, detail_line])
+                    .gap(Space::Px(2.0))
+                    .build()
+                    .with_style(|s| {
+                        s.width_percent(100.0)
+                            .min_width(0.0)
+                            .overflow(Overflow::Hidden)
+                    }),
+            )
             .build()
             .with_style(|s| s.flex_grow(1.0).min_width(0.0).overflow(Overflow::Hidden));
 
         let mut actions = Vec::new();
 
-        // "Show me" button
+        // "Show on canvas" button
         if let Some(ref on_reveal) = self.on_reveal {
             actions.push(
-                button("Show me")
-                    .variant(ButtonVariant::Ghost)
-                    .theme(theme)
+                Tooltip::new("Select and reveal this target on the canvas")
+                    .trigger(
+                        button("Show on canvas")
+                            .variant(ButtonVariant::Ghost)
+                            .theme(theme)
+                            .build()
+                            .on_click_event(clone!(
+                                [on_reveal => cb, issue.target => target],
+                                move |_| {
+                                    cb(&target);
+                                    EventResult::Consume
+                                }
+                            )),
+                    )
                     .build()
-                    .on_click_event(clone!(
-                        [on_reveal => cb, issue.target => target],
-                        move |_| {
-                            cb(&target);
-                            EventResult::Consume
-                        }
-                    )),
+                    .no_shrink(),
             );
         }
 

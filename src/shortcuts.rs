@@ -18,6 +18,10 @@ fn primary_alt(key: Key) -> Shortcut {
     Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt], key)
 }
 
+fn primary_alt_shift(key: Key) -> Shortcut {
+    Shortcut::with_modifiers([Modifier::Primary, Modifier::Alt, Modifier::Shift], key)
+}
+
 // ── File ────────────────────────────────────────────────────────────────
 
 pub fn new_project() -> Shortcut {
@@ -38,6 +42,10 @@ pub fn save_as() -> Shortcut {
 
 pub fn export() -> Shortcut {
     primary_shift(Key::E)
+}
+
+pub fn version_history() -> Shortcut {
+    primary_shift(Key::H)
 }
 
 // ── Edit ────────────────────────────────────────────────────────────────
@@ -76,6 +84,18 @@ pub fn delete_selected_forward() -> Shortcut {
     Shortcut::key_only(Key::Delete)
 }
 
+pub fn select_all() -> Shortcut {
+    primary(Key::A)
+}
+
+pub fn toggle_lock() -> Shortcut {
+    primary(Key::L)
+}
+
+pub fn toggle_hide() -> Shortcut {
+    Shortcut::new(Modifier::Shift, Key::H)
+}
+
 // ── Canvas ──────────────────────────────────────────────────────────────
 
 pub fn wrap_in_container() -> Shortcut {
@@ -94,8 +114,34 @@ pub fn preview() -> Shortcut {
     primary(Key::P)
 }
 
+pub fn preview_cycle_states() -> Shortcut {
+    Shortcut::new(Modifier::Alt, Key::S)
+}
+
 pub fn dismiss() -> Shortcut {
     Shortcut::key_only(Key::Escape)
+}
+
+// ── Workspace ───────────────────────────────────────────────────────────
+
+pub fn workspace_screens() -> Shortcut {
+    primary_alt(Key::Num1)
+}
+
+pub fn workspace_flow() -> Shortcut {
+    primary_alt(Key::Num2)
+}
+
+pub fn workspace_theme() -> Shortcut {
+    primary_alt(Key::Num3)
+}
+
+pub fn workspace_materials() -> Shortcut {
+    primary_alt(Key::Num4)
+}
+
+pub fn workspace_distribute() -> Shortcut {
+    primary_alt(Key::Num5)
 }
 
 // ── Tools ───────────────────────────────────────────────────────────────
@@ -132,6 +178,10 @@ pub fn zoom_to_fit() -> Shortcut {
     primary(Key::Num0)
 }
 
+pub fn zoom_to_100() -> Shortcut {
+    primary_alt(Key::Num0)
+}
+
 pub fn zoom_to_selection() -> Shortcut {
     primary(Key::Num1)
 }
@@ -160,8 +210,20 @@ pub fn focus_overlay() -> Shortcut {
     Shortcut::new(Modifier::Shift, Key::T)
 }
 
+pub fn focus_prev_stop() -> Shortcut {
+    Shortcut::key_only(Key::BracketLeft)
+}
+
+pub fn focus_next_stop() -> Shortcut {
+    Shortcut::key_only(Key::BracketRight)
+}
+
 pub fn cycle_color_vision() -> Shortcut {
     Shortcut::new(Modifier::Shift, Key::C)
+}
+
+pub fn a11y_report() -> Shortcut {
+    primary_shift(Key::A)
 }
 
 pub fn design_lint() -> Shortcut {
@@ -170,6 +232,10 @@ pub fn design_lint() -> Shortcut {
 
 pub fn lint_badges() -> Shortcut {
     Shortcut::new(Modifier::Shift, Key::L)
+}
+
+pub fn canvas_grid() -> Shortcut {
+    Shortcut::new(Modifier::Shift, Key::G)
 }
 
 // ── Alignment ───────────────────────────────────────────────────────────
@@ -197,6 +263,14 @@ pub fn center_horizontally() -> Shortcut {
 
 pub fn center_vertically() -> Shortcut {
     primary_alt(Key::M)
+}
+
+pub fn distribute_horizontally() -> Shortcut {
+    primary_alt_shift(Key::H)
+}
+
+pub fn distribute_vertically() -> Shortcut {
+    primary_alt_shift(Key::V)
 }
 
 // ── App ─────────────────────────────────────────────────────────────────

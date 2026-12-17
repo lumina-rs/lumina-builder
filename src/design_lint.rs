@@ -339,7 +339,7 @@ impl LintFix {
             Self::RemoveOrphanedToast { .. }
             | Self::RemoveOrphanedGuard { .. }
             | Self::RemoveOrphanedShortcut { .. } => "Remove",
-            Self::SwitchToAdaptiveAppearance => "Enable Adaptive",
+            Self::SwitchToAdaptiveAppearance => "Enable Follow OS",
         }
     }
 
@@ -2590,7 +2590,7 @@ fn collect_inactive_scheme_toggles(
             },
             format!("scheme-toggle::{screen_idx}::{}", node.id.0),
             format!("Color-scheme toggle on \"{node_name}\" is inactive"),
-            "Project appearance mode is set to Single, so Toggle Light / Dark has no effect at runtime. Switch to Adaptive mode or remove the binding.".to_string(),
+            "Project appearance mode is set to Single, so Toggle Light / Dark has no effect at runtime. Switch to Follow OS mode or remove the binding.".to_string(),
             Some(LintFix::SwitchToAdaptiveAppearance),
         );
     }

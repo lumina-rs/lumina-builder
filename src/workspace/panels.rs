@@ -7,7 +7,7 @@ use lumina::{
 };
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, label, vstack};
-use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration, Tooltip};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, MenuEntry, drop_zone, menu, menu_item, menu_separator, panel, scroll_view, text_input,
@@ -59,24 +59,37 @@ impl Workspace {
         // Add screen & overlay screen buttons
         items.push(
             lumina_ui::layout::hstack(vec![
-                widgets::button("+ Screen")
-                    .variant(widgets::ButtonVariant::Ghost)
-                    .size(widgets::ControlSize::Small)
+                Tooltip::new("Add a new full screen to the project")
+                    .trigger(
+                        widgets::button("+ Screen")
+                            .variant(widgets::ButtonVariant::Ghost)
+                            .size(widgets::ControlSize::Small)
+                            .build()
+                            .on_click_event(clone!([self => ws], move |_| {
+                                ws.add_screen();
+                                EventResult::Consume
+                            }))
+                            .fill_width(),
+                    )
                     .build()
-                    .on_click_event(clone!([self => ws], move |_| {
-                        ws.add_screen();
-                        EventResult::Consume
-                    }))
                     .with_style(|s| s.flex_grow(1.0)),
-                widgets::button("+ Overlay")
-                    .variant(widgets::ButtonVariant::Ghost)
-                    .size(widgets::ControlSize::Small)
-                    .build()
+                Tooltip::new("Add a new modal, sheet, or drawer overlay screen")
                     .key("add-overlay-screen-btn")
-                    .on_click_event(clone!([self => ws], move |_| {
-                        ws.add_overlay_screen(crate::description::ScreenPresentation::modal());
-                        EventResult::Consume
-                    }))
+                    .trigger(
+                        widgets::button("+ Overlay")
+                            .variant(widgets::ButtonVariant::Ghost)
+                            .size(widgets::ControlSize::Small)
+                            .build()
+                            .key("add-overlay-screen-btn")
+                            .on_click_event(clone!([self => ws], move |_| {
+                                ws.add_overlay_screen(
+                                    crate::description::ScreenPresentation::modal(),
+                                );
+                                EventResult::Consume
+                            }))
+                            .fill_width(),
+                    )
+                    .build()
                     .with_style(|s| s.flex_grow(1.0)),
             ])
             .gap(Space::Xs)

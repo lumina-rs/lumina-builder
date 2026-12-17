@@ -27,7 +27,7 @@ use lumina_ui::icons as ui_icons;
 use lumina_ui::layout::{divider, hstack};
 use lumina_ui::layout::{label, vstack};
 #[cfg(not(target_arch = "wasm32"))]
-use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration};
+use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration, Tooltip};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::theme::ThemeColors;
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
@@ -61,8 +61,8 @@ use crate::export::{
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ship::config::{
     AppIconStatus, LINUX_CATEGORIES, available_formats_for, build_ship_config, default_identifier,
-    expand_tilde_path, icon_output_summary, inspect_app_icon, read_exported_crate_meta,
-    resolve_icon_path, selected_formats, validate_identifier,
+    default_identifier_with_prefix, expand_tilde_path, icon_output_summary, inspect_app_icon,
+    read_exported_crate_meta, resolve_icon_path, selected_formats, validate_identifier,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ship::runner::{BuildRunner, BuildState, LogKind, format_bytes, format_elapsed};
@@ -175,6 +175,8 @@ pub struct DistributeViewState {
     ctx_position: Signal<(f32, f32)>,
     #[cfg(not(target_arch = "wasm32"))]
     ctx_target: Signal<Option<DistributeCtxTarget>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    default_bundle_prefix: Option<Rc<dyn Fn() -> String>>,
     #[cfg(target_arch = "wasm32")]
     _wasm: (),
 }
@@ -224,9 +226,18 @@ impl DistributeViewState {
             ctx_visible: Signal::new(false),
             ctx_position: Signal::new((0.0, 0.0)),
             ctx_target: Signal::new(None),
+            default_bundle_prefix: None,
         };
         state.sync_fields_from_project(None);
         state
+    }
+
+    /// Connects Distribute to the user's configured default reverse-DNS bundle ID prefix.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_bundle_prefix(mut self, f: impl Fn() -> String + 'static) -> Self {
+        self.default_bundle_prefix = Some(Rc::new(f));
+        self.sync_fields_from_project(None);
+        self
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -396,11 +407,13 @@ impl DistributeViewState {
         self.app_name.sync(&proj.metadata.name);
         self.app_version.sync(&proj.metadata.app_version);
         let slug = crate_slug(&proj.metadata.name);
-        let id = proj
-            .ship
-            .identifier
-            .clone()
-            .unwrap_or_else(|| default_identifier(&slug));
+        let id = proj.ship.identifier.clone().unwrap_or_else(|| {
+            if let Some(ref get_prefix) = self.default_bundle_prefix {
+                default_identifier_with_prefix(&get_prefix(), &slug)
+            } else {
+                default_identifier(&slug)
+            }
+        });
         self.bundle_id.sync(&id);
         self.app_description.sync(&proj.metadata.description);
         self.app_authors.sync(&proj.metadata.authors.join(", "));
@@ -736,10 +749,15 @@ impl DistributeViewState {
         ));
 
         // ── Target Platform ─────────────────────────────────────────────
-        let recheck_btn = widgets::button("Re-check")
-            .variant(ButtonVariant::Ghost)
-            .on_click(clone!([self => state], move || state.refresh_preflight()))
-            .build();
+        let recheck_btn = Tooltip::new("Re-run toolchain and host capability checks")
+            .trigger(
+                widgets::button("Re-check")
+                    .variant(ButtonVariant::Ghost)
+                    .on_click(clone!([self => state], move || state.refresh_preflight()))
+                    .build(),
+            )
+            .build()
+            .no_shrink();
 
         let target_header = hstack(vec![
             label("Target Platform")
@@ -1522,7 +1540,28 @@ impl DistributeViewState {
                         state.start_ship(platform, &actions)
                     }));
                 }
-                btn
+                let tip = if !is_buildable {
+                    reports
+                        .iter()
+                        .find(|r| r.platform == platform)
+                        .and_then(PreflightReport::summary_reason)
+                        .unwrap_or_else(|| "Selected target is unavailable on this host.".into())
+                } else if !id_valid {
+                    "Enter a valid reverse-DNS Bundle Identifier (e.g. com.acme.myapp) first."
+                        .to_string()
+                } else if let Some(icon_err) = icon_status.blocker_message() {
+                    icon_err.to_string()
+                } else {
+                    format!(
+                        "Export updated Rust sources and package for {}",
+                        platform_display_name(platform)
+                    )
+                };
+                Tooltip::new(tip)
+                    .key("ship-primary-action")
+                    .trigger(btn)
+                    .build()
+                    .no_shrink()
             }
         };
 
@@ -1720,31 +1759,43 @@ impl DistributeViewState {
                     let path_str = artifact.path.to_string_lossy().into_owned();
                     let size_str = format_bytes(artifact.size_bytes);
 
-                    let copy_btn = widgets::button("Copy Path")
-                        .variant(ButtonVariant::Secondary)
-                        .on_click(clone!(
-                            [path_str => copy_path, self.toasts => copy_toasts],
-                            move || {
-                                crate::editor_ui::copy_to_clipboard(
-                                    copy_path.as_str(),
-                                    &copy_toasts,
-                                    "Copied artifact path",
-                                );
-                            }
-                        ))
-                        .build();
+                    let copy_btn = Tooltip::new("Copy full path to this packaged artifact")
+                        .trigger(
+                            widgets::button("Copy Path")
+                                .variant(ButtonVariant::Secondary)
+                                .on_click(clone!(
+                                    [path_str => copy_path, self.toasts => copy_toasts],
+                                    move || {
+                                        crate::editor_ui::copy_to_clipboard(
+                                            copy_path.as_str(),
+                                            &copy_toasts,
+                                            "Copied artifact path",
+                                        );
+                                    }
+                                ))
+                                .build(),
+                        )
+                        .build()
+                        .no_shrink();
 
-                    let reveal_btn = widgets::button("Reveal")
-                        .variant(ButtonVariant::Secondary)
-                        .on_click(clone!(
-                            [artifact.path => reveal_path, self.toasts => reveal_toasts],
-                            move || {
-                                if let Err(e) = lumina::reveal_in_file_manager(&reveal_path) {
-                                    reveal_toasts.error(format!("Could not reveal artifact: {e}"));
-                                }
-                            }
-                        ))
-                        .build();
+                    let reveal_btn = Tooltip::new("Reveal artifact in system file manager")
+                        .trigger(
+                            widgets::button("Reveal")
+                                .variant(ButtonVariant::Secondary)
+                                .on_click(clone!(
+                                    [artifact.path => reveal_path, self.toasts => reveal_toasts],
+                                    move || {
+                                        if let Err(e) = lumina::reveal_in_file_manager(&reveal_path)
+                                        {
+                                            reveal_toasts
+                                                .error(format!("Could not reveal artifact: {e}"));
+                                        }
+                                    }
+                                ))
+                                .build(),
+                        )
+                        .build()
+                        .no_shrink();
 
                     let (fmt_bg, fmt_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
                     let card = vstack(vec![
@@ -1847,15 +1898,24 @@ impl DistributeViewState {
                 }))
                 .build();
 
-            let copy_log_btn = widgets::button("Copy Log")
-                .variant(ButtonVariant::Ghost)
-                .on_click(
-                    clone!([self.runner => runner, self.toasts => toasts], move || {
-                        let text = runner.log_as_text();
-                        crate::editor_ui::copy_to_clipboard(text, &toasts, "Copied build log");
-                    }),
+            let copy_log_btn = Tooltip::new("Copy full build log output to clipboard")
+                .trigger(
+                    widgets::button("Copy Log")
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(
+                            clone!([self.runner => runner, self.toasts => toasts], move || {
+                                let text = runner.log_as_text();
+                                crate::editor_ui::copy_to_clipboard(
+                                    text,
+                                    &toasts,
+                                    "Copied build log",
+                                );
+                            }),
+                        )
+                        .build(),
                 )
-                .build();
+                .build()
+                .no_shrink();
 
             let first_err = self.runner.first_error_line();
             let mut log_header_items = vec![
@@ -1869,16 +1929,21 @@ impl DistributeViewState {
             if let Some(err_idx) = first_err {
                 let target_y = (err_idx as f32) * (small.line_height + 2.0);
                 log_header_items.push(
-                    widgets::button("Jump to Error")
-                        .variant(ButtonVariant::Secondary)
-                        .on_click(clone!(
-                            [self.log_scroll => log_scroll_sig, self.log_expanded => exp_sig],
-                            move || {
-                                exp_sig.set(true);
-                                log_scroll_sig.update(|s| s.set_offset(target_y));
-                            }
-                        ))
-                        .build(),
+                    Tooltip::new("Scroll build log directly to the first error line")
+                        .trigger(
+                            widgets::button("Jump to Error")
+                                .variant(ButtonVariant::Secondary)
+                                .on_click(clone!(
+                                    [self.log_scroll => log_scroll_sig, self.log_expanded => exp_sig],
+                                    move || {
+                                        exp_sig.set(true);
+                                        log_scroll_sig.update(|s| s.set_offset(target_y));
+                                    }
+                                ))
+                                .build(),
+                        )
+                        .build()
+                        .no_shrink(),
                 );
             }
             log_header_items.push(copy_log_btn);

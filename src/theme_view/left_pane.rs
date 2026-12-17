@@ -2,6 +2,7 @@
 
 use lumina::{Color, EventResult, FontWeight, PointerEvent, Radius, Space, Style, View, clone};
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
+use lumina_ui::overlay::{Alignment as OverlayAlignment, Tooltip};
 use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant, ControlSize, color_swatch, interactive_surface, scroll_view, text_input,
@@ -132,29 +133,40 @@ impl ThemeViewState {
         if is_paired {
             let pole_pill = |lbl: &str, pole: ThemePole| -> View {
                 let on = active_pole == pole;
-                interactive_surface(
-                    label(lbl)
-                        .caption()
-                        .weight(if on {
-                            FontWeight::SemiBold
-                        } else {
-                            FontWeight::Normal
-                        })
-                        .color(if on { tc.text } else { tc.text_secondary })
-                        .build(),
-                )
-                .active(on)
-                .padding_vh(Space::Xs, Space::Sm)
-                .background(if on { tc.selection } else { tc.surface })
-                .border(1.0, if on { tc.primary } else { tc.border })
-                .label(format!("Edit {lbl} pole"))
-                .on_click(clone!([self => st], move || {
-                    st.active_pole.set(pole);
-                    st.sync_app_theme_idx();
-                    st.refresh_chrome_preview();
-                }))
-                .build()
-                .with_style(|s| s.flex_grow(1.0).center())
+                let mode_name = match pole {
+                    ThemePole::Light => "Light mode",
+                    ThemePole::Dark => "Dark mode",
+                };
+                Tooltip::new(format!("Preview and edit your app's {mode_name} theme"))
+                    .key(format!("theme-pole-tip-{mode_name}"))
+                    .placement(OverlayAlignment::Bottom)
+                    .trigger(
+                        interactive_surface(
+                            label(lbl)
+                                .caption()
+                                .weight(if on {
+                                    FontWeight::SemiBold
+                                } else {
+                                    FontWeight::Normal
+                                })
+                                .color(if on { tc.text } else { tc.text_secondary })
+                                .build(),
+                        )
+                        .active(on)
+                        .padding_vh(Space::Xs, Space::Sm)
+                        .background(if on { tc.selection } else { tc.surface })
+                        .border(1.0, if on { tc.primary } else { tc.border })
+                        .label(format!("Edit {mode_name}"))
+                        .on_click(clone!([self => st], move || {
+                            st.active_pole.set(pole);
+                            st.sync_app_theme_idx();
+                            st.refresh_chrome_preview();
+                        }))
+                        .build()
+                        .with_style(|s| s.flex_grow(1.0).center()),
+                    )
+                    .build()
+                    .flex_fill()
             };
             let light_lbl = if is_custom || active_layer == ThemeLayer::HighContrast {
                 "Light".to_string()
@@ -174,6 +186,17 @@ impl ThemeViewState {
                 .gap(Space::Xs)
                 .build(),
             );
+            if !is_custom && active_layer == ThemeLayer::Standard {
+                let dark_t = project.effective_dark_app_theme();
+                let is_family_pair = project.app_theme.default_dark_companion() == dark_t
+                    && dark_t.default_light_companion() == project.app_theme;
+                let pair_hint = if is_family_pair {
+                    "Paired family \u{2014} picking another family updates both Light and Dark."
+                } else {
+                    "Custom pair \u{2014} picking a theme updates only the selected mode."
+                };
+                appearance_rows.push(label(pair_hint).caption().tertiary().wrap().build());
+            }
         }
 
         items.push(
@@ -306,8 +329,8 @@ impl ThemeViewState {
             "PROJECT CUSTOM THEME"
         } else if is_paired {
             match active_pole {
-                ThemePole::Light => "LIGHT SLOT (BUILT-IN)",
-                ThemePole::Dark => "DARK SLOT (BUILT-IN)",
+                ThemePole::Light => "LIGHT MODE (BUILT-IN)",
+                ThemePole::Dark => "DARK MODE (BUILT-IN)",
             }
         } else {
             "ACTIVE BUILT-IN THEME"
@@ -405,16 +428,16 @@ impl ThemeViewState {
                 .children(active_rows),
         );
 
-        // Built-in Bases Browser
+        // Built-in Themes Browser
         let bases_heading = if active_layer == ThemeLayer::HighContrast {
-            "BUILT-IN BASES (HC BASE)"
+            "BUILT-IN THEMES (HIGH CONTRAST BASE)"
         } else if is_paired && !is_custom {
             match active_pole {
-                ThemePole::Light => "BUILT-IN BASES (LIGHT SLOT)",
-                ThemePole::Dark => "BUILT-IN BASES (DARK SLOT)",
+                ThemePole::Light => "BUILT-IN THEMES (LIGHT MODE)",
+                ThemePole::Dark => "BUILT-IN THEMES (DARK MODE)",
             }
         } else {
-            "BUILT-IN BASES"
+            "BUILT-IN THEMES"
         };
         items.push(
             label(bases_heading)
@@ -430,10 +453,45 @@ impl ThemeViewState {
         };
         for &slug in BUILTIN_THEME_NAMES {
             let swatches = builtin_preview_swatches(slug);
+            let app_t = base_name_to_app_theme(slug);
             let is_active = if is_custom {
                 doc.base == slug
             } else {
-                base_name_to_app_theme(slug).as_ref() == Some(&active_builtin_for_slot)
+                app_t.as_ref() == Some(&active_builtin_for_slot)
+            };
+            let polarity_tag = app_t.as_ref().map(|t| match t.color_scheme() {
+                lumina::ColorScheme::Dark => "Dark",
+                lumina::ColorScheme::Light => "Light",
+            });
+            let row_tip = if is_custom {
+                format!("Switch custom theme base to {}", builtin_display_name(slug))
+            } else if is_paired {
+                if let Some(ref t) = app_t {
+                    let companion = match t.color_scheme() {
+                        lumina::ColorScheme::Dark => t.default_light_companion(),
+                        lumina::ColorScheme::Light => t.default_dark_companion(),
+                    };
+                    let has_pair = match t.color_scheme() {
+                        lumina::ColorScheme::Dark => companion.default_dark_companion() == *t,
+                        lumina::ColorScheme::Light => companion.default_light_companion() == *t,
+                    };
+                    if has_pair {
+                        format!(
+                            "{} — paired with {} in Follow OS mode (right-click to assign to Light or Dark only)",
+                            builtin_display_name(slug),
+                            companion.name()
+                        )
+                    } else {
+                        format!(
+                            "{} — right-click to assign specifically to Light or Dark mode",
+                            builtin_display_name(slug)
+                        )
+                    }
+                } else {
+                    format!("Select {} theme", builtin_display_name(slug))
+                }
+            } else {
+                format!("Use {} as project theme", builtin_display_name(slug))
             };
 
             let dots: Vec<View> = swatches
@@ -456,44 +514,51 @@ impl ThemeViewState {
                 tc.text_secondary
             };
 
-            let row = interactive_surface(
-                hstack([
-                    hstack(dots).gap(Space::Px(2.0)).build().no_shrink(),
-                    label(builtin_display_name(slug))
-                        .body()
-                        .weight(if is_active {
-                            FontWeight::SemiBold
-                        } else {
-                            FontWeight::Normal
-                        })
-                        .color(title_color)
-                        .truncate()
+            let mut row_items = vec![
+                hstack(dots).gap(Space::Px(2.0)).build().no_shrink(),
+                label(builtin_display_name(slug))
+                    .body()
+                    .weight(if is_active {
+                        FontWeight::SemiBold
+                    } else {
+                        FontWeight::Normal
+                    })
+                    .color(title_color)
+                    .truncate()
+                    .build()
+                    .flex_fill(),
+            ];
+            if let Some(tag) = polarity_tag {
+                row_items.push(label(tag).caption().tertiary().build().no_shrink());
+            }
+
+            let row = Tooltip::new(row_tip)
+                .key(format!("theme-builtin-tip-{slug}"))
+                .placement(OverlayAlignment::End)
+                .trigger(
+                    interactive_surface(hstack(row_items).gap(Space::Sm).build().fill_width())
+                        .selected(is_active)
+                        .padding_vh(Space::Xs, Space::Sm)
+                        .label(format!("Select {} theme", builtin_display_name(slug)))
+                        .on_click(clone!([self => st], move || {
+                            if is_custom {
+                                st.edit_doc(|d, _| d.base = slug.to_string());
+                            } else {
+                                st.select_builtin(slug);
+                            }
+                        }))
                         .build()
-                        .flex_fill(),
-                ])
-                .gap(Space::Sm)
+                        .fill_width()
+                        .on_context_menu(clone!([self => st], move |e: &PointerEvent| {
+                            st.ctx_target
+                                .set(Some(ThemeCtxTarget::BuiltinBase(slug.to_string())));
+                            st.ctx_position.set((e.x, e.y));
+                            st.ctx_visible.set(true);
+                            EventResult::Consume
+                        })),
+                )
                 .build()
-                .fill_width(),
-            )
-            .selected(is_active)
-            .padding_vh(Space::Xs, Space::Sm)
-            .label(format!("Select {} theme", builtin_display_name(slug)))
-            .on_click(clone!([self => st], move || {
-                if is_custom {
-                    st.edit_doc(|d, _| d.base = slug.to_string());
-                } else {
-                    st.select_builtin(slug);
-                }
-            }))
-            .build()
-            .fill_width()
-            .on_context_menu(clone!([self => st], move |e: &PointerEvent| {
-                st.ctx_target
-                    .set(Some(ThemeCtxTarget::BuiltinBase(slug.to_string())));
-                st.ctx_position.set((e.x, e.y));
-                st.ctx_visible.set(true);
-                EventResult::Consume
-            }));
+                .fill_width();
 
             items.push(
                 View::new()
@@ -593,9 +658,15 @@ impl ThemeViewState {
             color_swatch(&new_palette_swatch)
                 .label("New palette color")
                 .build(),
-            widgets::button("+")
-                .variant(ButtonVariant::Secondary)
-                .on_click(add_palette_entry)
+            Tooltip::new("Add named color to theme palette")
+                .key("theme-add-palette-tip")
+                .placement(OverlayAlignment::Top)
+                .trigger(
+                    widgets::button("+")
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(add_palette_entry)
+                        .build(),
+                )
                 .build(),
         ])
         .gap(Space::Xs)
@@ -627,13 +698,19 @@ impl ThemeViewState {
                         .truncate()
                         .build()
                         .flex_fill(),
-                    widgets::button("\u{2197}")
-                        .variant(ButtonVariant::Ghost)
-                        .on_click(clone!([self.on_edit_material => on_edit], move || {
-                            if let Some(ref cb) = on_edit {
-                                cb(&mat_name);
-                            }
-                        }))
+                    Tooltip::new(format!("Open {mat_name} in Materials workspace"))
+                        .key(format!("theme-edit-mat-tip-{mat_name}"))
+                        .placement(OverlayAlignment::Start)
+                        .trigger(
+                            widgets::button("\u{2197}")
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(clone!([self.on_edit_material => on_edit], move || {
+                                    if let Some(ref cb) = on_edit {
+                                        cb(&mat_name);
+                                    }
+                                }))
+                                .build(),
+                        )
                         .build(),
                 ])
                 .gap(Space::Xs)

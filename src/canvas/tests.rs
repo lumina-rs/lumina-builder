@@ -3434,3 +3434,46 @@ fn default_pasteboard_darkens_in_linear_space_without_crushing_dark_themes() {
     assert!(light_pb.luminance() < light_bg.luminance());
     assert!((light_pb.r - light_bg.r * 0.65).abs() < 1e-5);
 }
+
+#[test]
+fn adaptive_grid_step_stays_legible_across_zoom_range() {
+    use super::adaptive_grid_step;
+
+    // 100% zoom with 24px spacing stays 24px.
+    assert!((adaptive_grid_step(24.0, 1.0) - 24.0).abs() < 1e-4);
+    // Zoomed far out (25% -> 6px raw) doubles until >= 12px (12px).
+    assert!((adaptive_grid_step(24.0, 0.25) - 12.0).abs() < 1e-4);
+    // Zoomed far in (500% -> 120px raw) halves until <= 64px (60px).
+    assert!((adaptive_grid_step(24.0, 5.0) - 60.0).abs() < 1e-4);
+    // Small base spacing (8px at 100%) doubles to 16px.
+    assert!((adaptive_grid_step(8.0, 1.0) - 16.0).abs() < 1e-4);
+}
+
+#[test]
+fn pasteboard_grid_renders_when_enabled_and_hides_when_disabled() {
+    use lumina_ui::theme::FrostedTheme;
+
+    let canvas = test_canvas();
+    let theme = FrostedTheme::new();
+    let root = canvas.project.get_untracked().screens[0].root.clone();
+
+    // Default: grid visible -> canvas-grid-lines exists in the viewport tree.
+    canvas.grid_visible.set(true);
+    let view_on = canvas.build(&root, 400.0, 400.0, &theme);
+    let mut tree_on = ViewTree::new(view_on).expect("tree");
+    tree_on.compute_layout(800.0, 600.0).expect("layout");
+    assert!(
+        tree_on.find_view_by_key("canvas-grid-lines").is_some(),
+        "pasteboard grid lines must mount when grid_visible is true"
+    );
+
+    // Disabled: grid lines are omitted cleanly.
+    canvas.grid_visible.set(false);
+    let view_off = canvas.build(&root, 400.0, 400.0, &theme);
+    let mut tree_off = ViewTree::new(view_off).expect("tree");
+    tree_off.compute_layout(800.0, 600.0).expect("layout");
+    assert!(
+        tree_off.find_view_by_key("canvas-grid-lines").is_none(),
+        "pasteboard grid lines must not mount when grid_visible is false"
+    );
+}

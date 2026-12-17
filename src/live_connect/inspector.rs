@@ -56,24 +56,41 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
         spacer().into(),
     ];
     if total_overrides > 0 {
+        let noun = if total_overrides == 1 {
+            "active live override"
+        } else {
+            "active live overrides"
+        };
         header_items.push(
-            label(format!("{total_overrides}"))
-                .caption()
-                .color(tc.primary)
-                .weight(FontWeight::SemiBold)
-                .build()
-                .with_style(|s| {
-                    s.padding_vh(Space::Px(1.0), Space::Px(5.0))
-                        .background(tc.primary.with_alpha(0.14))
-                        .corner_radius(Radius::Px(4.0))
-                        .flex_shrink(0.0)
-                }),
+            Tooltip::new(format!("{total_overrides} {noun} across the connected app"))
+                .key("lc-total-overrides-tip")
+                .placement(OverlayAlignment::Bottom)
+                .trigger(
+                    label(format!("{total_overrides}"))
+                        .caption()
+                        .color(tc.primary)
+                        .weight(FontWeight::SemiBold)
+                        .build()
+                        .with_style(|s| {
+                            s.padding_vh(Space::Px(1.0), Space::Px(5.0))
+                                .background(tc.primary.with_alpha(0.14))
+                                .corner_radius(Radius::Px(4.0))
+                                .flex_shrink(0.0)
+                        }),
+                )
+                .build(),
         );
         header_items.push(
-            widgets::button("Reset All")
-                .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Small)
-                .on_click(clone!([state], move || state.clear_all_properties()))
+            Tooltip::new("Clear all live property overrides across the connected app")
+                .key("lc-reset-all-tip")
+                .placement(OverlayAlignment::Bottom)
+                .trigger(
+                    widgets::button("Reset All")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ControlSize::Small)
+                        .on_click(clone!([state], move || state.clear_all_properties()))
+                        .build(),
+                )
                 .build(),
         );
     }
@@ -134,13 +151,16 @@ pub(super) fn build_live_inspector_pane(state: &LiveConnectState) -> View {
                     sections.push(build_leaf_text_section(state, style, &*theme));
                 }
             } else {
+                let unavailable = state.node_style_unavailable.get() == Some(node.id);
+                let msg = if unavailable {
+                    "Live style editing is not available for this node."
+                } else {
+                    "Loading editable styles from target app\u{2026}"
+                };
                 sections.push(build_box_model_section(state, node, tc));
                 sections.push(inspector_card(
                     "Live Styles",
-                    vec![
-                        label("Loading editable styles from target app\u{2026}").caption().tertiary()
-                            .build(),
-                    ],
+                    vec![label(msg).caption().tertiary().wrap().build()],
                     tc,
                 ));
             }
@@ -880,7 +900,7 @@ fn build_leaf_text_section(
         LiveProperty::TextColor,
     ));
 
-    collapsible_card("Leaf Text", open, override_count, rows, tc)
+    collapsible_card("Text", open, override_count, rows, tc)
 }
 
 // =============================================================================

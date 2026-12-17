@@ -23,6 +23,7 @@ use lumina::{
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{FileDialog, FileDialogConfig};
 use lumina_ui::layout::{hstack, label, vstack};
+use lumina_ui::overlay::{Alignment as OverlayAlignment, Tooltip};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::theme::ThemeColors;
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
@@ -249,6 +250,8 @@ pub struct ExportDialogState {
     /// Design lint summary captured at the time of the most recent export (§1.8).
     #[cfg(not(target_arch = "wasm32"))]
     last_lint_summary: Signal<Option<crate::design_lint::ExportLintSummary>>,
+    /// Index of the preview tab most recently copied to clipboard (for inline `"Copied"` feedback).
+    copied_tab: Signal<Option<usize>>,
 }
 
 impl ExportDialogState {
@@ -276,16 +279,30 @@ impl ExportDialogState {
             last_saved_project_file: Signal::new(None),
             #[cfg(not(target_arch = "wasm32"))]
             last_lint_summary: Signal::new(None),
+            copied_tab: Signal::new(None),
         }
     }
 
     /// Opens the dialog, optionally seeding `output_dir` if it is currently blank.
+    #[cfg(test)]
     pub fn open(&self, default_dir: Option<&str>) {
+        self.open_with_save_default(default_dir, true);
+    }
+
+    /// Opens the dialog with an explicit default for co-locating `<slug>.lumina`
+    /// inside an exported crate when the project is unsaved.
+    pub fn open_with_save_default(
+        &self,
+        default_dir: Option<&str>,
+        #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] save_in_crate_default: bool,
+    ) {
         if self.output_dir.get_untracked().trim().is_empty()
             && let Some(dir) = default_dir
         {
             self.output_dir.set(dir);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.save_project_in_crate.set(save_in_crate_default);
         self.open_epoch.set(self.open_epoch.get().wrapping_add(1));
         *self.cached_snapshot.borrow_mut() = None;
         #[cfg(not(target_arch = "wasm32"))]
@@ -293,6 +310,7 @@ impl ExportDialogState {
             *self.cached_preflight.borrow_mut() = None;
         }
         self.code_list.scroll_signal().set(ScrollState::new());
+        self.copied_tab.set(None);
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.last_report.set(None);
@@ -881,9 +899,9 @@ fn build_dialog_from_snapshot(
                             "Export into Existing Directory?",
                             &format!(
                                 "\"{}\" is not empty and does not contain a previous Lumina export.\n\n\
-                                 Existing Cargo.toml, index.html, .gitignore, and src/app.rs will be \
-                                 preserved, while src/ui.rs, src/main.rs, src/slots.rs, exported theme \
-                                 files, and referenced assets may be overwritten. Continue?",
+                                 Existing Cargo.toml, index.html, .gitignore, src/app.rs, and src/slots.rs \
+                                 will be preserved, while src/ui.rs, src/main.rs, exported theme files, \
+                                 and referenced assets may be overwritten. Continue?",
                                 dir.display()
                             ),
                         );
@@ -1163,7 +1181,9 @@ fn build_report_banner(
                 .build(),
         );
     }
-    for change in report.changes.iter().take(2) {
+    let mut ordered: Vec<&ExportChange> = report.changes.iter().collect();
+    ordered.sort_by_key(|c| !c.needs_action());
+    for change in ordered.iter().take(2) {
         let color = if change.needs_action() {
             tc.warning
         } else {
@@ -1288,10 +1308,15 @@ fn build_code_preview(
                 .role(Role::Tab)
                 .label(file.name.clone())
                 .on_click(clone!(
-                    [state.preview_tab => tab, state.code_list => code_list],
+                    [
+                        state.preview_tab => tab,
+                        state.code_list => code_list,
+                        state.copied_tab => copied_tab,
+                    ],
                     move || {
                         if tab.get_untracked() != i {
                             code_list.scroll_signal().set(ScrollState::new());
+                            copied_tab.set(None);
                             tab.set(i);
                         }
                     }
@@ -1308,12 +1333,22 @@ fn build_code_preview(
         .no_shrink();
 
     let source_for_copy = Rc::clone(&active_file.source);
-    let copy_btn = widgets::button("Copy")
-        .variant(widgets::ButtonVariant::Ghost)
-        .size(widgets::ControlSize::Small)
-        .on_click(move || {
-            crate::editor_ui::copy_to_clipboard_quiet(source_for_copy.as_ref());
-        })
+    let copied_here = state.copied_tab.get() == Some(active_tab);
+    let copy_label = if copied_here { "Copied" } else { "Copy" };
+    let copy_tip = format!("Copy {} to clipboard", active_file.name);
+    let copy_btn = Tooltip::new(copy_tip)
+        .key("export-copy-file-tip")
+        .placement(OverlayAlignment::Top)
+        .trigger(
+            widgets::button(copy_label)
+                .variant(widgets::ButtonVariant::Ghost)
+                .size(widgets::ControlSize::Small)
+                .on_click(clone!([state.copied_tab => copied_sig], move || {
+                    crate::editor_ui::copy_to_clipboard_quiet(source_for_copy.as_ref());
+                    copied_sig.set(Some(active_tab));
+                }))
+                .build(),
+        )
         .build();
 
     let tabs_rows: View = if tab_buttons.len() <= 5 {
@@ -1337,9 +1372,39 @@ fn build_code_preview(
             .with_style(|s| s.flex_grow(1.0).min_width(0.0).overflow(Overflow::Hidden))
     };
 
+    let tab_count = files.len();
     let tab_bar = hstack(vec![tabs_rows, lines_lbl, copy_btn])
         .gap(Space::Xs)
         .build()
+        .on_key_down(clone!(
+            [
+                state.preview_tab => tab,
+                state.code_list => code_list,
+                state.copied_tab => copied_tab,
+            ],
+            move |e: &lumina::KeyEvent| {
+                if tab_count <= 1 {
+                    return lumina::EventResult::Propagate;
+                }
+                if let lumina::KeyEvent::Down { key, modifiers } = e
+                    && modifiers.is_empty()
+                {
+                    let cur = tab.get_untracked().min(tab_count - 1);
+                    let next = match key {
+                        lumina::Key::Right => Some((cur + 1) % tab_count),
+                        lumina::Key::Left => Some(if cur == 0 { tab_count - 1 } else { cur - 1 }),
+                        _ => None,
+                    };
+                    if let Some(next_idx) = next {
+                        code_list.scroll_signal().set(ScrollState::new());
+                        copied_tab.set(None);
+                        tab.set(next_idx);
+                        return lumina::EventResult::Consume;
+                    }
+                }
+                lumina::EventResult::Propagate
+            }
+        ))
         .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
     let line_height = theme

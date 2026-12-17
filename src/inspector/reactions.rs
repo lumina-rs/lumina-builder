@@ -62,6 +62,13 @@ pub(super) fn build_event_shortcut_row(
         event: ev.clone(),
         node_id: node_id.map(ToString::to_string),
     };
+    let rec_tip = if is_recording {
+        "Press any key combination to bind, or Esc to cancel"
+    } else if bound.is_some() {
+        "Click to re-record keyboard shortcut for this event"
+    } else {
+        "Record a keyboard shortcut that triggers this event in Preview and exported app"
+    };
     let mut rec_btn = button(&btn_label)
         .variant(btn_variant)
         .build()
@@ -86,6 +93,11 @@ pub(super) fn build_event_shortcut_row(
             EventResult::Propagate
         }));
     }
+    let rec_btn = lumina_ui::overlay::Tooltip::new(rec_tip)
+        .key(format!("inspector-shortcut-record-{slot_key}"))
+        .trigger(rec_btn)
+        .build()
+        .no_shrink();
 
     let mut row_items = vec![
         label("Shortcut").caption().build(),

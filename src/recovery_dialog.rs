@@ -13,6 +13,7 @@ use lumina::{
     Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View, clone,
 };
 use lumina_ui::layout::{columns, hstack, label, vstack};
+use lumina_ui::overlay::{Alignment as OverlayAlignment, Tooltip};
 use lumina_ui::theme::{Space, TextMetrics, TextTier};
 use lumina_ui::theme::{ThemeColors, ThemeContext};
 use lumina_ui::widgets::{self, AlertVariant, alert, dialog_shell, scroll_view};
@@ -204,19 +205,26 @@ fn build_dialog(
             })
     };
 
-    let discard_all_btn = widgets::button("Discard All")
-        .variant(widgets::ButtonVariant::Ghost)
-        .disabled(entries.is_empty())
-        .on_click(clone!(
-            [actions.discard_all => discard_all],
-            move || discard_all()
-        ))
+    let discard_all_btn = Tooltip::new("Permanently delete all unsaved recovery drafts")
+        .key("recovery-discard-all-tip")
+        .placement(OverlayAlignment::Top)
+        .trigger(
+            widgets::button("Discard All")
+                .variant(widgets::ButtonVariant::Danger)
+                .disabled(entries.is_empty())
+                .on_click(clone!(
+                    [actions.discard_all => discard_all],
+                    move || discard_all()
+                ))
+                .build(),
+        )
         .build();
 
     let density = theme.density().scale;
     let dlg_w = 680.0_f32.min(820.0 / density);
     let dlg_h = 460.0_f32.min(580.0 / density);
 
+    let entry_count = entries.len();
     let confirm_disabled = selected_entry.is_none();
     dialog_shell("Recover Unsaved Work", body_view)
         .subtitle(subtitle_text)
@@ -245,6 +253,30 @@ fn build_dialog(
             }
         ))
         .build()
+        .on_key_down(
+            clone!([state.selected => sel], move |e: &lumina::KeyEvent| {
+                if entry_count == 0 {
+                    return lumina::EventResult::Propagate;
+                }
+                if let lumina::KeyEvent::Down { key, modifiers } = e
+                    && modifiers.is_empty()
+                {
+                    let cur = sel.get_untracked().unwrap_or(0);
+                    match key {
+                        lumina::Key::Down => {
+                            sel.set(Some((cur + 1).min(entry_count - 1)));
+                            return lumina::EventResult::Consume;
+                        }
+                        lumina::Key::Up => {
+                            sel.set(Some(cur.saturating_sub(1)));
+                            return lumina::EventResult::Consume;
+                        }
+                        _ => {}
+                    }
+                }
+                lumina::EventResult::Propagate
+            }),
+        )
 }
 
 // =============================================================================
@@ -393,23 +425,29 @@ fn build_details(
         let note_text = {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                "Recovering opens the draft as unsaved changes without overwriting your .lumina file until you Save."
+                "Recovering opens the draft as unsaved changes without overwriting your .lumina file until you Save. Clicking Later keeps drafts available under File \u{2192} Recover Unsaved Work\u{2026}."
             }
             #[cfg(target_arch = "wasm32")]
             {
-                "Recovering restores this browser-saved draft into the workspace."
+                "Recovering restores this browser-saved draft into the workspace. Clicking Later keeps drafts available under File \u{2192} Recover Unsaved Work\u{2026}."
             }
         };
         let note = label(note_text).caption().tertiary().wrap().build();
         children.push(note);
 
-        let discard_one = widgets::button("Discard Draft")
-            .variant(widgets::ButtonVariant::Danger)
-            .size(widgets::ControlSize::Small)
-            .on_click(clone!(
-                [actions.discard_entry => discard, entry => entry_clone],
-                move || discard(entry_clone.clone())
-            ))
+        let discard_one = Tooltip::new("Permanently delete this recovery draft")
+            .key("recovery-discard-one-tip")
+            .placement(OverlayAlignment::Top)
+            .trigger(
+                widgets::button("Discard Draft")
+                    .variant(widgets::ButtonVariant::Danger)
+                    .size(widgets::ControlSize::Small)
+                    .on_click(clone!(
+                        [actions.discard_entry => discard, entry => entry_clone],
+                        move || discard(entry_clone.clone())
+                    ))
+                    .build(),
+            )
             .build();
         children.push(discard_one);
     } else {

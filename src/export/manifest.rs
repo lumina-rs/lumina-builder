@@ -312,10 +312,16 @@ impl ExportChange {
             ExportChange::NodeStateVariantsChanged {
                 enum_name,
                 variants,
-            } => format!(
-                "Node state `{enum_name}` variants updated (Default, {}) in ui.rs.",
-                variants.join(", ")
-            ),
+            } => {
+                if variants.is_empty() {
+                    format!("Node state `{enum_name}` variants updated (Default) in ui.rs.")
+                } else {
+                    format!(
+                        "Node state `{enum_name}` variants updated (Default, {}) in ui.rs.",
+                        variants.join(", ")
+                    )
+                }
+            }
             ExportChange::SlotAdded { name, slot_fn } => format!(
                 "New custom slot `{name}` - add `pub fn {slot_fn}(state: &AppState) -> View` to slots.rs."
             ),

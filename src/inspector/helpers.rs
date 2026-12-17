@@ -460,7 +460,11 @@ pub(super) fn string_list_editor(
 
         let mut row_children = vec![input];
         if can_remove {
-            let remove = close_icon_btn("Remove option", ctx.theme).on_click_event(clone!(
+            let remove = close_icon_btn(
+                format!("Remove {}", new_item_prefix.to_ascii_lowercase()),
+                ctx.theme,
+            )
+            .on_click_event(clone!(
                 [handle, items_owned => snapshot],
                 move |_| {
                     let mut next = snapshot.clone();

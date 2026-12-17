@@ -7,7 +7,8 @@ use lumina::{
     PointerEvent, Position, Radius, Role, Shadow, Space, Style, StyleOverride, View, clone,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
-use lumina_ui::theme::{StyledText, TextTier, Theme, ThemeContext, with_theme};
+use lumina_ui::overlay::Tooltip;
+use lumina_ui::theme::{StyledText, TextTier, Theme, ThemeContext, contrast_ratio, with_theme};
 use lumina_ui::widgets::{
     self, BadgeVariant, ButtonVariant, ControlSize, IconSource, ScrollController, ScrollbarGutter,
     badge, checkbox, chip, icon, interactive_surface, panel, progress_bar, scroll_view,
@@ -50,7 +51,7 @@ impl ThemeViewState {
                                a11y_label: &str,
                                on_toggle: Rc<dyn Fn()>|
          -> View {
-            View::new()
+            let btn = View::new()
                 .key(key)
                 .style(
                     Style::new()
@@ -79,7 +80,12 @@ impl ThemeViewState {
                 )
                 .role(Role::Button)
                 .label(a11y_label)
-                .on_click(move || on_toggle())
+                .on_click(move || on_toggle());
+            Tooltip::new(a11y_label)
+                .key(key)
+                .trigger(btn)
+                .build()
+                .no_shrink()
         };
 
         let left_pane_toggle = pane_toggle_btn(
@@ -140,91 +146,109 @@ impl ThemeViewState {
                 .on_click(clone!([self => st], move || st.set_stage_mode(mode)))
         };
 
-        let chrome_preview_toggle = View::new()
-            .style(
-                Style::new()
-                    .height(28.0)
-                    .center()
-                    .padding_edges(Space::Px(0.0), Space::Md, Space::Px(0.0), Space::Md)
-                    .corner_radius(Radius::Sm)
-                    .background(if preview_chrome_on {
-                        tc.primary
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .border(
-                        1.0,
-                        if preview_chrome_on {
-                            tc.primary
-                        } else {
-                            tc.border
-                        },
-                    )
-                    .cursor(CursorStyle::Pointer)
-                    .flex_shrink(0.0),
-            )
-            .child(
-                label("Preview on Builder")
-                    .caption()
-                    .weight(if preview_chrome_on {
-                        FontWeight::SemiBold
-                    } else {
-                        FontWeight::Normal
-                    })
-                    .color(if preview_chrome_on {
-                        best_ink(tc.primary)
-                    } else {
-                        tc.text_secondary
-                    })
-                    .build(),
-            )
-            .role(Role::Button)
-            .label("Preview theme on builder chrome")
-            .on_click(clone!([self => st], move || st.toggle_chrome_preview()));
-
-        let source_toggle = {
-            let fmt_tag = match doc.format {
-                ThemeFileFormat::Toml => "</> TOML",
-                ThemeFileFormat::Json => "</> JSON",
-            };
+        let chrome_preview_toggle = Tooltip::new(if preview_chrome_on {
+            "Stop previewing this theme on the builder UI"
+        } else {
+            "Temporarily preview this theme on the builder UI (reverts when switching views)"
+        })
+        .trigger(
             View::new()
                 .style(
                     Style::new()
                         .height(28.0)
                         .center()
-                        .padding_edges(Space::Px(0.0), Space::Sm, Space::Px(0.0), Space::Sm)
+                        .padding_edges(Space::Px(0.0), Space::Md, Space::Px(0.0), Space::Md)
                         .corner_radius(Radius::Sm)
-                        .background(if show_source {
-                            tc.selection
+                        .background(if preview_chrome_on {
+                            tc.primary
                         } else {
                             Color::TRANSPARENT
                         })
-                        .border(1.0, tc.border)
+                        .border(
+                            1.0,
+                            if preview_chrome_on {
+                                tc.primary
+                            } else {
+                                tc.border
+                            },
+                        )
                         .cursor(CursorStyle::Pointer)
                         .flex_shrink(0.0),
                 )
                 .child(
-                    label(fmt_tag)
+                    label("Preview on Builder")
                         .caption()
-                        .color(if show_source {
-                            tc.text
+                        .weight(if preview_chrome_on {
+                            FontWeight::SemiBold
+                        } else {
+                            FontWeight::Normal
+                        })
+                        .color(if preview_chrome_on {
+                            best_ink(tc.primary)
                         } else {
                             tc.text_secondary
                         })
                         .build(),
                 )
                 .role(Role::Button)
-                .label("Toggle live theme source")
-                .on_click(clone!(
-                    [self.show_source_drawer => sig, self.source_drawer_maximized => max_sig],
-                    move || {
-                        let next = !sig.get_untracked();
-                        sig.set(next);
-                        if !next {
-                            max_sig.set(false);
+                .label("Preview theme on builder chrome")
+                .on_click(clone!([self => st], move || st.toggle_chrome_preview())),
+        )
+        .build()
+        .no_shrink();
+
+        let source_toggle = {
+            let fmt_tag = match doc.format {
+                ThemeFileFormat::Toml => "</> TOML",
+                ThemeFileFormat::Json => "</> JSON",
+            };
+            Tooltip::new(if show_source {
+                "Hide live theme source drawer"
+            } else {
+                "Show live TOML/JSON theme source drawer"
+            })
+            .trigger(
+                View::new()
+                    .style(
+                        Style::new()
+                            .height(28.0)
+                            .center()
+                            .padding_edges(Space::Px(0.0), Space::Sm, Space::Px(0.0), Space::Sm)
+                            .corner_radius(Radius::Sm)
+                            .background(if show_source {
+                                tc.selection
+                            } else {
+                                Color::TRANSPARENT
+                            })
+                            .border(1.0, tc.border)
+                            .cursor(CursorStyle::Pointer)
+                            .flex_shrink(0.0),
+                    )
+                    .child(
+                        label(fmt_tag)
+                            .caption()
+                            .color(if show_source {
+                                tc.text
+                            } else {
+                                tc.text_secondary
+                            })
+                            .build(),
+                    )
+                    .role(Role::Button)
+                    .label("Toggle live theme source")
+                    .on_click(clone!(
+                        [self.show_source_drawer => sig, self.source_drawer_maximized => max_sig],
+                        move || {
+                            let next = !sig.get_untracked();
+                            sig.set(next);
+                            if !next {
+                                max_sig.set(false);
+                            }
                         }
-                    }
-                ))
+                    )),
+            )
+            .build()
+            .no_shrink()
         };
 
         let bar_items = vec![
@@ -595,23 +619,29 @@ impl ThemeViewState {
                             .background(tc.text_secondary),
                     )
                 };
-                let grab_pill = hstack([grip_bar(), grip_bar()])
-                    .gap(Space::Px(3.0))
-                    .justify(lumina::JustifyContent::Center)
-                    .build()
-                    .with_style(move |s| {
-                        s.size(18.0, 32.0)
-                            .corner_radius(Radius::Px(9.0))
-                            .background(tc.surface_elevated)
-                            .border(1.5, tc.primary)
-                            .box_shadow(vec![Shadow {
-                                offset: [0.0, 2.0],
-                                blur: 6.0,
-                                spread: 0.0,
-                                color: Color::rgba(0, 0, 0, 72),
-                                inset: false,
-                            }])
-                    });
+                let grab_pill = Tooltip::new(
+                    "Drag to wipe between reference and active theme \u{00B7} Double-click to reset to 50%",
+                )
+                .trigger(
+                    hstack([grip_bar(), grip_bar()])
+                        .gap(Space::Px(3.0))
+                        .justify(lumina::JustifyContent::Center)
+                        .build()
+                        .with_style(move |s| {
+                            s.size(18.0, 32.0)
+                                .corner_radius(Radius::Px(9.0))
+                                .background(tc.surface_elevated)
+                                .border(1.5, tc.primary)
+                                .box_shadow(vec![Shadow {
+                                    offset: [0.0, 2.0],
+                                    blur: 6.0,
+                                    spread: 0.0,
+                                    color: Color::rgba(0, 0, 0, 72),
+                                    inset: false,
+                                }])
+                        }),
+                )
+                .build();
 
                 let divider_line = View::new().style(
                     Style::new()
@@ -1306,6 +1336,25 @@ impl ThemeViewState {
             .with_style(move |s| s.width_percent(100.0).background(bg))
         };
 
+        let composite_over = |fg: Color, bg: Color| -> Color {
+            let a = fg.a.clamp(0.0, 1.0);
+            Color::linear(
+                fg.r * a + bg.r * (1.0 - a),
+                fg.g * a + bg.g * (1.0 - a),
+                fg.b * a + bg.b * (1.0 - a),
+                1.0,
+            )
+        };
+        let surface_ratio = format!("{:.1}:1", contrast_ratio(pc.text, pc.surface));
+        let sel_ratio = format!(
+            "{:.1}:1",
+            contrast_ratio(sel_fg, composite_over(sel_bg, pc.surface))
+        );
+        let stripe_ratio = format!(
+            "{:.1}:1",
+            contrast_ratio(pc.text, composite_over(stripe_bg, pc.surface))
+        );
+
         let mini_table = View::new()
             .style(
                 Style::new()
@@ -1327,16 +1376,16 @@ impl ThemeViewState {
                 table_row(
                     "surface",
                     "Card backing",
-                    "14.2:1",
+                    &surface_ratio,
                     Color::TRANSPARENT,
                     pc.text,
                     false,
                 ),
-                table_row("primary", "Selected row", "6.1:1", sel_bg, sel_fg, true),
+                table_row("primary", "Selected row", &sel_ratio, sel_bg, sel_fg, true),
                 table_row(
                     "row_stripe",
                     "Zebra stripe",
-                    "13.8:1",
+                    &stripe_ratio,
                     stripe_bg,
                     pc.text,
                     false,

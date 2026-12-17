@@ -103,7 +103,7 @@ fn build_dialog(
     let small = theme.text_style(TextTier::Caption);
 
     let subtitle_text = if snapshots.is_empty() {
-        "No snapshots yet. Save the project to start a history.".to_string()
+        "Snapshots are recorded automatically each time you save.".to_string()
     } else {
         format!(
             "{} snapshot{} stored alongside this project.",
@@ -181,6 +181,7 @@ fn build_dialog(
     let dlg_w = 640.0_f32.min(820.0 / density);
     let dlg_h = 480.0_f32.min(580.0 / density);
 
+    let snap_count = snapshots.len();
     dialog_shell("Version History", body_view)
         .subtitle(subtitle_text)
         .size(dlg_w, dlg_h)
@@ -218,6 +219,30 @@ fn build_dialog(
             }
         ))
         .build()
+        .on_key_down(
+            clone!([state.selected => sel], move |e: &lumina::KeyEvent| {
+                if snap_count == 0 {
+                    return lumina::EventResult::Propagate;
+                }
+                if let lumina::KeyEvent::Down { key, modifiers } = e
+                    && modifiers.is_empty()
+                {
+                    let cur = sel.get_untracked().unwrap_or(0);
+                    match key {
+                        lumina::Key::Down => {
+                            sel.set(Some((cur + 1).min(snap_count - 1)));
+                            return lumina::EventResult::Consume;
+                        }
+                        lumina::Key::Up => {
+                            sel.set(Some(cur.saturating_sub(1)));
+                            return lumina::EventResult::Consume;
+                        }
+                        _ => {}
+                    }
+                }
+                lumina::EventResult::Propagate
+            }),
+        )
 }
 
 // =============================================================================

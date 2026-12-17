@@ -456,33 +456,42 @@ pub(super) fn build_screen_inspector(
         "Landscape"
     };
     let mut artboard_actions = vec![
-        widgets::button(format!("Flip \u{21C4} {orient_label}"))
-            .key("inspector-flip-orientation")
-            .variant(widgets::ButtonVariant::Secondary)
-            .build()
-            .flex_fill()
-            .on_click_event(clone!([doc, inspector.on_fit_canvas => on_fit], move |_| {
-                doc.update_project(move |proj| {
-                    if proj.artboards.is_empty() {
-                        if let Some(s) = proj.screens.get_mut(screen_idx) {
-                            std::mem::swap(&mut s.width, &mut s.height);
+        lumina_ui::overlay::Tooltip::new(format!(
+            "Swap artboard width and height to {orient_label} ({})",
+            crate::shortcuts::flip_artboard_orientation().display()
+        ))
+        .key("inspector-flip-orientation")
+        .trigger(
+            widgets::button(format!("Flip \u{21C4} {orient_label}"))
+                .key("inspector-flip-orientation")
+                .variant(widgets::ButtonVariant::Secondary)
+                .build()
+                .fill_width()
+                .on_click_event(clone!([doc, inspector.on_fit_canvas => on_fit], move |_| {
+                    doc.update_project(move |proj| {
+                        if proj.artboards.is_empty() {
+                            if let Some(s) = proj.screens.get_mut(screen_idx) {
+                                std::mem::swap(&mut s.width, &mut s.height);
+                            }
+                        } else {
+                            if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                                a.flip_orientation();
+                            }
+                            if active_ab_idx == 0
+                                && let Some(s) = proj.screens.get_mut(screen_idx)
+                            {
+                                std::mem::swap(&mut s.width, &mut s.height);
+                            }
                         }
-                    } else {
-                        if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
-                            a.flip_orientation();
-                        }
-                        if active_ab_idx == 0
-                            && let Some(s) = proj.screens.get_mut(screen_idx)
-                        {
-                            std::mem::swap(&mut s.width, &mut s.height);
-                        }
+                    });
+                    if let Some(fit) = &on_fit {
+                        fit();
                     }
-                });
-                if let Some(fit) = &on_fit {
-                    fit();
-                }
-                EventResult::Consume
-            })),
+                    EventResult::Consume
+                })),
+        )
+        .build()
+        .flex_fill(),
     ];
     if let Some(on_fit_content) = inspector.on_fit_content.clone() {
         artboard_actions.push(
@@ -908,6 +917,8 @@ pub(super) fn build_multi_selection_inspector(
         .map(|(ty, n)| {
             if n == 1 {
                 format!("1 {ty}")
+            } else if ty.ends_with('s') {
+                format!("{n} {ty}")
             } else {
                 format!("{n} {ty}s")
             }
