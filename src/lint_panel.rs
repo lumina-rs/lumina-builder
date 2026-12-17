@@ -31,6 +31,9 @@ use crate::undo::UndoStack;
 /// Callback executed when the user clicks "Show me" on a lint issue.
 pub type RevealLintTarget = Rc<dyn Fn(&LintTarget)>;
 
+/// Memoized live lint evaluation keyed by `(project_version, active_screen, layout_bounds_revision)`.
+type CachedLintReport = Rc<RefCell<Option<((u64, usize, u64), LintReport)>>>;
+
 /// Reactive state for the collapsible Design Lint bottom drawer.
 #[derive(Clone)]
 pub struct LintPanelState {
@@ -66,7 +69,7 @@ pub struct LintPanelState {
     on_open_audit_report: Option<Rc<dyn Fn()>>,
     /// Memoized live lint report keyed by `(project_version, active_screen, layout_bounds_revision)`
     /// so toolbar and drawer rebuilds share one evaluation without cloning `Project`.
-    cached_report: Rc<RefCell<Option<((u64, usize, u64), LintReport)>>>,
+    cached_report: CachedLintReport,
 }
 
 impl LintPanelState {

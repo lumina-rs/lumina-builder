@@ -10,7 +10,7 @@ use lumina::{
     ColorScheme, Dimension, DragData, EventResult, Overflow, Signal, Style, StyleOverride, View,
     clone,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use lumina::{Rect, ViewTree};
 use lumina_ui::theme::Theme;
 use lumina_ui::widgets::drop_zone;
@@ -802,7 +802,7 @@ pub(super) fn render_screen_with_theme_at_class(
 
 /// Measures logical-pixel layout bounds for every visible widget on `screen_idx`
 /// without initializing a window or GPU surface (used by headless CLI audits §4.4).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) fn measure_screen_bounds_headless(
     project: &Project,
     screen_idx: usize,

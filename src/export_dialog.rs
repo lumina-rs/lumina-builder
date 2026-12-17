@@ -610,6 +610,9 @@ fn build_dialog_from_snapshot(
                 Rc::clone(&on_open_lint),
             ));
 
+            #[cfg(target_arch = "wasm32")]
+            let _ = generated;
+
             // File plan pills + preflight re-export diff (desktop)
             #[cfg(not(target_arch = "wasm32"))]
             {

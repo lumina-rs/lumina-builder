@@ -31,7 +31,7 @@ mod tests;
 mod viewport;
 mod widgets;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) use render::measure_screen_bounds_headless;
 pub use render::render_screen_backdrop;
 pub(crate) use render::render_screen_with_theme;
