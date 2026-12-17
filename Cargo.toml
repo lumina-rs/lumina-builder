@@ -51,7 +51,7 @@ web-time = "1.1"
 # Platform directories for preferences
 dirs = "6"
 # Native build & distribution pipeline
-cargo-ship = { package = "cargo-ship-cli", version = "0.1", path = "../cargo-ship" }
+cargo-ship = { package = "cargo-ship-cli", version = "0.1", path = "../cargo-ship", default-features = false }
 # Wire protocol types and WebSocket client for Live Connect (§5)
 lumina-devtools = { version = "0.1", path = "../lumina-devtools", default-features = false }
 tungstenite = "0.28"
