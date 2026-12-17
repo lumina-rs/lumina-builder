@@ -77,7 +77,8 @@ impl BuilderTheme {
     pub const BUILTINS: &'static [(&'static str, &'static str)] = &[
         ("frosted", "Frosted"),
         ("obsidian", "Obsidian"),
-        ("glass", "Glass"),
+        ("glass_light", "Glass Light"),
+        ("glass_dark", "Glass Dark"),
         ("default", "Default"),
         ("ember", "Ember"),
         ("solstice", "Solstice"),

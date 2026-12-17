@@ -2400,7 +2400,8 @@ fn theme_constructor(app_theme: &AppTheme) -> &'static str {
     match app_theme {
         AppTheme::Frosted => "FrostedTheme::new()",
         AppTheme::Obsidian => "ObsidianTheme::new()",
-        AppTheme::Glass => "GlassTheme::new()",
+        AppTheme::GlassLight => "GlassTheme::light()",
+        AppTheme::GlassDark => "GlassTheme::dark()",
         AppTheme::Default => "lumina_ui::theme::DefaultTheme::new()",
         AppTheme::Ember => "lumina_ui::theme::EmberTheme::new()",
         AppTheme::Solstice => "lumina_ui::theme::SolsticeTheme::new()",
@@ -2667,7 +2668,8 @@ fn app_theme_bg_hex(theme: &AppTheme) -> &'static str {
     match theme {
         AppTheme::Frosted | AppTheme::Custom => "#f5f5f7",
         AppTheme::Obsidian => "#1a1a1a",
-        AppTheme::Glass => "#0e0e13",
+        AppTheme::GlassLight => "#eceff4",
+        AppTheme::GlassDark => "#0e0e13",
         AppTheme::Default => "#fafafa",
         AppTheme::Ember => "#1a1614",
         AppTheme::Solstice => "#0c0e1a",

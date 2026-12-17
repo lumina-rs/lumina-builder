@@ -2825,6 +2825,22 @@ mod tests {
                 "builtin adaptive main.rs must be rustfmt-clean"
             );
         }
+
+        // Glass Light automatically pairs with Glass Dark in adaptive mode.
+        let mut glass_project = minimal_project();
+        glass_project.appearance_mode = AppearanceMode::Adaptive;
+        glass_project.app_theme = AppTheme::GlassLight;
+        glass_project.dark_app_theme = None;
+
+        let glass_gen = generate(&glass_project).expect("adaptive Glass export succeeds");
+        assert!(
+            glass_gen
+                .main_rs
+                .contains("let light = GlassTheme::light();")
+        );
+        assert!(glass_gen.main_rs.contains("let dark = GlassTheme::dark();"));
+        assert!(glass_gen.index_html.contains("background: #eceff4;"));
+        assert!(glass_gen.index_html.contains("background: #0e0e13;"));
     }
 
     #[test]

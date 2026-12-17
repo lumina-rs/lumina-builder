@@ -28,7 +28,8 @@ pub fn app_theme_to_base_name(theme: &AppTheme) -> &'static str {
     match theme {
         AppTheme::Frosted | AppTheme::Custom => "frosted",
         AppTheme::Obsidian => "obsidian",
-        AppTheme::Glass => "glass",
+        AppTheme::GlassLight => "glass_light",
+        AppTheme::GlassDark => "glass_dark",
         AppTheme::Default => "default",
         AppTheme::Ember => "ember",
         AppTheme::Solstice => "solstice",
@@ -50,7 +51,8 @@ pub fn base_name_to_app_theme(slug: &str) -> Option<AppTheme> {
     match slug {
         "frosted" => Some(AppTheme::Frosted),
         "obsidian" => Some(AppTheme::Obsidian),
-        "glass" => Some(AppTheme::Glass),
+        "glass_light" | "glass" => Some(AppTheme::GlassLight),
+        "glass_dark" => Some(AppTheme::GlassDark),
         "default" => Some(AppTheme::Default),
         "ember" => Some(AppTheme::Ember),
         "solstice" => Some(AppTheme::Solstice),
@@ -160,14 +162,15 @@ pub enum ThemeLayer {
 /// Maps a light built-in base slug to its natural dark companion slug.
 pub fn companion_dark_base(slug: &str) -> &'static str {
     match slug {
+        "glass_light" | "glass" => "glass_dark",
         "win11_light" | "win11" => "win11_dark",
         "breeze_light" | "breeze" => "breeze_dark",
         "high_contrast" | "high_contrast_light" => "high_contrast_dark",
-        "obsidian" | "glass" | "ember" | "solstice" | "win11_dark" | "breeze_dark"
+        "obsidian" | "glass_dark" | "ember" | "solstice" | "win11_dark" | "breeze_dark"
         | "high_contrast_dark" => {
             // Already dark; preserve canonical slug or fall back to obsidian.
             match slug {
-                "glass" => "glass",
+                "glass_dark" => "glass_dark",
                 "ember" => "ember",
                 "solstice" => "solstice",
                 "win11_dark" => "win11_dark",
@@ -183,11 +186,13 @@ pub fn companion_dark_base(slug: &str) -> &'static str {
 /// Maps a dark built-in base slug to its natural light companion slug.
 pub fn companion_light_base(slug: &str) -> &'static str {
     match slug {
+        "glass_dark" => "glass_light",
         "win11_dark" => "win11_light",
         "breeze_dark" => "breeze_light",
         "high_contrast_dark" => "high_contrast",
-        "frosted" | "default" | "aqua" | "aqua_graphite" | "vista" | "vista_graphite"
-        | "win11_light" | "breeze_light" | "high_contrast" => match slug {
+        "frosted" | "glass" | "glass_light" | "default" | "aqua" | "aqua_graphite" | "vista"
+        | "vista_graphite" | "win11_light" | "breeze_light" | "high_contrast" => match slug {
+            "glass" | "glass_light" => "glass_light",
             "default" => "default",
             "aqua" => "aqua",
             "aqua_graphite" => "aqua_graphite",
@@ -2753,5 +2758,58 @@ mod tests {
             after_sel_cfg.button.primary_background.unwrap().luminance() > 0.65,
             "fixing Primary accent must not clobber Breeze's light tinted button face"
         );
+    }
+
+    /// Every built-in theme published by `lumina-ui` must map 1:1 with
+    /// `AppTheme::ALL`, `BuilderTheme::BUILTINS`, and `base_name_to_app_theme`
+    /// with distinct display labels so adding a theme upstream cannot silently
+    /// fall back to `"Frosted"` in the Theme Studio list.
+    #[test]
+    fn builtin_theme_tables_stay_in_lockstep_with_lumina_ui() {
+        use std::collections::HashSet;
+
+        use crate::preferences::BuilderTheme;
+
+        let app_slugs: Vec<&str> = AppTheme::ALL.iter().map(app_theme_to_base_name).collect();
+        assert_eq!(
+            app_slugs, BUILTIN_THEME_NAMES,
+            "AppTheme::ALL must match lumina_ui::BUILTIN_THEME_NAMES in order"
+        );
+
+        let builder_pairs: Vec<(&str, &str)> = BuilderTheme::BUILTINS.to_vec();
+        let expected_pairs: Vec<(&str, &str)> = AppTheme::ALL
+            .iter()
+            .map(|t| (app_theme_to_base_name(t), t.name()))
+            .collect();
+        assert_eq!(
+            builder_pairs, expected_pairs,
+            "BuilderTheme::BUILTINS must match AppTheme::ALL"
+        );
+
+        let mut seen_names = HashSet::new();
+        for &slug in BUILTIN_THEME_NAMES {
+            let app_theme = base_name_to_app_theme(slug)
+                .unwrap_or_else(|| panic!("base_name_to_app_theme missing {slug}"));
+            assert_eq!(app_theme_to_base_name(&app_theme), slug);
+            assert!(
+                seen_names.insert(builtin_display_name(slug)),
+                "duplicate display name for {slug}: {}",
+                builtin_display_name(slug)
+            );
+        }
+
+        // Bare `"glass"` defaults to light, and Glass Light / Dark pair with each other.
+        assert_eq!(base_name_to_app_theme("glass"), Some(AppTheme::GlassLight));
+        assert_eq!(
+            AppTheme::GlassLight.default_dark_companion(),
+            AppTheme::GlassDark
+        );
+        assert_eq!(
+            AppTheme::GlassDark.default_light_companion(),
+            AppTheme::GlassLight
+        );
+        assert_eq!(companion_dark_base("glass_light"), "glass_dark");
+        assert_eq!(companion_dark_base("glass"), "glass_dark");
+        assert_eq!(companion_light_base("glass_dark"), "glass_light");
     }
 }

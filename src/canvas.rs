@@ -94,7 +94,8 @@ pub(crate) fn resolve_app_theme(app_theme: &AppTheme) -> Rc<dyn Theme> {
     match app_theme {
         AppTheme::Frosted | AppTheme::Custom => Rc::new(lumina_ui::theme::FrostedTheme::new()),
         AppTheme::Obsidian => Rc::new(lumina_ui::theme::ObsidianTheme::new()),
-        AppTheme::Glass => Rc::new(lumina_ui::theme::GlassTheme::new()),
+        AppTheme::GlassLight => Rc::new(lumina_ui::theme::GlassTheme::light()),
+        AppTheme::GlassDark => Rc::new(lumina_ui::theme::GlassTheme::dark()),
         AppTheme::Default => Rc::new(lumina_ui::theme::DefaultTheme::new()),
         AppTheme::Ember => Rc::new(lumina_ui::theme::EmberTheme::new()),
         AppTheme::Solstice => Rc::new(lumina_ui::theme::SolsticeTheme::new()),

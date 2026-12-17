@@ -28,8 +28,10 @@ pub enum AppTheme {
     Frosted,
     /// Obsidian — dark mode with vibrancy and depth.
     Obsidian,
-    /// Glass — dark mode with backdrop-blurred glass surfaces.
-    Glass,
+    /// Glass Light — light mode with measured backdrop-blurred glass surfaces.
+    GlassLight,
+    /// Glass Dark — dark mode with measured backdrop-blurred glass surfaces.
+    GlassDark,
     /// Default — clean, neutral light baseline theme.
     Default,
     /// Ember — warm dark mode with tonal depth and amber accent.
@@ -219,7 +221,8 @@ impl AppTheme {
     pub const ALL: &'static [AppTheme] = &[
         AppTheme::Frosted,
         AppTheme::Obsidian,
-        AppTheme::Glass,
+        AppTheme::GlassLight,
+        AppTheme::GlassDark,
         AppTheme::Default,
         AppTheme::Ember,
         AppTheme::Solstice,
@@ -240,7 +243,8 @@ impl AppTheme {
         match self {
             Self::Frosted => "Frosted",
             Self::Obsidian => "Obsidian",
-            Self::Glass => "Glass",
+            Self::GlassLight => "Glass Light",
+            Self::GlassDark => "Glass Dark",
             Self::Default => "Default",
             Self::Ember => "Ember",
             Self::Solstice => "Solstice",
@@ -270,13 +274,14 @@ impl AppTheme {
     pub const fn color_scheme(&self) -> lumina::ColorScheme {
         match self {
             Self::Obsidian
-            | Self::Glass
+            | Self::GlassDark
             | Self::Ember
             | Self::Solstice
             | Self::Win11Dark
             | Self::BreezeDark
             | Self::HighContrastDark => lumina::ColorScheme::Dark,
             Self::Frosted
+            | Self::GlassLight
             | Self::Default
             | Self::Aqua
             | Self::AquaGraphite
@@ -307,11 +312,12 @@ impl AppTheme {
     /// Natural dark-mode built-in companion for this theme.
     pub fn default_dark_companion(&self) -> Self {
         match self {
+            Self::GlassLight => Self::GlassDark,
             Self::Win11Light => Self::Win11Dark,
             Self::BreezeLight => Self::BreezeDark,
             Self::HighContrast => Self::HighContrastDark,
             Self::Obsidian
-            | Self::Glass
+            | Self::GlassDark
             | Self::Ember
             | Self::Solstice
             | Self::Win11Dark
@@ -324,10 +330,12 @@ impl AppTheme {
     /// Natural light-mode built-in companion for this theme.
     pub fn default_light_companion(&self) -> Self {
         match self {
+            Self::GlassDark => Self::GlassLight,
             Self::Win11Dark => Self::Win11Light,
             Self::BreezeDark => Self::BreezeLight,
             Self::HighContrastDark => Self::HighContrast,
             Self::Frosted
+            | Self::GlassLight
             | Self::Default
             | Self::Aqua
             | Self::AquaGraphite

@@ -3317,7 +3317,7 @@ fn default_pasteboard_darkens_in_linear_space_without_crushing_dark_themes() {
     use crate::preferences::CanvasBackground;
     use lumina_ui::theme::{FrostedTheme, GlassTheme, Theme};
 
-    let glass_bg = GlassTheme::new().colors().background;
+    let glass_bg = GlassTheme::dark().colors().background;
     let glass_pb = resolve_pasteboard_color(glass_bg, &CanvasBackground::ThemeDefault);
     let [r, g, b, a] = glass_pb.to_rgba8();
     assert_eq!(a, 255);
