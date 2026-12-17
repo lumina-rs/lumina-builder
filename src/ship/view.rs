@@ -54,8 +54,9 @@ use crate::assets::{
 use crate::edit;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::export::{
-    append_missing_handler_stubs, crate_slug, ensure_required_lumina_ui_features,
-    generate_with_assets, needs_overwrite_confirmation, repair_broken_sibling_paths, write_to_dir,
+    crate_slug, ensure_required_lumina_ui_features, generate_with_assets,
+    needs_overwrite_confirmation, repair_broken_sibling_paths, sync_app_rs_scaffolding,
+    write_to_dir,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ship::config::{
@@ -2077,17 +2078,39 @@ impl DistributeViewState {
                 added.join(", ")
             ));
         }
-        // Append stub functions for any newly added events missing from a
-        // preserved `src/app.rs` so incremental re-shipping compiles cleanly
-        // without overwriting user handler code.
-        if let Ok(added) = append_missing_handler_stubs(&dir, &generated)
-            && !added.is_empty()
+        // Sync missing handlers, untouched stub signatures, and repeater
+        // collection scaffolds in a preserved `src/app.rs` so incremental
+        // re-shipping compiles cleanly without overwriting user code.
+        if let Ok(sync) = sync_app_rs_scaffolding(&dir, &generated)
+            && !sync.is_empty()
         {
-            let count = added.len();
-            self.toasts.info(format!(
-                "Added {count} new handler stub{} to src/app.rs",
-                if count == 1 { "" } else { "s" }
-            ));
+            let mut parts = Vec::new();
+            if !sync.added_handlers.is_empty() {
+                let n = sync.added_handlers.len();
+                parts.push(format!(
+                    "added {n} handler stub{}",
+                    if n == 1 { "" } else { "s" }
+                ));
+            }
+            if !sync.updated_handler_stubs.is_empty() {
+                let n = sync.updated_handler_stubs.len();
+                parts.push(format!(
+                    "updated {n} stub signature{}",
+                    if n == 1 { "" } else { "s" }
+                ));
+            }
+            if !sync.synced_repeaters.is_empty() {
+                parts.push(format!(
+                    "synced repeater{}",
+                    if sync.synced_repeaters.len() == 1 {
+                        ""
+                    } else {
+                        "s"
+                    }
+                ));
+            }
+            self.toasts
+                .info(format!("Updated src/app.rs ({})", parts.join(", ")));
         }
         let dir_str = dir.to_string_lossy().into_owned();
         self.export_dir.set(&dir_str);

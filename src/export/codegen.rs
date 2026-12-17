@@ -33,7 +33,8 @@ use crate::description::{
 use super::ExportError;
 use super::expr::Expr;
 use super::idents::{
-    HandlerIdent, HandlerParam, IdentMap, NodeStateIdent, crate_slug, item_arg_capture_names,
+    HandlerIdent, HandlerParam, IdentMap, NodeStateIdent, RepeaterCollectionScaffold, crate_slug,
+    item_arg_capture_names,
 };
 use super::tree::{
     ExportAssetEntry, LoweredTree, Lowerer, UiField, ValidatedField, ValidatedInputKind,
@@ -48,6 +49,7 @@ pub(super) struct RenderedFiles {
     pub(super) ui_rs: String,
     pub(super) app_rs: String,
     pub(super) handler_stubs: Vec<(String, String)>,
+    pub(super) repeater_scaffolds: Vec<RepeaterCollectionScaffold>,
     pub(super) slots_rs: Option<String>,
     pub(super) main_rs: String,
     pub(super) theme_file: Option<(String, String)>,
@@ -145,6 +147,7 @@ pub(super) fn render(
             .iter()
             .map(|h| (h.fn_name.clone(), format_handler_stub(h)))
             .collect(),
+        repeater_scaffolds: idents.repeater_scaffolds().to_vec(),
         slots_rs: slots_rs_src,
         main_rs: main_rs(project, &resolved.shortcuts, has_slots),
         theme_file,
@@ -206,23 +209,6 @@ impl OverlayPlan {
 
     pub(super) fn is_empty(&self) -> bool {
         self.overlays.is_empty()
-    }
-}
-
-fn collect_visible_nav_targets(node: &WidgetNode, out: &mut HashSet<String>) {
-    if node.hidden {
-        return;
-    }
-    for action in node.events.values() {
-        if let EventAction::NavigateTo { screen, .. } = action {
-            out.insert(screen.clone());
-        }
-    }
-    for child in &node.children {
-        collect_visible_nav_targets(child, out);
-    }
-    for variant in node.states.values() {
-        collect_visible_nav_targets(variant, out);
     }
 }
 
@@ -322,18 +308,19 @@ struct ResolvedShortcut {
 
 /// Transition lowering plan for a project.
 ///
-/// Unambiguous non-default `(from_screen, to_screen)` pairs lower cleanly into
-/// `NavigationStack::transition_for(...)` so widget closures stay terse
-/// (`nav.push(Screen::Target)`). Pairs where two visible widgets on the same
-/// screen navigate to the same target with *different* transitions go in
-/// `colliding_pairs` and emit per-call `*_with_transition` calls instead.
+/// Unambiguous non-default `(from_screen, to_screen)` pairs between routed
+/// screens lower cleanly into `NavigationStack::transition_for(...)` so widget
+/// closures stay terse (`nav.push(Screen::Target)`). Pairs where multiple
+/// bindings on the same screen disagree, or where the source is a non-route
+/// screen (shell or pure overlay) with no `Screen` variant, go in
+/// `per_call_pairs` and emit per-call `*_with_transition` calls instead.
 pub(super) struct TransitionPlan {
     pub(super) default: NavTransitionKind,
     /// `(source_variant, target_variant) -> transition` for `.transition_for`.
     pub(super) pair_overrides: Vec<(String, String, NavTransitionKind)>,
     /// `(source_screen_name, target_screen_name)` pairs that must emit per-call
-    /// `*_with_transition` because multiple bindings on the same pair disagree.
-    pub(super) colliding_pairs: HashSet<(String, String)>,
+    /// `*_with_transition` calls.
+    pub(super) per_call_pairs: HashSet<(String, String)>,
 }
 
 impl TransitionPlan {
@@ -349,31 +336,48 @@ impl TransitionPlan {
         }
 
         let mut pair_overrides = Vec::new();
-        let mut colliding_pairs = HashSet::new();
+        let mut per_call_pairs = HashSet::new();
+        let mut non_route_sources: Vec<(String, String, String, Vec<NavTransitionKind>)> =
+            Vec::new();
+
         for ((from, to), kinds) in by_pair {
             let Some(&first) = kinds.first() else {
                 continue;
             };
-            let all_same = kinds.iter().all(|&k| k == first);
-            if !all_same {
-                colliding_pairs.insert((from, to));
-            } else if first != project.default_transition
-                && let (Some(from_var), Some(to_var)) =
-                    (idents.route_variant(&from), idents.route_variant(&to))
-            {
-                pair_overrides.push((from_var.to_string(), to_var.to_string(), first));
+            let Some(to_var) = idents.route_variant(&to) else {
+                continue;
+            };
+            if let Some(from_var) = idents.route_variant(&from) {
+                let all_same = kinds.iter().all(|&k| k == first);
+                if !all_same {
+                    per_call_pairs.insert((from, to));
+                } else if first != project.default_transition {
+                    pair_overrides.push((from_var.to_string(), to_var.to_string(), first));
+                }
+            } else {
+                non_route_sources.push((from, to, to_var.to_string(), kinds));
+            }
+        }
+
+        for (from, to, to_var, kinds) in non_route_sources {
+            let needs_per_call = kinds.iter().any(|&k| k != project.default_transition)
+                || pair_overrides.iter().any(|(_, ov_to, ov_kind)| {
+                    *ov_to == to_var && kinds.iter().any(|&k| k != *ov_kind)
+                });
+            if needs_per_call {
+                per_call_pairs.insert((from, to));
             }
         }
 
         Self {
             default: project.default_transition,
             pair_overrides,
-            colliding_pairs,
+            per_call_pairs,
         }
     }
 
-    pub(super) fn is_colliding(&self, from: &str, to: &str) -> bool {
-        self.colliding_pairs
+    pub(super) fn uses_per_call(&self, from: &str, to: &str) -> bool {
+        self.per_call_pairs
             .contains(&(from.to_string(), to.to_string()))
     }
 }
@@ -508,23 +512,13 @@ fn resolve_screens(
         });
     }
 
-    let mut nav_targets: HashSet<String> = HashSet::new();
-    for screen in &project.screens {
-        collect_visible_nav_targets(&screen.root, &mut nav_targets);
-    }
-    let start_name = project.start_screen().map(|s| s.name.as_str());
-
     let mut screens = Vec::with_capacity(project.screens.len());
     for (screen_idx, (screen, ident)) in project.screens.iter().zip(idents.screens()).enumerate() {
-        let is_route = !screen.is_shell
-            && (!screen.is_overlay()
-                || start_name == Some(screen.name.as_str())
-                || nav_targets.contains(&screen.name));
         screens.push(ResolvedScreen {
             name: screen.name.clone(),
             variant: ident.variant.clone(),
             view_fn: ident.view_fn.clone(),
-            is_route,
+            is_route: ident.is_route,
             is_shell: screen.is_shell,
             use_shell: screen.use_shell,
             body: lowerer.screen(screen_idx, screen, &overlay_plan)?,
@@ -723,7 +717,7 @@ pub(super) fn lower_event(
                     event_name: event_name.to_string(),
                     target_screen: screen.clone(),
                 })?;
-            let call = if transitions.is_colliding(source_screen, screen) {
+            let call = if transitions.uses_per_call(source_screen, screen) {
                 let effective = transition.unwrap_or(transitions.default);
                 let method = match mode {
                     NavMode::Push => "push_with_transition",
@@ -3069,6 +3063,89 @@ mod tests {
             files
                 .ui_rs
                 .contains("nav.replace_top_with_transition(Screen::Detail, NavTransition::Fade)")
+        );
+    }
+
+    #[test]
+    fn non_route_shell_and_overlay_transitions_emit_per_call_overrides() {
+        let mut proj = Project::new("ShellApp");
+        let mut shell = Screen::new("App Shell");
+        shell.is_shell = true;
+        shell.root.children.push(button_node(
+            "Tasks",
+            "on_click",
+            EventAction::navigate_to_configured(
+                "Tasks",
+                NavMode::Reset,
+                Some(NavTransitionKind::Fade),
+            ),
+        ));
+        shell.root.children.push(button_node(
+            "Home Default",
+            "on_click",
+            EventAction::navigate_to_configured("Dashboard", NavMode::Reset, None),
+        ));
+
+        let mut tasks = Screen::new("Tasks");
+        tasks.root.children.push(button_node(
+            "Back",
+            "on_click",
+            EventAction::navigate_to_configured(
+                "Dashboard",
+                NavMode::Reset,
+                Some(NavTransitionKind::Fade),
+            ),
+        ));
+
+        let mut modal = Screen::new_overlay("Quick Modal", ScreenPresentation::modal());
+        modal.root.children.push(button_node(
+            "Go Tasks",
+            "on_click",
+            EventAction::navigate_to_configured(
+                "Tasks",
+                NavMode::Push,
+                Some(NavTransitionKind::Fade),
+            ),
+        ));
+
+        proj.screens = vec![Screen::start("Dashboard"), tasks, modal, shell];
+        let idents = IdentMap::build(&proj);
+        assert_eq!(idents.route_variant("App Shell"), None);
+        assert_eq!(idents.route_variant("Quick Modal"), None);
+        assert_eq!(idents.route_variant("Dashboard"), Some("Dashboard"));
+
+        let files = render(
+            &proj,
+            &idents,
+            &crate::custom_widgets::CustomWidgetRegistry::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            None,
+        )
+        .unwrap();
+
+        assert!(!files.ui_rs.contains("Screen::AppShell"));
+        assert!(!files.ui_rs.contains("Screen::QuickModal"));
+        assert!(
+            files
+                .ui_rs
+                .contains("(Screen::Tasks, Screen::Dashboard) => NavTransition::Fade,")
+        );
+        assert!(
+            files
+                .ui_rs
+                .contains("nav.set_root_with_transition(Screen::Tasks, NavTransition::Fade)")
+        );
+        // Shell's default SlidePush to Dashboard conflicts with `(Tasks, Dashboard) => Fade`,
+        // so it must emit an explicit per-call override too.
+        assert!(
+            files.ui_rs.contains(
+                "nav.set_root_with_transition(Screen::Dashboard, NavTransition::SlidePush)"
+            )
+        );
+        assert!(
+            files
+                .ui_rs
+                .contains("nav.push_with_transition(Screen::Tasks, NavTransition::Fade)")
         );
     }
 

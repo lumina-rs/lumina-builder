@@ -808,13 +808,366 @@ fn rust_source_defines_fn(source: &str, fn_name: &str) -> bool {
     false
 }
 
+/// Summary of non-destructive scaffolding updates applied to a preserved
+/// `src/app.rs` before Distribute compiles it.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AppRsSyncReport {
+    /// Newly appended event handler stubs.
+    pub added_handlers: Vec<String>,
+    /// Existing untouched `// TODO:` stubs whose parameter list was updated.
+    pub updated_handler_stubs: Vec<String>,
+    /// Repeater collections added or upgraded from legacy `Vec<T>` to `Signal<Vec<T>>`.
+    pub synced_repeaters: Vec<String>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl AppRsSyncReport {
+    /// Returns `true` when no edits were needed.
+    pub fn is_empty(&self) -> bool {
+        self.added_handlers.is_empty()
+            && self.updated_handler_stubs.is_empty()
+            && self.synced_repeaters.is_empty()
+    }
+}
+
+/// Returns `true` when non-comment Rust code references `.<ident>` (used to
+/// avoid upgrading a legacy `Vec<T>` repeater field that user code already
+/// accesses directly).
+#[cfg(not(target_arch = "wasm32"))]
+fn rust_source_references_dot_field(source: &str, field: &str) -> bool {
+    let needle = format!(".{field}");
+    for raw_line in source.lines() {
+        let code = raw_line.split("//").next().unwrap_or("");
+        let mut rest = code;
+        while let Some(idx) = rest.find(&needle) {
+            let after = &rest[idx + needle.len()..];
+            let next_is_ident = after
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !next_is_ident {
+                return true;
+            }
+            rest = after;
+        }
+    }
+    false
+}
+
+/// Returns `true` when `source` already declares `struct <name>` outside comments.
+#[cfg(not(target_arch = "wasm32"))]
+fn rust_source_defines_struct(source: &str, struct_name: &str) -> bool {
+    let needle = format!("struct {struct_name}");
+    for raw_line in source.lines() {
+        let code = raw_line.split("//").next().unwrap_or("");
+        let mut rest = code;
+        while let Some(idx) = rest.find(&needle) {
+            let before_ok = idx == 0
+                || !rest[..idx]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            let after = &rest[idx + needle.len()..];
+            let next_is_ident = after
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            if before_ok && !next_is_ident {
+                return true;
+            }
+            rest = after;
+        }
+    }
+    false
+}
+
+/// Finds the line range `[open_idx, close_idx]` (inclusive) of a top-level
+/// brace-delimited block whose opening line matches `predicate`.
+#[cfg(not(target_arch = "wasm32"))]
+fn find_brace_block(lines: &[String], predicate: impl Fn(&str) -> bool) -> Option<(usize, usize)> {
+    let open_idx = lines.iter().position(|line| {
+        let code = line.split("//").next().unwrap_or("");
+        predicate(code) && code.contains('{')
+    })?;
+    let mut depth = 0isize;
+    for (idx, line) in lines.iter().enumerate().skip(open_idx) {
+        let code = line.split("//").next().unwrap_or("");
+        for ch in code.chars() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((open_idx, idx));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// Ensures `src/app.rs` imports `lumina::Signal` (or `lumina_ui::prelude::*`
+/// when repeater item structs need widget state types).
+#[cfg(not(target_arch = "wasm32"))]
+fn ensure_app_rs_import(source: &mut String, needs_prelude: bool) {
+    let eol = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    if needs_prelude {
+        if source.contains("use lumina_ui::prelude::*;") {
+            return;
+        }
+        let target = format!("use lumina_ui::NavPath;{eol}");
+        if let Some(pos) = source.find(&target) {
+            let insert_at = pos + target.len();
+            source.insert_str(insert_at, &format!("use lumina_ui::prelude::*;{eol}"));
+            return;
+        }
+    } else {
+        if source.contains("use lumina::Signal;") || source.contains("use lumina_ui::prelude::*;") {
+            return;
+        }
+        let target = format!("use lumina_ui::NavPath;{eol}");
+        if let Some(pos) = source.find(&target) {
+            source.insert_str(pos, &format!("use lumina::Signal;{eol}"));
+            return;
+        }
+    }
+
+    let import_line = if needs_prelude {
+        format!("use lumina_ui::prelude::*;{eol}")
+    } else {
+        format!("use lumina::Signal;{eol}")
+    };
+    if let Some(pos) = source.find("use ") {
+        source.insert_str(pos, &import_line);
+    } else {
+        source.insert_str(0, &import_line);
+    }
+}
+
+/// If `source` defines `fn_name` as an untouched `// TODO:` scaffold whose
+/// signature no longer matches `new_stub`, updates only its signature line.
+#[cfg(not(target_arch = "wasm32"))]
+fn update_untouched_handler_stub(source: &str, fn_name: &str, new_stub: &str) -> Option<String> {
+    let new_sig = new_stub
+        .lines()
+        .find(|line| line.trim_start().starts_with(&format!("pub fn {fn_name}(")))?
+        .trim();
+    let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_string).collect();
+    let prefix = format!("pub fn {fn_name}(");
+    let open_idx = lines.iter().position(|line| {
+        let trimmed = line.trim();
+        trimmed.starts_with(&prefix) && trimmed.ends_with('{')
+    })?;
+    let mut close_idx = None;
+    for (idx, line) in lines.iter().enumerate().skip(open_idx + 1) {
+        let trimmed = line.trim();
+        if trimmed == "}" {
+            close_idx = Some(idx);
+            break;
+        }
+        if !trimmed.is_empty() && !trimmed.starts_with("// TODO:") {
+            return None;
+        }
+    }
+    close_idx?;
+    let (body, eol) = split_line_eol(&lines[open_idx]);
+    if body.trim() == new_sig {
+        return None;
+    }
+    let indent_len = body.len() - body.trim_start().len();
+    let indent = &body[..indent_len];
+    lines[open_idx] = format!("{indent}{new_sig}{eol}");
+    Some(lines.concat())
+}
+
+/// Surgically adds a missing repeater collection or upgrades an untouched
+/// legacy `Vec<Item>` repeater scaffold to `Signal<Vec<Item>>` in `source`.
+#[cfg(not(target_arch = "wasm32"))]
+fn sync_repeater_collection(source: &mut String, rep: &idents::RepeaterCollectionScaffold) -> bool {
+    let derives_partial_eq = !rep.fields.iter().any(|f| {
+        f.ty.starts_with("Signal<") || f.ty == "TextFieldState" || f.ty == "NumberInputState"
+    });
+    let needs_prelude = rep
+        .fields
+        .iter()
+        .any(|f| f.ty == "TextFieldState" || f.ty == "NumberInputState");
+    let eol = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+
+    let legacy_field = format!("pub {}: Vec<{}>,", rep.field_name, rep.struct_name);
+    let reactive_field = format!("pub {}: Signal<Vec<{}>>,", rep.field_name, rep.struct_name);
+    let legacy_init = format!("{}: Vec::new(),", rep.field_name);
+    let reactive_init = format!("{}: Signal::new(Vec::new()),", rep.field_name);
+
+    // 1. Upgrade untouched legacy `Vec<Item>` scaffold from older exports.
+    if source.contains(&legacy_field)
+        && source.contains(&legacy_init)
+        && !rust_source_references_dot_field(source, &rep.field_name)
+    {
+        *source = source.replacen(&legacy_field, &reactive_field, 1);
+        *source = source.replacen(&legacy_init, &reactive_init, 1);
+        if derives_partial_eq {
+            let old_derive = format!("#[derive(Clone)]{eol}pub struct {} {{", rep.struct_name);
+            let new_derive = format!(
+                "#[derive(Clone, PartialEq)]{eol}pub struct {} {{",
+                rep.struct_name
+            );
+            if source.contains(&old_derive) {
+                *source = source.replacen(&old_derive, &new_derive, 1);
+            }
+        }
+        ensure_app_rs_import(source, needs_prelude);
+        return true;
+    }
+
+    // 2. Insert a newly added repeater collection when absent from `AppState`.
+    let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_string).collect();
+    let Some((app_start, app_end)) = find_brace_block(&lines, |code| {
+        code.trim_start().starts_with("pub struct AppState")
+    }) else {
+        return false;
+    };
+    let field_prefix = format!("{}:", rep.field_name);
+    let pub_field_prefix = format!("pub {}:", rep.field_name);
+    let already_has_field = lines[app_start + 1..app_end].iter().any(|line| {
+        let trimmed = line.split("//").next().unwrap_or("").trim();
+        trimmed.starts_with(&pub_field_prefix) || trimmed.starts_with(&field_prefix)
+    });
+    if already_has_field {
+        return false;
+    }
+
+    let Some((impl_start, impl_end)) = find_brace_block(&lines, |code| {
+        code.trim_start().starts_with("impl AppState")
+    }) else {
+        return false;
+    };
+    let Some((self_rel_start, self_rel_end)) =
+        find_brace_block(&lines[impl_start..=impl_end], |code| {
+            code.trim_start().starts_with("Self")
+        })
+    else {
+        return false;
+    };
+    let self_end = impl_start + self_rel_end;
+    let _ = self_rel_start;
+
+    // Insert the field initializer into `AppState::new`'s `Self { ... }` first
+    // (higher line index so earlier indices stay valid).
+    lines.insert(self_end, format!("            {reactive_init}{eol}"));
+
+    // Insert the field into `pub struct AppState { ... }` before the user-fields
+    // comment (if present) or closing brace.
+    let field_insert_at = lines[app_start + 1..app_end]
+        .iter()
+        .position(|line| line.trim_start().starts_with("// Your fields go below"))
+        .map_or(app_end, |rel| app_start + 1 + rel);
+    lines.insert(
+        field_insert_at,
+        format!(
+            "    /// Reactive collection backing the `{}` repeater.{eol}    {reactive_field}{eol}",
+            rep.field_name
+        ),
+    );
+
+    // Insert the item struct right above `pub struct AppState` (above its docs/derives).
+    if !rust_source_defines_struct(source, &rep.struct_name) {
+        let mut struct_insert_at = app_start;
+        while struct_insert_at > 0 {
+            let trimmed = lines[struct_insert_at - 1].trim_start();
+            if trimmed.starts_with("///") || trimmed.starts_with("#[") {
+                struct_insert_at -= 1;
+            } else {
+                break;
+            }
+        }
+        let mut item_src = String::new();
+        item_src.push_str(&format!(
+            "/// One item in `AppState::{}`.{eol}",
+            rep.field_name
+        ));
+        if derives_partial_eq {
+            item_src.push_str(&format!("#[derive(Clone, PartialEq)]{eol}"));
+        } else {
+            item_src.push_str(&format!("#[derive(Clone)]{eol}"));
+        }
+        item_src.push_str(&format!("pub struct {} {{{eol}", rep.struct_name));
+        for f in &rep.fields {
+            item_src.push_str(&format!("    pub {}: {},{eol}", f.name, f.ty));
+        }
+        item_src.push_str(&format!("}}{eol}{eol}"));
+        lines.insert(struct_insert_at, item_src);
+    }
+
+    *source = lines.concat();
+    ensure_app_rs_import(source, needs_prelude);
+    true
+}
+
+/// Non-destructively brings a preserved `src/app.rs` in sync with the latest
+/// exported `src/ui.rs` before Distribute compiles it:
+///
+/// - upgrades untouched legacy `Vec<Item>` repeater scaffolds to
+///   `Signal<Vec<Item>>` and inserts newly added repeater collections;
+/// - updates untouched `// TODO:` handler stubs whose parameter list changed
+///   (e.g. when a repeater item argument was added);
+/// - appends stub definitions for any newly added event handlers.
+///
+/// Every user-implemented handler body and custom `AppState` field is left
+/// untouched.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sync_app_rs_scaffolding(
+    dir: &Path,
+    generated: &GeneratedProject,
+) -> std::io::Result<AppRsSyncReport> {
+    let app_path = dir.join("src/app.rs");
+    if !app_path.is_file() {
+        return Ok(AppRsSyncReport::default());
+    }
+    let mut existing = std::fs::read_to_string(&app_path)?;
+    let mut report = AppRsSyncReport::default();
+
+    for rep in &generated.repeater_scaffolds {
+        if sync_repeater_collection(&mut existing, rep) {
+            report.synced_repeaters.push(rep.field_name.clone());
+        }
+    }
+
+    for (fn_name, stub) in &generated.handler_stubs {
+        if !rust_source_defines_fn(&existing, fn_name) {
+            if !existing.ends_with('\n') {
+                existing.push('\n');
+            }
+            existing.push('\n');
+            existing.push_str(stub);
+            report.added_handlers.push(fn_name.clone());
+        } else if let Some(updated) = update_untouched_handler_stub(&existing, fn_name, stub) {
+            existing = updated;
+            report.updated_handler_stubs.push(fn_name.clone());
+        }
+    }
+
+    if !report.is_empty() {
+        std::fs::write(&app_path, existing)?;
+    }
+    Ok(report)
+}
+
 /// Appends stub definitions to an existing user-owned `src/app.rs` for any
 /// generated handler functions that are not yet declared there.
 ///
 /// Leaves all existing user code untouched and returns the names of the newly
-/// appended functions. Used by Distribute right before `cargo-ship` builds so
-/// adding new widgets/screens in the Builder and re-shipping into an existing
-/// export directory compiles cleanly without overwriting `src/app.rs`.
+/// appended functions.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn append_missing_handler_stubs(
     dir: &Path,
@@ -999,8 +1352,11 @@ pub struct GeneratedProject {
     /// `src/app.rs` — write only if absent (user-owned).
     pub app_rs: String,
     /// Per-handler `(fn_name, stub_source)` pairs matching `app_rs`, used to
-    /// append missing stubs when shipping over an existing `src/app.rs`.
+    /// append or sync untouched stubs when shipping over an existing `src/app.rs`.
     pub handler_stubs: Vec<(String, String)>,
+    /// Repeater collections inferred for `AppState`, used to add new collections
+    /// or upgrade untouched legacy `Vec<T>` scaffolds when shipping.
+    pub(crate) repeater_scaffolds: Vec<idents::RepeaterCollectionScaffold>,
     /// `src/slots.rs` — user-owned custom widget slot stubs (§1.12); write only if absent.
     pub slots_rs: Option<String>,
     /// `src/main.rs` — regenerated glue.
@@ -1203,6 +1559,7 @@ pub fn generate_with_custom_widgets(
         ui_rs: files.ui_rs,
         app_rs: files.app_rs,
         handler_stubs: files.handler_stubs,
+        repeater_scaffolds: files.repeater_scaffolds,
         slots_rs: files.slots_rs,
         main_rs: files.main_rs,
         theme_file: files.theme_file,
@@ -2134,6 +2491,136 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn sync_app_rs_scaffolding_upgrades_repeaters_and_untouched_stubs_safely() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumina-builder-sync-app-rs-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+
+        // Build a project matching the Taskflow shape: a repeater with an item-arg
+        // handler (`toggle_task`), plus a second repeater (`notes`) and a user-edited
+        // handler (`custom_action`).
+        let mut project = crate::workspace::sample_project();
+        let mut note_row = node(Widget::Label {
+            text: "Note".to_string(),
+        });
+        note_row
+            .bindings
+            .insert("text".to_string(), "note.body".to_string());
+        let mut notes_list = parent(node(Widget::VStack { gap: Some(4.0) }), vec![note_row]);
+        notes_list.repeater = Some(crate::description::RepeaterBinding {
+            collection: "state.notes".to_string(),
+            item_var: "note".to_string(),
+            key: None,
+            sample_count: 1,
+            sample_data: Some(vec![serde_json::json!({ "body": "Hello" })]),
+        });
+        project.screens[0].root.children.push(notes_list);
+
+        let generated = generate(&project).unwrap();
+        write_to_dir(&dir, &generated).unwrap();
+
+        // Replace `src/app.rs` with a legacy pre-Signal scaffold (like an older
+        // Taskflow export) that also has one user-implemented handler body.
+        let legacy_app = "\
+use lumina_ui::NavPath;
+
+use crate::ui::{Screen, UiState};
+
+/// One item in `AppState::tasks`.
+#[derive(Clone)]
+pub struct TaskItem {
+    pub assignee: String,
+    pub done: bool,
+    pub id: String,
+    pub status: String,
+    pub tag: String,
+    pub title: String,
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub nav: NavPath<Screen>,
+    pub ui: UiState,
+    /// Collection backing the `tasks` repeater.
+    pub tasks: Vec<TaskItem>,
+    // Your fields go below (use `Signal<T>` for reactive state); re-export
+    // never touches them.
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        Self {
+            nav: NavPath::new(Screen::Dashboard),
+            ui: UiState::new(),
+            tasks: Vec::new(),
+        }
+    }
+}
+
+/// Handles the `toggle_task` event.
+pub fn toggle_task(_state: &AppState) {
+    // TODO: handle toggle_task
+}
+
+/// Handles the `create_task` event.
+pub fn create_task(_state: &AppState) {
+    let _user_kept = 99;
+}
+";
+        let app_path = dir.join("src/app.rs");
+        std::fs::write(&app_path, legacy_app).unwrap();
+
+        let report = sync_app_rs_scaffolding(&dir, &generated).unwrap();
+        assert_eq!(
+            report.synced_repeaters,
+            vec!["notes".to_string(), "tasks".to_string()]
+        );
+        assert_eq!(
+            report.updated_handler_stubs,
+            vec!["toggle_task".to_string()]
+        );
+        assert!(!report.added_handlers.is_empty());
+
+        let synced = std::fs::read_to_string(&app_path).unwrap();
+        assert!(synced.contains("use lumina::Signal;"));
+        assert!(synced.contains("#[derive(Clone, PartialEq)]\npub struct TaskItem {"));
+        assert!(synced.contains("pub tasks: Signal<Vec<TaskItem>>,"));
+        assert!(synced.contains("tasks: Signal::new(Vec::new()),"));
+        assert!(synced.contains("pub struct NoteItem {"));
+        assert!(synced.contains("pub notes: Signal<Vec<NoteItem>>,"));
+        assert!(synced.contains("notes: Signal::new(Vec::new()),"));
+        assert!(synced.contains("pub fn toggle_task(_state: &AppState, _id: String) {"));
+        assert!(
+            synced.contains("let _user_kept = 99;"),
+            "user-implemented handler body must stay untouched"
+        );
+
+        // Idempotent on second call.
+        assert!(
+            sync_app_rs_scaffolding(&dir, &generated)
+                .unwrap()
+                .is_empty()
+        );
+
+        // User code referencing `state.tasks` directly must NOT be silently rewritten.
+        let user_vec_app =
+            legacy_app.replace("let _user_kept = 99;", "let _count = _state.tasks.len();");
+        std::fs::write(&app_path, &user_vec_app).unwrap();
+        let _ = sync_app_rs_scaffolding(&dir, &generated).unwrap();
+        let after_user_vec = std::fs::read_to_string(&app_path).unwrap();
+        assert!(
+            after_user_vec.contains("pub tasks: Vec<TaskItem>,"),
+            "must not rewrite a Vec field that user code accesses directly"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn enable_lumina_ui_feature_handles_common_cargo_toml_forms() {
         // 1. Default exported inline table without features, preserving comments.
         let basic = "[package]\nname = \"taskflow\"\nversion = \"0.1.0\"\n\n[dependencies]\n# keep me\nlumina = { package = \"lumina-engine\", path = \"../../workspace/lumina\" }\nlumina-ui = { path = \"../../workspace/lumina-ui\" } # local checkout\n";
@@ -2313,7 +2800,14 @@ mod tests {
         // unmodified `path = "../lumina"` and `path = "../lumina-ui"` entries
         // in the emitted Cargo.toml resolve identically to a real export.
         #[cfg(unix)]
-        for sibling in ["lumina", "lumina-ui", "fontdf", "lumina-devtools"] {
+        for sibling in [
+            "lumina",
+            "lumina-ui",
+            "fontdf",
+            "lumina-devtools",
+            "android-text-input",
+            "seatd-client",
+        ] {
             let src = workspace_parent.join(sibling);
             if src.exists() {
                 std::os::unix::fs::symlink(&src, stage.join(sibling)).unwrap();
@@ -2421,7 +2915,10 @@ mod tests {
         );
         let upgraded_cargo = std::fs::read_to_string(&cargo_path).unwrap();
         assert!(upgraded_cargo.contains("# user comment preserved on re-export"));
-        assert!(upgraded_cargo.contains("features = [\"serde\"]"));
+        assert_eq!(
+            inspect_lumina_ui_dep(&upgraded_cargo, "serde"),
+            Some(("lumina-ui".to_string(), true))
+        );
 
         let custom_recheck = Command::new("cargo")
             .arg("check")
@@ -2453,7 +2950,14 @@ mod tests {
         std::fs::create_dir_all(&stage).unwrap();
 
         #[cfg(unix)]
-        for sibling in ["lumina", "lumina-ui", "fontdf", "lumina-devtools"] {
+        for sibling in [
+            "lumina",
+            "lumina-ui",
+            "fontdf",
+            "lumina-devtools",
+            "android-text-input",
+            "seatd-client",
+        ] {
             let src = workspace_parent.join(sibling);
             if src.exists() {
                 std::os::unix::fs::symlink(&src, stage.join(sibling)).unwrap();

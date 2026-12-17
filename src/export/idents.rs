@@ -52,6 +52,9 @@ pub struct ScreenIdent {
     pub view_fn: String,
     /// Whether this is the start screen.
     pub is_start: bool,
+    /// Whether this screen is emitted as a `Screen` enum variant (false for
+    /// shared layout shells and pure overlay screens).
+    pub is_route: bool,
 }
 
 /// One item-identity parameter passed to a repeater-scoped event handler (§1.13).
@@ -169,6 +172,12 @@ impl IdentMap {
         project: &Project,
         custom_widgets: &CustomWidgetRegistry,
     ) -> Self {
+        let mut nav_targets: HashSet<String> = HashSet::new();
+        for screen in &project.screens {
+            collect_visible_nav_targets(&screen.root, &mut nav_targets);
+        }
+        let start_name = project.start_screen().map(|s| s.name.as_str());
+
         let mut variant_dedup = Deduper::new();
         let mut view_fn_dedup = Deduper::new();
         let mut screens = Vec::with_capacity(project.screens.len());
@@ -177,12 +186,17 @@ impl IdentMap {
         for screen in &project.screens {
             let variant = variant_dedup.unique(&sanitize_variant(&screen.name, "Screen"));
             let view_fn = view_fn_dedup.unique(&format!("{}_view", to_snake(&variant)));
+            let is_route = !screen.is_shell
+                && (!screen.is_overlay()
+                    || start_name == Some(screen.name.as_str())
+                    || nav_targets.contains(&screen.name));
             route_by_name.insert(screen.name.clone(), screens.len());
             screens.push(ScreenIdent {
                 name: screen.name.clone(),
                 variant,
                 view_fn,
                 is_start: screen.is_start,
+                is_route,
             });
         }
 
@@ -380,12 +394,15 @@ impl IdentMap {
         &self.handlers
     }
 
-    /// The `Screen` variant for a screen name, or `None` if no such screen
-    /// exists (a broken navigation reference).
+    /// The `Screen` variant for a routed screen name, or `None` if no such
+    /// screen exists or the screen is not a route (e.g. a layout shell or pure
+    /// overlay screen that has no variant on `enum Screen`).
     pub fn route_variant(&self, screen_name: &str) -> Option<&str> {
-        self.route_by_name
-            .get(screen_name)
-            .map(|&i| self.screens[i].variant.as_str())
+        self.route_by_name.get(screen_name).and_then(|&i| {
+            self.screens[i]
+                .is_route
+                .then_some(self.screens[i].variant.as_str())
+        })
     }
 
     /// The handler function name for an event name. Present for every named
@@ -417,6 +434,24 @@ impl IdentMap {
             .iter()
             .find(|s| s.is_start)
             .or_else(|| self.screens.first())
+    }
+}
+
+/// Collects every screen name targeted by a visible `NavigateTo` action.
+fn collect_visible_nav_targets(node: &WidgetNode, out: &mut HashSet<String>) {
+    if node.hidden {
+        return;
+    }
+    for action in node.events.values() {
+        if let EventAction::NavigateTo { screen, .. } = action {
+            out.insert(screen.clone());
+        }
+    }
+    for child in &node.children {
+        collect_visible_nav_targets(child, out);
+    }
+    for variant in node.states.values() {
+        collect_visible_nav_targets(variant, out);
     }
 }
 
