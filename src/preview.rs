@@ -1858,7 +1858,6 @@ impl PreviewState {
             host_style = host_style.pointer_events_none();
         }
 
-        let surface_bg = app_theme.colors().surface;
         let border_col = app_theme.colors().border;
 
         let reduced_motion = self.simulation.get_untracked().reduced_motion;
@@ -1867,6 +1866,9 @@ impl PreviewState {
             let Some(screen) = proj.screens.get(ov.screen_idx) else {
                 continue;
             };
+            let root_owns_surface = widget_render::node_supplies_own_surface(&screen.root);
+            let root_owns_drawer_surface =
+                widget_render::node_supplies_full_height_surface(&screen.root);
             let body =
                 self.render_interactive_node(&screen.root, true, proj, app_theme, app_scheme);
             let ov_id = ov.id;
@@ -1910,20 +1912,23 @@ impl PreviewState {
                         let mh = max_height
                             .map(|h| h.min(artboard_h))
                             .unwrap_or_else(|| (artboard_h - 48.0).max(80.0));
+                        let mut card_style = Style::new()
+                            .column()
+                            .width(mw)
+                            .max_width(artboard_w)
+                            .max_height(mh)
+                            .pointer_events(true);
+                        if !root_owns_surface {
+                            card_style = widget_render::apply_overlay_surface(
+                                card_style,
+                                app_theme,
+                                Some(12.0),
+                            )
+                            .overflow(Overflow::Hidden);
+                        }
                         let card = View::new()
                             .key(format!("preview-ov-card-{ov_id}"))
-                            .style(
-                                Style::new()
-                                    .column()
-                                    .width(mw)
-                                    .max_width(artboard_w)
-                                    .max_height(mh)
-                                    .background(surface_bg)
-                                    .corner_radius(Radius::Px(12.0))
-                                    .border(1.0, border_col)
-                                    .overflow(Overflow::Hidden)
-                                    .pointer_events(true),
-                            )
+                            .style(card_style)
                             .child(body);
                         (
                             Style::new()
@@ -1977,23 +1982,25 @@ impl PreviewState {
                                 )
                                 .child(body),
                         );
-                        let sheet_style = Style::new()
-                            .absolute()
-                            .left(0.0)
-                            .bottom(0.0)
-                            .width_percent(100.0)
-                            .height(sheet_h)
-                            .column()
-                            .background(surface_bg)
-                            .corner_radii([
-                                Radius::Px(14.0),
-                                Radius::Px(14.0),
-                                Radius::None,
-                                Radius::None,
-                            ])
-                            .border(1.0, border_col)
-                            .overflow(Overflow::Hidden)
-                            .pointer_events(true);
+                        let sheet_style = widget_render::apply_overlay_surface(
+                            Style::new()
+                                .absolute()
+                                .left(0.0)
+                                .bottom(0.0)
+                                .width_percent(100.0)
+                                .height(sheet_h)
+                                .column()
+                                .corner_radii([
+                                    Radius::Px(14.0),
+                                    Radius::Px(14.0),
+                                    Radius::None,
+                                    Radius::None,
+                                ])
+                                .overflow(Overflow::Hidden)
+                                .pointer_events(true),
+                            app_theme,
+                            None,
+                        );
 
                         let sheet = View::new()
                             .key(format!("preview-ov-card-{ov_id}"))
@@ -2087,10 +2094,11 @@ impl PreviewState {
                         };
                         style = style
                             .column()
-                            .background(surface_bg)
-                            .border(1.0, border_col)
                             .overflow(Overflow::Hidden)
                             .pointer_events(true);
+                        if !root_owns_drawer_surface {
+                            style = widget_render::apply_overlay_surface(style, app_theme, None);
+                        }
 
                         let drawer = View::new()
                             .key(format!("preview-ov-card-{ov_id}"))
@@ -4793,5 +4801,119 @@ mod tests {
             artboard_bg(&single_preview),
             SolsticeTheme::new().colors().background
         );
+    }
+
+    #[test]
+    fn preview_glass_light_and_dark_overlays_blur_without_double_stacking() {
+        use lumina::ViewTree;
+
+        use crate::description::{AppTheme, AppearanceMode, DrawerEdgeKind, ScreenPresentation};
+
+        for app_theme in [AppTheme::GlassLight, AppTheme::GlassDark] {
+            let mut proj = crate::workspace::sample_project();
+            proj.appearance_mode = AppearanceMode::Single;
+            proj.app_theme = app_theme.clone();
+
+            let bare_modal = Screen {
+                name: "BareModal".to_string(),
+                root: WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(
+                    WidgetNode::new(Widget::Label {
+                        text: "Bare body".to_string(),
+                    }),
+                ),
+                presentation: ScreenPresentation::modal(),
+                ..Screen::new("BareModal")
+            };
+            let filter_sheet = Screen::new_overlay("FilterSheet", ScreenPresentation::sheet());
+            let nav_drawer = Screen::new_overlay(
+                "NavDrawer",
+                ScreenPresentation::drawer(DrawerEdgeKind::Leading, 260.0),
+            );
+            let new_task_root_key = format!("pv-{}", proj.screens[3].root.id.0);
+            let drawer_root_key = format!("pv-{}", nav_drawer.root.id.0);
+            proj.screens.extend([bare_modal, filter_sheet, nav_drawer]);
+
+            let preview = PreviewState::new(Signal::new(proj));
+            preview.open_at(Some(0));
+
+            let has_blur = |tree: &ViewTree, key: &str| -> bool {
+                let id = tree
+                    .find_view_by_key(key)
+                    .unwrap_or_else(|| panic!("{app_theme:?}: missing view {key}"));
+                tree.get_style(id)
+                    .and_then(|s| s.inline_material.as_deref())
+                    .is_some_and(|m| m.quad().backdrop_blur_enabled != 0)
+            };
+
+            // 1. Panel-rooted modal (TaskFlow's New Task): card wrapper stays
+            //    surface-free while the root Panel owns the single glass blur.
+            preview.fire_action(&EventAction::present_overlay("New Task"));
+            let mut tree = ViewTree::new(preview.build()).expect("new task modal tree");
+            tree.compute_layout(1280.0, 900.0).expect("new task layout");
+            let card_style = tree
+                .get_style(tree.find_view_by_key("preview-ov-card-1").expect("card 1"))
+                .expect("card 1 style");
+            assert!(
+                card_style.background.a == 0.0 && card_style.inline_material.is_none(),
+                "{app_theme:?}: Panel-rooted modal wrapper must not double-wrap with a second surface"
+            );
+            assert!(
+                has_blur(&tree, &new_task_root_key),
+                "{app_theme:?}: New Task modal root Panel must carry backdrop blur"
+            );
+            preview.fire_action(&EventAction::dismiss_overlay());
+
+            // 2. Bare VStack-rooted modal: fallback chrome applies GlassTheme's
+            //    dialog material with backdrop blur over transparent fill.
+            preview.fire_action(&EventAction::present_overlay("BareModal"));
+            let mut tree = ViewTree::new(preview.build()).expect("bare modal tree");
+            tree.compute_layout(1280.0, 900.0)
+                .expect("bare modal layout");
+            let bare_style = tree
+                .get_style(tree.find_view_by_key("preview-ov-card-2").expect("card 2"))
+                .expect("card 2 style");
+            assert_eq!(
+                bare_style.background,
+                Color::TRANSPARENT,
+                "{app_theme:?}: glass fallback modal must clear background so blur shows through"
+            );
+            assert!(
+                has_blur(&tree, "preview-ov-card-2"),
+                "{app_theme:?}: bare modal fallback surface must carry backdrop blur"
+            );
+            preview.fire_action(&EventAction::dismiss_overlay());
+
+            // 3. Sheet overlay: outer sheet chrome carries backdrop blur behind
+            //    both the grabber bar and the VStack body.
+            preview.fire_action(&EventAction::present_overlay("FilterSheet"));
+            let mut tree = ViewTree::new(preview.build()).expect("sheet tree");
+            tree.compute_layout(1280.0, 900.0).expect("sheet layout");
+            let sheet_style = tree
+                .get_style(tree.find_view_by_key("preview-ov-card-3").expect("card 3"))
+                .expect("card 3 style");
+            assert_eq!(sheet_style.background, Color::TRANSPARENT);
+            assert!(
+                has_blur(&tree, "preview-ov-card-3"),
+                "{app_theme:?}: sheet overlay surface must carry backdrop blur"
+            );
+            preview.fire_action(&EventAction::dismiss_overlay());
+
+            // 4. Full-height Panel drawer: outer wrapper skips duplicate surface
+            //    while the root Panel provides the blurred glass.
+            preview.fire_action(&EventAction::present_overlay("NavDrawer"));
+            let mut tree = ViewTree::new(preview.build()).expect("drawer tree");
+            tree.compute_layout(1280.0, 900.0).expect("drawer layout");
+            let drawer_style = tree
+                .get_style(tree.find_view_by_key("preview-ov-card-4").expect("card 4"))
+                .expect("card 4 style");
+            assert!(
+                drawer_style.background.a == 0.0 && drawer_style.inline_material.is_none(),
+                "{app_theme:?}: full-height Panel drawer wrapper must not stack glass-on-glass"
+            );
+            assert!(
+                has_blur(&tree, &drawer_root_key),
+                "{app_theme:?}: drawer root Panel must carry backdrop blur"
+            );
+        }
     }
 }

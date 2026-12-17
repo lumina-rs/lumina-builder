@@ -1110,6 +1110,16 @@ impl Screen {
                     ..Default::default()
                 })
                 .with_children(vec![header, body]),
+            ScreenPresentation::Drawer { .. } | ScreenPresentation::Fullscreen => {
+                WidgetNode::new(Widget::Panel { glass: None })
+                    .with_style(NodeStyle {
+                        width: Some(Dimension::Percent(100.0)),
+                        height: Some(Dimension::Percent(100.0)),
+                        padding: Some(Edges::Uniform(16.0)),
+                        ..Default::default()
+                    })
+                    .with_children(vec![header, body])
+            }
             _ => WidgetNode::new(Widget::Panel { glass: None })
                 .with_style(NodeStyle {
                     width: Some(Dimension::Percent(100.0)),

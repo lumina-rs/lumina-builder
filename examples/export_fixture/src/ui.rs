@@ -587,8 +587,8 @@ fn nav_drawer_view(state: &AppState) -> View {
         ])
         .with_style(|mut s| {
             s.width = Dimension::Percent(100.0);
+            s.height = Dimension::Percent(100.0);
             s = s.padding(Space::Lg);
-            s = s.corner_radius(Radius::Xl);
             s
         })
 }

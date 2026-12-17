@@ -1564,21 +1564,16 @@ fn settings_screen() -> WidgetNode {
 }
 
 fn new_task_overlay_screen() -> WidgetNode {
-    WidgetNode::new(Widget::VStack { gap: Some(14.0) })
-        .with_name("New Task Modal")
+    let form = WidgetNode::new(Widget::VStack { gap: Some(14.0) })
+        .with_name("New Task Form")
         .with_style(NodeStyle {
             width: Some(Dimension::Percent(100.0)),
-            padding: Some(Edges::Uniform(20.0)),
             ..Default::default()
         })
         .with_responsive(
             ResponsiveSizeClass::Compact,
             ResponsiveOverride {
                 gap: Some(12.0),
-                style: NodeStyle {
-                    padding: Some(Edges::Uniform(16.0)),
-                    ..Default::default()
-                },
                 ..Default::default()
             },
         )
@@ -1814,7 +1809,27 @@ fn new_task_overlay_screen() -> WidgetNode {
                     })
                     .with_event("on_click", "create_task"),
                 ),
+        );
+
+    WidgetNode::new(Widget::Panel { glass: None })
+        .with_name("New Task Modal")
+        .with_style(NodeStyle {
+            width: Some(Dimension::Percent(100.0)),
+            padding: Some(Edges::Uniform(20.0)),
+            corner_radius: Some(12.0),
+            ..Default::default()
+        })
+        .with_responsive(
+            ResponsiveSizeClass::Compact,
+            ResponsiveOverride {
+                style: NodeStyle {
+                    padding: Some(Edges::Uniform(16.0)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
         )
+        .with_child(form)
 }
 
 /// Shared responsive application shell (§1.1):

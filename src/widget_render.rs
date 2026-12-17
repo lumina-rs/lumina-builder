@@ -18,14 +18,14 @@ use lumina::{
 };
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
-use lumina_ui::theme::{Space, StyledText, TextMetrics, TextTier, Theme};
+use lumina_ui::theme::{ShadowLevel, Space, StyledText, TextMetrics, TextTier, Theme};
 use lumina_ui::widgets::{self, ButtonVariant as UiButtonVariant, Hsv, MenuEntry, menu, menu_item};
 
 use crate::assets::{AssetStore, ImageAssetStatus, ImageBoxSizing};
 use crate::custom_widgets::CustomWidgetRegistry;
 use crate::description::{
     BadgeVariant, ButtonVariant, ColorValue, FontWeight as DescFontWeight, ImageFit, NodeStyle,
-    Widget,
+    Widget, WidgetNode,
 };
 use crate::tokens::ResolvedTokens;
 
@@ -387,6 +387,81 @@ pub(crate) fn render_toolbar(children: Vec<View>, theme: &dyn Theme) -> View {
 
 pub(crate) fn render_status_bar(children: Vec<View>, theme: &dyn Theme) -> View {
     widgets::status_bar().left(children).theme(theme).build()
+}
+
+/// Returns whether an overlay screen's root node already paints its own
+/// surface (`Panel`, explicit `Material`, or explicit background).
+///
+/// Preview and Design Canvas skip their fallback chrome surface when true so
+/// `Panel`-rooted overlays do not double-frame or stack glass-on-glass.
+pub(crate) fn node_supplies_own_surface(node: &WidgetNode) -> bool {
+    matches!(node.widget, Widget::Panel { .. })
+        || node.style.material.is_some()
+        || node.style.background.is_some()
+}
+
+/// Returns whether an overlay screen's root fills its container height with
+/// its own surface (used for drawers, which always span the full edge).
+pub(crate) fn node_supplies_full_height_surface(node: &WidgetNode) -> bool {
+    node_supplies_own_surface(node)
+        && matches!(
+            node.style.height,
+            Some(Dimension::Percent(p)) if (p - 100.0).abs() < 0.01
+        )
+}
+
+/// Applies the active theme's transient-overlay surface (`theme.dialog()`) to
+/// a fallback modal, sheet, or drawer container in Preview or Design Canvas.
+///
+/// Mirrors `lumina_ui::widgets::Dialog::build`: when the theme supplies a
+/// dialog `Material` (e.g. `GlassTheme`'s `GlassVariant::Menu`), attaches it
+/// over `Color::TRANSPARENT` so backdrop blur renders instead of an unblurred
+/// translucent fallback fill.
+pub(crate) fn apply_overlay_surface(
+    mut style: Style,
+    theme: &dyn Theme,
+    default_radius: Option<f32>,
+) -> Style {
+    let colors = theme.colors();
+    let dialog = theme.dialog();
+    let border_col = dialog.border_color.unwrap_or(colors.border);
+    let shadow_col = if dialog.shadow > 0.0 {
+        theme.shadow_preset(ShadowLevel::Xl).color
+    } else {
+        Color::TRANSPARENT
+    };
+
+    if let Some(mut material) = dialog.material.clone() {
+        if dialog.border_width > 0.0 {
+            material = material.border(dialog.border_width, border_col);
+        }
+        if dialog.shadow > 0.0 {
+            material = material.shadow(dialog.shadow, shadow_col, [0.0, dialog.shadow / 4.0]);
+        }
+        style = style.background(Color::TRANSPARENT).with_material(material);
+    } else {
+        let bg = dialog.background.unwrap_or(colors.surface_elevated);
+        let bw = if dialog.border_width > 0.0 {
+            dialog.border_width
+        } else {
+            1.0
+        };
+        style = style.background(bg).border(bw, border_col);
+        if dialog.shadow > 0.0 {
+            style = style.shadow(dialog.shadow, shadow_col, [0.0, dialog.shadow / 4.0]);
+        }
+    }
+
+    if let Some(fallback_r) = default_radius {
+        let r = if dialog.corner_radius > 0.0 {
+            dialog.corner_radius
+        } else {
+            fallback_r
+        };
+        style = style.corner_radius(Radius::Px(r));
+    }
+
+    style
 }
 
 // =============================================================================

@@ -671,8 +671,10 @@ impl CanvasState {
     ) -> View {
         let sw = screen.width;
         let sh = screen.height;
-        let surface_bg = app_theme.colors().surface;
         let border_col = app_theme.colors().border;
+        let root_owns_surface = crate::widget_render::node_supplies_own_surface(&screen.root);
+        let root_owns_drawer_surface =
+            crate::widget_render::node_supplies_full_height_surface(&screen.root);
 
         // Layer z-indices within the artboard stage. Built-in widgets in the
         // underlying screen can use z up to 10.0 (scrollbars at 10, table
@@ -757,11 +759,15 @@ impl CanvasState {
                     .column()
                     .width(card_w)
                     .max_width(sw)
-                    .max_height(card_h.unwrap_or((sh - 48.0).max(80.0)))
-                    .background(surface_bg)
-                    .corner_radius(Radius::Px(12.0))
-                    .border(1.0, border_col)
+                    .max_height(card_h.unwrap_or((sh - 48.0).max(80.0)));
+                if !root_owns_surface {
+                    card_style = crate::widget_render::apply_overlay_surface(
+                        card_style,
+                        app_theme,
+                        Some(12.0),
+                    )
                     .overflow(Overflow::Hidden);
+                }
                 if let Some(h) = card_h {
                     card_style = card_style.height(h);
                 }
@@ -856,23 +862,25 @@ impl CanvasState {
                 );
                 sheet_children.push(top_handle);
 
-                let sheet_style = Style::new()
-                    .absolute()
-                    .left(0.0)
-                    .top((sh - sheet_h).max(0.0))
-                    .width(sw)
-                    .height(sheet_h)
-                    .z_index(OVERLAY_CHROME_Z)
-                    .column()
-                    .background(surface_bg)
-                    .corner_radii([
-                        Radius::Px(14.0),
-                        Radius::Px(14.0),
-                        Radius::None,
-                        Radius::None,
-                    ])
-                    .border(1.0, border_col)
-                    .overflow(Overflow::Hidden);
+                let sheet_style = crate::widget_render::apply_overlay_surface(
+                    Style::new()
+                        .absolute()
+                        .left(0.0)
+                        .top((sh - sheet_h).max(0.0))
+                        .width(sw)
+                        .height(sheet_h)
+                        .z_index(OVERLAY_CHROME_Z)
+                        .column()
+                        .corner_radii([
+                            Radius::Px(14.0),
+                            Radius::Px(14.0),
+                            Radius::None,
+                            Radius::None,
+                        ])
+                        .overflow(Overflow::Hidden),
+                    app_theme,
+                    None,
+                );
 
                 View::new()
                     .key("overlay-chrome")
@@ -898,21 +906,22 @@ impl CanvasState {
                     sh,
                     edge.is_horizontal(),
                 );
+                let mut drawer_style = Style::new()
+                    .absolute()
+                    .left(x)
+                    .top(y)
+                    .width(w)
+                    .height(h)
+                    .z_index(OVERLAY_CHROME_Z)
+                    .column()
+                    .overflow(Overflow::Hidden);
+                if !root_owns_drawer_surface {
+                    drawer_style =
+                        crate::widget_render::apply_overlay_surface(drawer_style, app_theme, None);
+                }
                 View::new()
                     .key("overlay-chrome")
-                    .style(
-                        Style::new()
-                            .absolute()
-                            .left(x)
-                            .top(y)
-                            .width(w)
-                            .height(h)
-                            .z_index(OVERLAY_CHROME_Z)
-                            .column()
-                            .background(surface_bg)
-                            .border(1.0, border_col)
-                            .overflow(Overflow::Hidden),
-                    )
+                    .style(drawer_style)
                     .children(vec![overlay_content, handle])
             }
 

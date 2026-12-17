@@ -553,6 +553,13 @@ fn sample_project_exports_cleanly_with_navigation_and_handlers() {
     assert_eq!(project.screens[2].name, "Settings");
     assert_eq!(project.screens[3].name, "New Task");
     assert!(project.screens[3].presentation.is_overlay());
+    assert!(
+        matches!(
+            project.screens[3].root.widget,
+            Widget::Panel { glass: None }
+        ),
+        "New Task modal must root in a theme-following Panel so exported apps render a real modal surface"
+    );
     assert_eq!(project.screens[4].name, "App Shell");
     assert!(project.screens[4].is_shell);
     assert!(project.screens[4].has_route_outlet());

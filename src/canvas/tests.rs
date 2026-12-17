@@ -2044,6 +2044,102 @@ fn overlay_modal_chrome_and_scrim_lift_above_underneath_screen_text() {
 }
 
 #[test]
+fn overlay_artboard_glass_themes_blur_without_glass_on_glass() {
+    use crate::description::{AppTheme, AppearanceMode, ScreenPresentation};
+
+    for app_theme in [AppTheme::GlassLight, AppTheme::GlassDark] {
+        let mut project = Project::new("GlassOverlayArtboard");
+        project.appearance_mode = AppearanceMode::Single;
+        project.app_theme = app_theme.clone();
+
+        let panel_modal = Screen::new_overlay("PanelModal", ScreenPresentation::modal());
+        let bare_modal = Screen {
+            name: "BareModal".to_string(),
+            root: WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(WidgetNode::new(
+                Widget::Label {
+                    text: "Bare body".to_string(),
+                },
+            )),
+            presentation: ScreenPresentation::modal(),
+            ..Screen::new("BareModal")
+        };
+        let sheet = Screen::new_overlay("FilterSheet", ScreenPresentation::sheet());
+        project.screens.extend([panel_modal, bare_modal, sheet]);
+
+        let proj_sig = Signal::new(project);
+        let active_screen = Signal::new(1);
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let canvas = CanvasState::new(proj_sig, active_screen.clone(), undo, ToastHost::new());
+
+        // 1. Panel-rooted modal: overlay-chrome omits synthetic surface so the
+        //    root Panel is the single blurred surface.
+        let mut tree = ViewTree::new(canvas.build_active()).expect("panel modal tree");
+        tree.compute_layout(800.0, 800.0)
+            .expect("panel modal layout");
+        let chrome_id = tree.find_view_by_key("overlay-chrome").expect("chrome");
+        let chrome_style = tree.get_style(chrome_id).expect("chrome style");
+        assert!(
+            chrome_style.background.a == 0.0 && chrome_style.inline_material.is_none(),
+            "{app_theme:?}: Panel-rooted modal chrome must not stack a second glass surface"
+        );
+        let mut has_panel_blur = false;
+        tree.for_each_view(|v| {
+            if v.id() != chrome_id
+                && tree
+                    .get_style(v.id())
+                    .and_then(|s| s.inline_material.as_deref())
+                    .is_some_and(|m| m.quad().backdrop_blur_enabled != 0)
+            {
+                has_panel_blur = true;
+            }
+        });
+        assert!(
+            has_panel_blur,
+            "{app_theme:?}: Panel-rooted modal must render a backdrop-blurred Panel"
+        );
+
+        // 2. Bare VStack modal: overlay-chrome supplies the dialog glass material.
+        active_screen.set(2);
+        let mut tree = ViewTree::new(canvas.build_active()).expect("bare modal tree");
+        tree.compute_layout(800.0, 800.0)
+            .expect("bare modal layout");
+        let bare_chrome = tree
+            .get_style(
+                tree.find_view_by_key("overlay-chrome")
+                    .expect("bare chrome"),
+            )
+            .expect("bare chrome style");
+        assert_eq!(bare_chrome.background, Color::TRANSPARENT);
+        assert!(
+            bare_chrome
+                .inline_material
+                .as_deref()
+                .is_some_and(|m| m.quad().backdrop_blur_enabled != 0),
+            "{app_theme:?}: bare modal overlay-chrome must carry backdrop blur"
+        );
+
+        // 3. Sheet: overlay-chrome supplies the dialog glass material.
+        active_screen.set(3);
+        let mut tree = ViewTree::new(canvas.build_active()).expect("sheet tree");
+        tree.compute_layout(800.0, 800.0).expect("sheet layout");
+        let sheet_chrome = tree
+            .get_style(
+                tree.find_view_by_key("overlay-chrome")
+                    .expect("sheet chrome"),
+            )
+            .expect("sheet chrome style");
+        assert_eq!(sheet_chrome.background, Color::TRANSPARENT);
+        assert!(
+            sheet_chrome
+                .inline_material
+                .as_deref()
+                .is_some_and(|m| m.quad().backdrop_blur_enabled != 0),
+            "{app_theme:?}: sheet overlay-chrome must carry backdrop blur"
+        );
+    }
+}
+
+#[test]
 fn canvas_node_states_switch_isolate_and_layout_switcher() {
     let mut proj = Project::new("CanvasStates");
     let card = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
