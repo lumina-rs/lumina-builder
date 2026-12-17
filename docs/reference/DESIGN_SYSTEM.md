@@ -198,9 +198,10 @@ Panel dividers are draggable for resize.
 
 The canvas itself has minimal chrome:
 
-- **Artboard label** above each artboard/screen in `caption` at `text-secondary`
+- **Artboard label** above each artboard/screen in `caption`, contrast-resolved against the actual **pasteboard** color (`accessible_ink(stc.text_secondary, pasteboard, 4.5)` and `accent_pill(..., pasteboard, ...)` — never raw chrome `text_secondary` over a light pasteboard)
 - **Selection chrome** rendered above canvas content without clipping against sibling container bounds
-- **Zoom level** displayed and controlled via the status bar and `View` menu shortcuts
+- **Pasteboard grid** optional GPU-native repeating-gradient reference grid (`Shift+G`, configurable spacing in Preferences) that adapts to pasteboard luminance and scales by powers of 2 with zoom
+- **Zoom level** displayed and controlled via the status bar and `View` menu shortcuts (`⌘0` Fit, `⌘⌥0` 100%, `⌘⌥F` Selection)
 
 ---
 
@@ -392,6 +393,18 @@ The Studio design language is built to be accessible, not retrofitted.
 - Interactive targets are minimum 24x24px (builder chrome) — smaller than consumer apps but appropriate for precision tools used with a mouse
 - Keyboard navigation follows a logical panel order: toolbar -> palette -> canvas -> inspector
 - All panels, actions, and controls have accessible labels
+
+---
+
+### Ergonomics, Copy & Safety Rules
+
+Builder UI follows `lumina-ui`'s `UX_PATTERNS.md` plus these builder-specific standards:
+
+- **Tooltips everywhere meaning isn't explicit:** Every icon-only button, compact pill (`C`/`R`/`E`, `N×`, lint badges), truncated path/summary, disabled button with a precondition, and shortcut-backed control carries a `Tooltip` showing live `ActionRegistry` shortcuts (never hardcoded `"⌘"` or `"Alt+"` strings).
+- **Consistent plain-language terminology:** Use `"Focus Order Overlay"`, `"Follow OS"` (with `"Light mode"` / `"Dark mode"` instead of internal `"pole"` / `"slot"`), `"Customize in Project"` (never Git jargon `"Fork"`), `"Per Side"` (never mixing `"Individual"` / `"Per Edge"`), `"Re-link…"`, and `"Accessibility"` (spell out on headers/buttons). Never leak raw Rust `{e:?}`, internal JSON field paths, or literal Markdown backticks into `label(...)`.
+- **Local time + relative age:** Version History and Crash Recovery format timestamps in the user's local timezone alongside relative age, and explicitly reassure users that restoring loads into the editor without overwriting `.lumina` until `Save`.
+- **Two-step or modal confirmation for destructive wipes:** Any single-click reset of accumulated work (Theme `Reset`, Live Connect `Reset All`, Recovery `Discard All`) requires confirmation and proportional `Danger` styling.
+- **Session layout persistence:** Window geometry and workspace split-pane ratios persist automatically on close (clamped on load) with `View › Reset Panel Layout` to restore defaults.
 
 ---
 
