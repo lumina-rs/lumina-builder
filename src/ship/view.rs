@@ -2099,14 +2099,11 @@ impl DistributeViewState {
                     if n == 1 { "" } else { "s" }
                 ));
             }
-            if !sync.synced_repeaters.is_empty() {
+            if !sync.added_repeaters.is_empty() {
+                let n = sync.added_repeaters.len();
                 parts.push(format!(
-                    "synced repeater{}",
-                    if sync.synced_repeaters.len() == 1 {
-                        ""
-                    } else {
-                        "s"
-                    }
+                    "added {n} repeater{}",
+                    if n == 1 { "" } else { "s" }
                 ));
             }
             self.toasts
