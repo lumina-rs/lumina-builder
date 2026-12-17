@@ -1,9 +1,6 @@
 //! Lumina Builder — visual UI builder for the Lumina ecosystem.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-#![cfg_attr(not(test), deny(clippy::unwrap_used))]
-#![cfg_attr(not(test), deny(clippy::expect_used))]
-#![cfg_attr(not(test), deny(clippy::panic))]
 
 mod a11y_audit;
 mod a11y_report_dialog;

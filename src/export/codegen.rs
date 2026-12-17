@@ -2205,7 +2205,7 @@ fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut], has_slots: bool) -
     out.push_str("use crate::app::AppState;\n");
     out.push_str("use crate::ui::view;\n\n");
 
-    out.push_str("fn main() {\n");
+    out.push_str("fn main() -> Result<(), Box<dyn std::error::Error>> {\n");
     // The design's tiers and spacing steps are names; they only resolve to the
     // sizes the canvas showed once the designed theme is the ambient one.
     let ctx_new_expr = if project.app_theme == AppTheme::Custom
@@ -2383,8 +2383,8 @@ fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut], has_slots: bool) -
     out.push_str("            let state = state.clone();\n");
     out.push_str("            move |_cx| view(&state)\n");
     out.push_str("        })\n");
-    out.push_str("        .run()\n");
-    out.push_str("        .expect(\"failed to run app\");\n");
+    out.push_str("        .run()?;\n");
+    out.push_str("    Ok(())\n");
     out.push_str("}\n");
 
     out

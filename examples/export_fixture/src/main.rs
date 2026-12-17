@@ -14,7 +14,7 @@ use lumina_ui::prelude::*;
 use crate::app::AppState;
 use crate::ui::view;
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let light = FrostedTheme::new();
     let dark = ObsidianTheme::new();
     let ctx = ThemeContext::new(light, dark)
@@ -35,6 +35,6 @@ fn main() {
             let state = state.clone();
             move |_cx| view(&state)
         })
-        .run()
-        .expect("failed to run app");
+        .run()?;
+    Ok(())
 }
