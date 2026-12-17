@@ -172,6 +172,7 @@ impl CanvasState {
                 py,
                 content,
                 artboard_bg,
+                pasteboard,
                 theme_transition,
                 wrap_shell.map(|(si, s)| (si, s.name.as_str())),
             ));
@@ -200,6 +201,7 @@ impl CanvasState {
         pos_y: f32,
         content: View,
         artboard_bg: Color,
+        pasteboard: Color,
         theme_transition: lumina::Transition,
         shell_target: Option<(usize, &str)>,
     ) -> View {
@@ -212,12 +214,13 @@ impl CanvasState {
             ResponsiveSizeClass::Regular => stc.primary,
             ResponsiveSizeClass::Expanded => stc.secondary,
         };
-        let (badge_bg, badge_fg) = crate::theme::accent_pill(raw_badge_color, stc.background, 0.16);
+        let (badge_bg, badge_fg) = crate::theme::accent_pill(raw_badge_color, pasteboard, 0.16);
+        let secondary_ink = lumina_ui::theme::accessible_ink(stc.text_secondary, pasteboard, 4.5);
 
         let header_text_color = if is_active && multi {
-            crate::theme::accent_ink(stc.primary, stc.background)
+            crate::theme::accent_ink(stc.primary, pasteboard)
         } else {
-            stc.text_secondary
+            secondary_ink
         };
 
         let dim_text = format!(
@@ -262,15 +265,13 @@ impl CanvasState {
                 .build(),
             label(dim_text)
                 .typography(small)
-                .color(stc.text_secondary)
+                .color(secondary_ink)
                 .build(),
             size_badge,
         ];
         if let Some((shell_idx, sh_name)) = shell_target {
-            let (shell_bg, shell_fg) =
-                crate::theme::accent_pill(stc.secondary, stc.background, 0.16);
-            let (shell_hover_bg, _) =
-                crate::theme::accent_pill(stc.secondary, stc.background, 0.28);
+            let (shell_bg, shell_fg) = crate::theme::accent_pill(stc.secondary, pasteboard, 0.16);
+            let (shell_hover_bg, _) = crate::theme::accent_pill(stc.secondary, pasteboard, 0.28);
             header_children.push(
                 Tooltip::new(format!(
                     "Wrapped in shared shell \u{201C}{sh_name}\u{201D} — click to edit shell"

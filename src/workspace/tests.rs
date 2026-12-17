@@ -1823,3 +1823,37 @@ fn selecting_builtin_theme_in_adaptive_mode_pairs_family_companion() {
         Some(AppTheme::Ember)
     );
 }
+
+#[test]
+fn screens_panel_add_screen_and_overlay_buttons_share_row() {
+    use lumina::ViewTree;
+
+    let ws = test_workspace();
+    let root = ws.build();
+    let mut tree = ViewTree::new(root).expect("workspace tree");
+    tree.compute_layout(1280.0, 800.0).expect("layout");
+
+    let screen_id = tree
+        .find_view_by_key("add-screen-btn")
+        .expect("+ Screen button present");
+    let overlay_id = tree
+        .find_view_by_key("add-overlay-screen-btn")
+        .expect("+ Overlay button present");
+    let sb = tree.get_bounds(screen_id).expect("add-screen-btn bounds");
+    let ob = tree
+        .get_bounds(overlay_id)
+        .expect("add-overlay-screen-btn bounds");
+
+    assert!(
+        sb.width >= 40.0 && ob.width >= 40.0,
+        "both buttons must have visible width: screen={sb:?}, overlay={ob:?}"
+    );
+    assert!(
+        ob.x >= sb.x + sb.width,
+        "+ Overlay must sit to the right of + Screen without overlap: screen={sb:?}, overlay={ob:?}"
+    );
+    assert!(
+        ob.x + ob.width <= 260.0,
+        "+ Overlay must stay inside the left sidebar bounds: overlay={ob:?}"
+    );
+}

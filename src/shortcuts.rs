@@ -125,23 +125,23 @@ pub fn dismiss() -> Shortcut {
 // ── Workspace ───────────────────────────────────────────────────────────
 
 pub fn workspace_screens() -> Shortcut {
-    primary_alt(Key::Num1)
+    primary(Key::Num1)
 }
 
 pub fn workspace_flow() -> Shortcut {
-    primary_alt(Key::Num2)
+    primary(Key::Num2)
 }
 
 pub fn workspace_theme() -> Shortcut {
-    primary_alt(Key::Num3)
+    primary(Key::Num3)
 }
 
 pub fn workspace_materials() -> Shortcut {
-    primary_alt(Key::Num4)
+    primary(Key::Num4)
 }
 
 pub fn workspace_distribute() -> Shortcut {
-    primary_alt(Key::Num5)
+    primary(Key::Num5)
 }
 
 // ── Tools ───────────────────────────────────────────────────────────────
@@ -183,7 +183,7 @@ pub fn zoom_to_100() -> Shortcut {
 }
 
 pub fn zoom_to_selection() -> Shortcut {
-    primary(Key::Num1)
+    primary_alt(Key::F)
 }
 
 pub fn increase_ui_size() -> Shortcut {

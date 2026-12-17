@@ -60,16 +60,17 @@ impl Workspace {
         items.push(
             lumina_ui::layout::hstack(vec![
                 Tooltip::new("Add a new full screen to the project")
+                    .key("add-screen-btn")
                     .trigger(
                         widgets::button("+ Screen")
                             .variant(widgets::ButtonVariant::Ghost)
                             .size(widgets::ControlSize::Small)
                             .build()
+                            .key("add-screen-btn")
                             .on_click_event(clone!([self => ws], move |_| {
                                 ws.add_screen();
                                 EventResult::Consume
-                            }))
-                            .fill_width(),
+                            })),
                     )
                     .build()
                     .with_style(|s| s.flex_grow(1.0)),
@@ -86,8 +87,7 @@ impl Workspace {
                                     crate::description::ScreenPresentation::modal(),
                                 );
                                 EventResult::Consume
-                            }))
-                            .fill_width(),
+                            })),
                     )
                     .build()
                     .with_style(|s| s.flex_grow(1.0)),
