@@ -110,6 +110,7 @@ pub(super) fn control_shape_to_idx(shape: ControlShape) -> usize {
         ControlShape::Pill => 1,
         ControlShape::Sharp => 2,
         ControlShape::Squircle { .. } => 3,
+        _ => 0,
     }
 }
 
@@ -128,6 +129,7 @@ pub(super) fn elevation_to_idx(e: ElevationStyle) -> usize {
         ElevationStyle::Tonal => 1,
         ElevationStyle::Blur => 2,
         ElevationStyle::Flat => 3,
+        _ => 0,
     }
 }
 
@@ -187,6 +189,7 @@ pub(super) fn separator_to_idx(s: SeparatorStyle) -> usize {
         SeparatorStyle::FullWidth => 0,
         SeparatorStyle::Inset { .. } => 1,
         SeparatorStyle::None => 2,
+        _ => 0,
     }
 }
 
@@ -203,6 +206,7 @@ pub(super) fn text_field_to_idx(v: TextFieldVariant) -> usize {
         TextFieldVariant::Outlined => 0,
         TextFieldVariant::Filled => 1,
         TextFieldVariant::Underlined => 2,
+        _ => 0,
     }
 }
 
@@ -218,6 +222,7 @@ pub(super) fn button_order_to_idx(o: ButtonOrder) -> usize {
     match o {
         ButtonOrder::ConfirmTrailing => 0,
         ButtonOrder::ConfirmLeading | ButtonOrder::Stacked => 1,
+        _ => 0,
     }
 }
 

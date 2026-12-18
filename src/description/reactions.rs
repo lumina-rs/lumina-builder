@@ -462,6 +462,7 @@ pub fn canonical_key_name(key: lumina::Key) -> &'static str {
         Key::BracketLeft => "[",
         Key::BracketRight => "]",
         Key::Equal => "=",
+        _ => "",
     }
 }
 

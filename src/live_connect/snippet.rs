@@ -288,6 +288,7 @@ fn push_dimension_op(
             }
         }
         Dimension::Auto => out.push(StyleOp::Assign(format!("s.{field} = Dimension::Auto"))),
+        _ => {}
     }
 }
 

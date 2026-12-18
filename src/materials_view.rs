@@ -1509,6 +1509,7 @@ impl MaterialsViewState {
                 match grad.kind {
                     MaterialGradientKind::Linear => 0,
                     MaterialGradientKind::Conic => 1,
+                    _ => 0,
                 },
             );
             let swatch_fill_start = self.controls.swatch("fill_start", grad.start);
@@ -1815,6 +1816,7 @@ impl MaterialsViewState {
                             }
                         }
                         DisplacementShape::None => {}
+                        _ => {}
                     }
                 });
             }),
@@ -2346,6 +2348,7 @@ impl MaterialsViewState {
                 match cfg.shadow_mode {
                     ShadowMode::Solid => 0,
                     ShadowMode::Caustic { .. } => 1,
+                    _ => 0,
                 },
             );
             rows.push(slider_num_row(
@@ -2747,6 +2750,7 @@ fn material_mini_swatch(cfg: &MaterialConfig, fallback_border: Color) -> View {
             MaterialGradientKind::Conic => style
                 .conic_gradient(grad.start, grad.end)
                 .gradient_angle(grad.angle_degrees.to_radians()),
+            _ => style,
         };
     } else if let Some(bc) = &cfg.backdrop {
         if bc.tint.a > 0.08 {
@@ -2986,6 +2990,7 @@ fn algorithm_to_index(alg: BlurAlgorithm) -> usize {
         BlurAlgorithm::Kawase => 0,
         BlurAlgorithm::Gaussian => 1,
         BlurAlgorithm::DualFilter => 2,
+        _ => 0,
     }
 }
 
@@ -3003,6 +3008,7 @@ fn blur_ramp_to_index(ramp: Option<BlurRamp>) -> usize {
         Some(BlurRamp::Linear { from, to }) if from[1] >= to[1] => 1,
         Some(BlurRamp::Linear { .. }) => 2,
         Some(BlurRamp::Radial { .. }) => 3,
+        Some(_) => 0,
     }
 }
 
@@ -3024,6 +3030,7 @@ fn displacement_to_index(shape: DisplacementShape) -> usize {
         DisplacementShape::HeatHaze => 4,
         DisplacementShape::Swirl => 5,
         DisplacementShape::EdgeBand => 6,
+        _ => 0,
     }
 }
 
@@ -3044,6 +3051,7 @@ fn lighting_mode_to_index(mode: LightingMode) -> usize {
         LightingMode::Static => 0,
         LightingMode::Cursor => 1,
         LightingMode::Animated => 2,
+        _ => 0,
     }
 }
 
@@ -3061,6 +3069,7 @@ fn surface_effect_to_index(effect: SurfaceEffect) -> usize {
         SurfaceEffect::Shimmer => 1,
         SurfaceEffect::Pulse => 2,
         SurfaceEffect::Ripple => 3,
+        _ => 0,
     }
 }
 
@@ -3196,24 +3205,14 @@ mod tests {
         );
 
         // Dragging the handle clockwise 90° around the card center rotates card_angle.
-        let down = PointerEvent {
-            x: hx,
-            y: hy,
-            button: 0,
-            buttons_down: 1,
-            ..PointerEvent::default()
-        };
+        let mut down = PointerEvent::new(hx, hy);
+        down.buttons_down = 1;
         tree.handle_pointer_event(&mut ctx, down, lumina::PointerEventKind::Down);
         tree.set_root(build_root()).expect("rebuild after down");
         tree.compute_layout(1280.0, 800.0).expect("layout");
 
-        let mv = PointerEvent {
-            x: cx + (cy - hy),
-            y: cy,
-            button: 0,
-            buttons_down: 1,
-            ..PointerEvent::default()
-        };
+        let mut mv = PointerEvent::new(cx + (cy - hy), cy);
+        mv.buttons_down = 1;
         tree.handle_pointer_event(&mut ctx, mv, lumina::PointerEventKind::Move);
         assert!(
             (st.card_angle.get_untracked() - std::f32::consts::FRAC_PI_2).abs() < 0.05,
@@ -3221,13 +3220,7 @@ mod tests {
             st.card_angle.get_untracked().to_degrees()
         );
 
-        let up = PointerEvent {
-            x: cx + (cy - hy),
-            y: cy,
-            button: 0,
-            buttons_down: 0,
-            ..PointerEvent::default()
-        };
+        let up = PointerEvent::new(cx + (cy - hy), cy);
         tree.handle_pointer_event(&mut ctx, up, lumina::PointerEventKind::Up);
     }
 

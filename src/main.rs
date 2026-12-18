@@ -597,6 +597,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ws.handle_dropped_images(paths);
                 }
             }
+            _ => {}
         }
     });
 

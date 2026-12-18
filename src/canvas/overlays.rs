@@ -270,18 +270,12 @@ impl CanvasState {
             return;
         }
 
-        let identity = ViewTransition {
-            opacity: 1.0,
-            scale: 1.0,
-            scale_anchor: [0.5, 0.5],
-            offset: [0.0, 0.0],
-        };
         let layer = OverlayLayer::new(SELECTION_OVERLAY_KEY, overlay_tree)
             .blocks_pointer(false)
             .hit_test_content(true)
             .focus(OverlayFocus::Unreachable)
             .layout_size(vw, vh)
-            .entry(identity)
+            .entry(ViewTransition::identity())
             .spring(Transition::INSTANT)
             .initial_progress(1.0)
             .z_index(SELECTION_OVERLAY_Z);
@@ -423,18 +417,12 @@ impl CanvasState {
             return;
         }
 
-        let identity = ViewTransition {
-            opacity: 1.0,
-            scale: 1.0,
-            scale_anchor: [0.5, 0.5],
-            offset: [0.0, 0.0],
-        };
         let layer = OverlayLayer::new(LINT_OVERLAY_KEY, overlay_tree)
             .blocks_pointer(false)
             .hit_test_content(true)
             .focus(OverlayFocus::Unreachable)
             .layout_size(vw, vh)
-            .entry(identity)
+            .entry(ViewTransition::identity())
             .spring(Transition::INSTANT)
             .initial_progress(1.0)
             .z_index(LINT_OVERLAY_Z);
@@ -605,18 +593,12 @@ impl CanvasState {
             return;
         }
 
-        let identity = ViewTransition {
-            opacity: 1.0,
-            scale: 1.0,
-            scale_anchor: [0.5, 0.5],
-            offset: [0.0, 0.0],
-        };
         let layer = OverlayLayer::new(crate::focus_overlay::FOCUS_OVERLAY_KEY, overlay_tree)
             .blocks_pointer(false)
             .hit_test_content(true)
             .focus(OverlayFocus::Unreachable)
             .layout_size(vw, vh)
-            .entry(identity)
+            .entry(ViewTransition::identity())
             .spring(Transition::INSTANT)
             .initial_progress(1.0)
             .z_index(crate::focus_overlay::FOCUS_OVERLAY_Z);

@@ -1002,6 +1002,7 @@ pub fn emit_material_expr(config: &MaterialConfig) -> String {
             LightingMode::Static => "LightingMode::Static",
             LightingMode::Cursor => "LightingMode::Cursor",
             LightingMode::Animated => "LightingMode::Animated",
+            _ => "LightingMode::Static",
         };
         lines.push(format!(
             ".dynamic_lighting({mode}, {})",
@@ -1015,6 +1016,7 @@ pub fn emit_material_expr(config: &MaterialConfig) -> String {
             SurfaceEffect::Shimmer => "SurfaceEffect::Shimmer",
             SurfaceEffect::Pulse => "SurfaceEffect::Pulse",
             SurfaceEffect::Ripple => "SurfaceEffect::Ripple",
+            _ => "SurfaceEffect::Static",
         };
         lines.push(format!(
             ".surface_effect({effect}, {})",
@@ -1090,6 +1092,7 @@ fn emit_backdrop_block(bc: &BackdropConfig) -> String {
             BlurAlgorithm::Gaussian => "BlurAlgorithm::Gaussian",
             BlurAlgorithm::Kawase => "BlurAlgorithm::Kawase",
             BlurAlgorithm::DualFilter => "BlurAlgorithm::DualFilter",
+            _ => "BlurAlgorithm::Kawase",
         };
         let _ = write!(chain, ".algorithm({alg})");
     }
@@ -1138,6 +1141,7 @@ fn emit_backdrop_block(bc: &BackdropConfig) -> String {
                     fmt_f32(outer)
                 );
             }
+            _ => {}
         }
     }
     if let Some(color) = bc.solid_fallback_color {
@@ -1172,6 +1176,7 @@ fn emit_backdrop_block(bc: &BackdropConfig) -> String {
             DisplacementShape::HeatHaze => "DisplacementShape::HeatHaze",
             DisplacementShape::Swirl => "DisplacementShape::Swirl",
             DisplacementShape::EdgeBand => "DisplacementShape::EdgeBand",
+            _ => "DisplacementShape::None",
         };
         assignments.push(format!("b.displacement_shape = {shape_name} as u32;"));
         if bc.displacement_strength.abs() > 1e-4 {
@@ -1228,6 +1233,7 @@ fn emit_backdrop_block(bc: &BackdropConfig) -> String {
             VibrancyBlendMode::Darken => "VibrancyBlendMode::Darken",
             VibrancyBlendMode::Overlay => "VibrancyBlendMode::Overlay",
             VibrancyBlendMode::SoftLight => "VibrancyBlendMode::SoftLight",
+            _ => "VibrancyBlendMode::Auto",
         };
         assignments.push(format!(
             "b.adaptive = Some(AdaptiveVibrancyConfig {{ sample_radius: {}, vibrancy_boost: {}, border_blend: {}, temporal_blend: {}, blend_mode: {mode} }});",
@@ -1254,6 +1260,7 @@ fn emit_gradient_call(grad: &MaterialGradient) -> String {
     let method = match grad.kind {
         MaterialGradientKind::Linear => "gradient",
         MaterialGradientKind::Conic => "conic_gradient",
+        _ => "gradient",
     };
     format!(
         ".{method}({}, {}, {})",

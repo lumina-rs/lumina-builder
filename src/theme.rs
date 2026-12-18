@@ -1736,6 +1736,7 @@ impl Theme for StudioTheme {
                 color: Color::linear(0.0, 0.0, 0.0, 0.18 * alpha_scale),
                 offset: [0.0, 6.0],
             },
+            _ => ShadowPreset::NONE,
         }
     }
 

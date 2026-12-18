@@ -3100,6 +3100,7 @@ fn dimension(dim: Dimension) -> String {
         Dimension::Auto => "Dimension::Auto".to_string(),
         Dimension::Px(px) => format!("Dimension::Px({})", float(px)),
         Dimension::Percent(pct) => format!("Dimension::Percent({})", float(pct)),
+        _ => "Dimension::Auto".to_string(),
     }
 }
 

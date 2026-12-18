@@ -130,6 +130,7 @@ pub(super) fn dimension_editor(
         Some(Dimension::Auto) => (1, 0.0),
         Some(Dimension::Px(v)) => (2, *v),
         Some(Dimension::Percent(v)) => (3, *v),
+        Some(_) => (1, 0.0),
     };
 
     let mode_state = ctx.select_state(&format!("__dim_mode_{label_text}__"), mode_idx);

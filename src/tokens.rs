@@ -455,6 +455,7 @@ pub const fn color_token_name(role: ThemeColorRole) -> &'static str {
         ThemeColorRole::HoverOverlay => "hover-overlay",
         ThemeColorRole::PressOverlay => "press-overlay",
         ThemeColorRole::RowStripe => "row-stripe",
+        _ => "color",
     }
 }
 

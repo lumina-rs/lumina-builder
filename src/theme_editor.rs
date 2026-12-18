@@ -1940,6 +1940,7 @@ fn color_role_display_name(role: ThemeColorRole) -> &'static str {
         ThemeColorRole::HoverOverlay => "Hover overlay",
         ThemeColorRole::PressOverlay => "Press overlay",
         ThemeColorRole::RowStripe => "Row stripe",
+        _ => "Color",
     }
 }
 

@@ -1235,6 +1235,7 @@ fn dimension_editor(
         Dimension::Auto => (0usize, 0.0),
         Dimension::Px(v) => (1, v),
         Dimension::Percent(v) => (2, v),
+        _ => (0, 0.0),
     };
 
     let mode_state = state

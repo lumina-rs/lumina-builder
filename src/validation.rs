@@ -579,9 +579,8 @@ impl Checker<'_> {
     }
 
     fn dimension(&mut self, field: &str, value: Option<Dimension>) {
-        match value {
-            Some(Dimension::Px(v) | Dimension::Percent(v)) => self.number(field, v, NUMBER),
-            Some(Dimension::Auto) | None => {}
+        if let Some(Dimension::Px(v) | Dimension::Percent(v)) = value {
+            self.number(field, v, NUMBER);
         }
     }
 
@@ -1520,18 +1519,16 @@ mod tests {
     fn displacement_ior_matches_lumina_clamp() {
         let mut proj = Project::new("IorBounds");
         let mut ok_def = crate::description::MaterialDef::default();
-        ok_def.config.backdrop = Some(lumina::BackdropConfig {
-            displacement_ior: 3.0,
-            ..Default::default()
-        });
+        let mut ok_backdrop = lumina::BackdropConfig::default();
+        ok_backdrop.displacement_ior = 3.0;
+        ok_def.config.backdrop = Some(ok_backdrop);
         proj.materials.insert("MaxIor".into(), ok_def);
         assert!(validate(&proj).is_ok());
 
         let mut bad_def = crate::description::MaterialDef::default();
-        bad_def.config.backdrop = Some(lumina::BackdropConfig {
-            displacement_ior: 3.5,
-            ..Default::default()
-        });
+        let mut bad_backdrop = lumina::BackdropConfig::default();
+        bad_backdrop.displacement_ior = 3.5;
+        bad_def.config.backdrop = Some(bad_backdrop);
         proj.materials.insert("TooHigh".into(), bad_def);
         let msg = validate(&proj).unwrap_err().to_string();
         assert!(msg.contains("displacement_ior"), "got: {msg}");
