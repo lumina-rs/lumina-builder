@@ -348,7 +348,7 @@ fn content_for(mode: WorkspaceMode, actions: &lumina_ui::ActionRegistry) -> View
             ],
             steps: &[
                 "Choose an export directory, pick a PNG app icon, and fill in your App Name, Version, and Bundle ID on the left.",
-                "Verify host preflight checks and select target formats (.app, .dmg, .deb, .msi, or Web).",
+                "Verify host preflight checks and select target formats (.app, .dmg, .deb, .exe, NSIS, or Web).",
                 "Click Ship to export ui.rs, build, and bundle \u{2014} then Reveal outputs in your file manager.",
             ],
             tips: vec![

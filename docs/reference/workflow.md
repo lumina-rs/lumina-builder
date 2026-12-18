@@ -78,7 +78,7 @@ Codegen is one-way (`.lumina` → Rust); Builder reopens `.lumina` design files 
 
 When you re-export, `src/ui.rs` and `src/main.rs` regenerate cleanly while `src/app.rs`, `src/slots.rs`, and `Cargo.toml` remain untouched. Builder diffs against `.lumina-export-manifest.json` and reports any added/removed handlers, changed start screen, updated Node State enums, added/removed slots, or orphaned reactions.
 
-When ready to ship native installers (`.app`/`.dmg`, `.deb`/AppImage/pacman, NSIS/WiX) or Web/PWA bundles, switch to the **Distribute** workspace (`cargo-ship`).
+When ready to ship native installers (`.app`/`.dmg`, `.deb`/AppImage/pacman, Portable `.exe`/NSIS) or Web/PWA bundles, switch to the **Distribute** workspace (`cargo-ship`). WiX `.msi` packages remain available via the `cargo-ship` CLI (`Ship.toml`).
 
 ## Design Principles
 

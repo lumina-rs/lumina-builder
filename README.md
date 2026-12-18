@@ -18,17 +18,17 @@ Every `.lumina` project file feeds five specialized workspaces:
 
 - **Screens** — Compose flexbox widget trees (`VStack`, `HStack`, `ZStack`, `ScrollView`, `SplitView`, `Panel`, and 30+ built-in widgets), configure artboards and `Compact`/`Regular`/`Expanded` responsive overrides, manage Icons and Assets, author Repeaters, Node States, Form Validation rules, Tooltips, and Custom Widgets (`widgets/*.json` manifests or `src/slots.rs` slots).
 - **Flow** — Inspect and edit multi-screen navigation as a pannable graph (`Push`/`Replace`/`Reset`, per-edge transitions, broken-link warnings) and configure Overlay Screens (`Modal`, `Sheet` with detents, `Drawer`, `Fullscreen`).
-- **Theme** — Customize any of 14 built-in themes progressively (`DNA → Tokens → Widgets`) with Single vs. Follow OS appearance, live Specimen and Split Diff previews, WCAG AA Contrast Health + Auto-Fix, and `.theme.toml`/`.json` export.
+- **Theme** — Customize any of 19 built-in themes progressively (`DNA → Tokens → Widgets`) with Single vs. Follow OS appearance, Built-in/Custom/Off High Contrast modes, live Specimen and Split Diff previews, WCAG AA/AAA Contrast Health + Auto-Fix, and `.theme.toml`/`.json` export.
 - **Materials** — Author reusable optical surfaces (backdrop blur, vibrancy, refractive displacement, specular lighting, bevels, shadows) across 17 presets on a live GPU stage, bind them by name, or copy standalone Rust code.
-- **Distribute** — Run host preflight checks, compile release builds, and bundle native installers (`.app`/`.dmg`, `.deb`/AppImage/pacman, NSIS/WiX) or Web/PWA packages via integrated [cargo-ship](https://github.com/lumina-rs/cargo-ship).
+- **Distribute** — Run host preflight checks, compile release builds, and bundle native installers (`.app`/`.dmg`, `.deb`/AppImage/pacman, Portable `.exe`/NSIS) or Web/PWA packages via integrated [cargo-ship](https://github.com/lumina-rs/cargo-ship) (WiX `.msi` remains available via the `cargo-ship` CLI).
 
-Press `Cmd+P` (`Ctrl+P`) from any workspace for an artboard-framed **Live Preview** with working navigation transitions, overlays, validation, toast reactions, and confirmation guards. On desktop, click **Connect** in the toolbar to attach **Live Connect** to any running `lumina-ui` app (`--features devtools`) over WebSocket for a 3-pane runtime widget tree, scaled layout wireframe map, box-model inspector, and bidirectional `F12` element picking.
+Press `Cmd+P` (`Ctrl+P`) from any workspace for an artboard-framed **Live Preview** with working navigation transitions, overlays, validation, toast reactions, confirmation guards, and state cycling (`Alt+S`). On desktop, click **Connect** in the toolbar to attach **Live Connect** to any running `lumina-ui` app (`--features devtools`) over WebSocket for a 3-pane runtime widget tree, scaled layout wireframe map, live style/text editing with **Copy Rust**, and bidirectional `F12` element picking.
 
 ## Documentation
 
-- **Builder Manual (15 chapters):** Complete user guide covering all five workspaces, Live Connect, Repeaters & Node States, Custom Widget manifests, Accessibility auditing, round-trip codegen, `SHIP_*` signing variables, and shortcuts — source lives in [lumina-website/docs-src/builder](https://github.com/lumina-rs/lumina-website/tree/main/docs-src/builder) and is linked directly from Builder's **View Guide** (`F1`) and **Help** menu.
-- **Workflow overview:** [docs/reference/workflow.md](docs/reference/workflow.md) — concise summary of the `ui.rs` / `app.rs` codegen contract.
-- **Studio Design System:** [docs/reference/DESIGN_SYSTEM.md](docs/reference/DESIGN_SYSTEM.md) — Builder's own warm stone & amber chrome specification.
+- **Builder Manual (15 chapters):** Complete user guide at [lumina-rs.org/docs/builder/](https://lumina-rs.org/docs/builder/) covering all five workspaces, Live Connect, Repeaters & Node States, Custom Widget manifests, Accessibility auditing, round-trip codegen, `SHIP_*` signing variables, and shortcuts — source lives in [lumina-website/docs-src/builder](https://github.com/lumina-rs/lumina-website/tree/main/docs-src/builder) and is linked directly from Builder's **View Guide** (`F1`) and **Help** menu.
+- **Workflow overview:** [docs/reference/workflow.md](https://github.com/lumina-rs/lumina-builder/blob/main/docs/reference/workflow.md) — concise summary of the `ui.rs` / `app.rs` codegen contract.
+- **Studio Design System:** [docs/reference/DESIGN_SYSTEM.md](https://github.com/lumina-rs/lumina-builder/blob/main/docs/reference/DESIGN_SYSTEM.md) — Builder's own warm stone & amber chrome specification.
 
 ## Workflow
 
@@ -45,9 +45,9 @@ Lumina Builder separates **visual design** from **behavioral logic**:
 ```
 lumina-builder (this crate — application binary)
 ├── lumina-ui       (widget toolkit — buttons, inputs, panels, tabs, trees, ...)
-├── lumina          (rendering, layout, events, accessibility)
+├── lumina-engine   (rendering, layout, events, accessibility; library name `lumina`)
 ├── lumina-devtools (WebSocket inspection protocol for Live Connect — desktop only)
-└── cargo-ship      (build, bundle, sign, and package pipeline — desktop only)
+└── cargo-ship-cli  (build, bundle, sign, and package pipeline; library `cargo_ship` — desktop only)
 ```
 
 The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose widgets and primitives belong in `lumina-ui` and `lumina`; editor-specific infrastructure lives here.
@@ -63,25 +63,34 @@ The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose wi
 | `icon_browser` + `asset_sidebar` + `assets` | Bundled Lucide/Material SVG icons, user SVG folders, image cache, and broken-asset Re-link |
 | `tree_panel` | Screens list and Layers hierarchy tree |
 | `flow_view` | Visual navigation graph (`WorkspaceMode::Flow`) and Flow Inspector |
-| `theme_view` + `theme_editor` | Progressive Theme Studio (`WorkspaceMode::Theme`), Contrast Health, Split Diff, `.theme.toml`/`.json` |
+| `theme_view` + `theme_editor` | Progressive Theme Studio (`WorkspaceMode::Theme`), Contrast Health, Split Diff, High Contrast, `.theme.toml`/`.json` |
+| `tokens` + `token_inspector` | Design token palette, custom tokens, and token bindings |
 | `materials` + `materials_view` | Optical material presets, live GPU stage (`WorkspaceMode::Materials`), and Copy Rust |
 | `ship` | Integrated `cargo-ship` packaging workspace (`WorkspaceMode::Distribute`) |
-| `live_connect` | 3-pane runtime inspector, layout wireframe map, and WebSocket client for running `lumina-ui` apps (desktop only) |
+| `live_connect` | 3-pane runtime inspector, layout wireframe map, live style/text editing, and WebSocket client (desktop only) |
+| `a11y_audit` + `a11y_report_dialog` + `focus_overlay` | WCAG contrast/a11y auditing, focus-order overlay, and CLI `audit` subcommand |
+| `design_lint` + `lint_panel` | Live Design Lint engine (30 rules), canvas badges, collapsible panel, and Export lint gate |
 | `preview` | Artboard-framed interactive Live Preview (`Cmd+P`) |
 | `export` + `export_dialog` | Signal-native Rust codegen (`ui.rs`, `main.rs`, `app.rs`, `slots.rs`, `.lumina-export-manifest.json`) |
 | `custom_widgets` | Hot-reloading `<project>/widgets/*.json` manifest registry and Slot support |
 | `view_guide` + `docs_links` | On-demand per-view guide popover (`F1`) and browser links into the Builder Manual |
 | `autosave` + `recovery_dialog` + `version_history` | Crash recovery (desktop OS locks & web `localStorage`) and sidecar `.lumina.history/` snapshots |
-| `workspace`, `welcome`, `preferences`, `keybindings`, `validation`, `undo` | Application shell, startup dialog, settings, remappable shortcuts, invariant validation, undo/redo |
+| `workspace`, `welcome`, `preferences`, `keybindings`, `keyboard_directory`, `validation`, `undo` | Application shell, startup dialog, settings, 59 remappable shortcuts, invariant validation, undo/redo |
 
-## Building
+## Installing & Building
+
+```bash
+cargo install lumina-builder   # install from crates.io (once published)
+```
+
+From a source checkout:
 
 ```bash
 cargo run          # build and run natively (macOS, Linux, Windows)
 trunk serve        # build and serve WebGPU build at localhost:8080
 ```
 
-Requires sibling checkouts of `lumina`, `lumina-ui`, `fontdf`, `lumina-devtools`, and `cargo-ship` beside `lumina-builder`.
+While local path dependencies are active in development, building from source requires sibling checkouts of `lumina`, `lumina-ui`, `fontdf`, `android-text-input`, `lumina-devtools`, and `cargo-ship` beside `lumina-builder`.
 
 ## Contributing
 

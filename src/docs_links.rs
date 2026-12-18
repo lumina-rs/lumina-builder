@@ -9,7 +9,7 @@ use crate::materials_view::WorkspaceMode;
 
 /// Default public base URL for the hosted Lumina Builder Manual on desktop.
 #[cfg(not(target_arch = "wasm32"))]
-pub const DEFAULT_DOCS_BASE_URL: &str = "https://lumina-rs.github.io/docs/builder";
+pub const DEFAULT_DOCS_BASE_URL: &str = "https://lumina-rs.org/docs/builder";
 
 /// Environment variable overriding [`DEFAULT_DOCS_BASE_URL`] on desktop.
 #[cfg(not(target_arch = "wasm32"))]
@@ -165,12 +165,12 @@ mod tests {
     #[test]
     fn join_base_and_page_normalizes_slashes() {
         assert_eq!(
-            join_base_and_page("https://lumina-rs.github.io/docs/builder/", ""),
-            "https://lumina-rs.github.io/docs/builder/"
+            join_base_and_page("https://lumina-rs.org/docs/builder/", ""),
+            "https://lumina-rs.org/docs/builder/"
         );
         assert_eq!(
-            join_base_and_page("https://lumina-rs.github.io/docs/builder", "materials.html"),
-            "https://lumina-rs.github.io/docs/builder/materials.html"
+            join_base_and_page("https://lumina-rs.org/docs/builder", "materials.html"),
+            "https://lumina-rs.org/docs/builder/materials.html"
         );
         assert_eq!(
             join_base_and_page("/docs/builder/", "/distribute.html"),
@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn validate_url_allows_safe_links_and_rejects_unsafe_schemes_or_chars() {
-        assert!(validate_url("https://lumina-rs.github.io/docs/builder/").is_ok());
+        assert!(validate_url("https://lumina-rs.org/docs/builder/").is_ok());
         assert!(validate_url("http://127.0.0.1:8889/docs/builder/materials.html").is_ok());
         assert!(validate_url("/docs/builder/screens-and-layout.html").is_ok());
 
