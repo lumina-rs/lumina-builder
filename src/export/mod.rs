@@ -212,17 +212,23 @@ fn relative_path_between(from_dir: &Path, to_dir: &Path) -> String {
 /// local workspace is available.
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_cargo_toml_for_dir(dir: &Path, cargo_toml: &str) -> String {
+    let ws = locate_lumina_workspace_dir();
+    resolve_cargo_toml_for_dir_with_ws(dir, cargo_toml, ws.as_deref())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_cargo_toml_for_dir_with_ws(dir: &Path, cargo_toml: &str, ws: Option<&Path>) -> String {
     let sibling_lumina = dir.join("../lumina/Cargo.toml").is_file();
     let sibling_ui = dir.join("../lumina-ui/Cargo.toml").is_file();
     if sibling_lumina && sibling_ui {
         return cargo_toml.to_string();
     }
 
-    let Some(ws) = locate_lumina_workspace_dir() else {
+    let Some(ws) = ws else {
         return cargo_toml.to_string();
     };
     let canon_dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let canon_ws = std::fs::canonicalize(&ws).unwrap_or(ws);
+    let canon_ws = std::fs::canonicalize(ws).unwrap_or_else(|_| ws.to_path_buf());
 
     let lumina_rel = relative_path_between(&canon_dir, &canon_ws.join("lumina"))
         .replace('\\', "\\\\")
@@ -242,6 +248,12 @@ fn resolve_cargo_toml_for_dir(dir: &Path, cargo_toml: &str) -> String {
 /// `Cargo.toml` was updated.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn repair_broken_sibling_paths(dir: &Path) -> std::io::Result<bool> {
+    let ws = locate_lumina_workspace_dir();
+    repair_broken_sibling_paths_with_ws(dir, ws.as_deref())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn repair_broken_sibling_paths_with_ws(dir: &Path, ws: Option<&Path>) -> std::io::Result<bool> {
     let cargo_path = dir.join("Cargo.toml");
     if !cargo_path.is_file() {
         return Ok(false);
@@ -250,7 +262,7 @@ pub fn repair_broken_sibling_paths(dir: &Path) -> std::io::Result<bool> {
     if !existing.contains("path = \"../lumina\"") && !existing.contains("path = \"../lumina-ui\"") {
         return Ok(false);
     }
-    let updated = resolve_cargo_toml_for_dir(dir, &existing);
+    let updated = resolve_cargo_toml_for_dir_with_ws(dir, &existing, ws);
     if updated == existing {
         return Ok(false);
     }
@@ -2964,25 +2976,44 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn repair_broken_sibling_paths_updates_non_sibling_cargo_toml() {
-        let dir = std::env::temp_dir().join(format!(
+        let root = std::env::temp_dir().join(format!(
             "lumina-builder-repair-paths-{}",
             std::process::id()
         ));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+        let ws = root.join("workspace");
+        let dir = root.join("elsewhere/demo");
+        std::fs::create_dir_all(ws.join("lumina")).unwrap();
+        std::fs::create_dir_all(ws.join("lumina-ui")).unwrap();
+        std::fs::write(
+            ws.join("lumina/Cargo.toml"),
+            "[package]\nname = \"lumina-engine\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ws.join("lumina-ui/Cargo.toml"),
+            "[package]\nname = \"lumina-ui\"\n",
+        )
+        .unwrap();
         std::fs::create_dir_all(&dir).unwrap();
 
         let original = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nlumina = { package = \"lumina-engine\", path = \"../lumina\" }\nlumina-ui = { path = \"../lumina-ui\" }\n";
         std::fs::write(dir.join("Cargo.toml"), original).unwrap();
 
-        let repaired = repair_broken_sibling_paths(&dir).unwrap();
+        // Without a discoverable workspace, repair is a clean no-op.
+        assert!(!repair_broken_sibling_paths_with_ws(&dir, None).unwrap());
+
+        let repaired = repair_broken_sibling_paths_with_ws(&dir, Some(&ws)).unwrap();
         assert!(repaired, "should rewrite unresolved ../lumina paths");
         let after = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
         assert!(!after.contains("path = \"../lumina\""));
         assert!(!after.contains("path = \"../lumina-ui\""));
+        assert!(after.contains("path = \"../../workspace/lumina\""));
+        assert!(after.contains("path = \"../../workspace/lumina-ui\""));
         // Calling a second time is a no-op.
-        assert!(!repair_broken_sibling_paths(&dir).unwrap());
+        assert!(!repair_broken_sibling_paths_with_ws(&dir, Some(&ws)).unwrap());
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
