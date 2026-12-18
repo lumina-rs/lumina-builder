@@ -16,43 +16,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: lumina-builder
-
-      # Sibling path dependencies, read through per-repo deploy keys.
-      # fontdf, android-text-input, and lumina-devtools are optional or
-      # target-gated deps of lumina and lumina-ui that cargo still has to see
-      # to resolve the graph.
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/lumina
-          ssh-key: ${{ secrets.LUMINA_DEPLOY_KEY }}
-          path: lumina
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/lumina-ui
-          ssh-key: ${{ secrets.LUMINA_UI_DEPLOY_KEY }}
-          path: lumina-ui
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/fontdf
-          ssh-key: ${{ secrets.FONTDF_DEPLOY_KEY }}
-          path: fontdf
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/android-text-input
-          ssh-key: ${{ secrets.ANDROID_TEXT_INPUT_DEPLOY_KEY }}
-          path: android-text-input
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/lumina-devtools
-          ssh-key: ${{ secrets.LUMINA_DEVTOOLS_DEPLOY_KEY }}
-          path: lumina-devtools
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/cargo-ship
-          ssh-key: ${{ secrets.CARGO_SHIP_DEPLOY_KEY }}
-          path: cargo-ship
 
       # gtk3/libxdo: lumina's desktop stack links tray-icon and muda on
       # Linux. wayland/xkbcommon: winit's Linux backends.
@@ -67,18 +30,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-          workspaces: lumina-builder
 
       # --all-targets reaches the examples, which are the export generator's
       # own output: checking them compiles generated code against the real
       # lumina-ui, so an upstream API change cannot quietly break every
       # exported project while the builder itself still builds.
       - name: cargo check
-        working-directory: lumina-builder
         run: cargo check --all-targets
 
       - name: cargo clippy
-        working-directory: lumina-builder
         run: cargo lint
 
   wasm:
@@ -86,43 +46,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: lumina-builder
-
-      # Sibling path dependencies, read through per-repo deploy keys.
-      # fontdf, android-text-input, and lumina-devtools are optional or
-      # target-gated deps of lumina and lumina-ui that cargo still has to see
-      # to resolve the graph.
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/lumina
-          ssh-key: ${{ secrets.LUMINA_DEPLOY_KEY }}
-          path: lumina
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/lumina-ui
-          ssh-key: ${{ secrets.LUMINA_UI_DEPLOY_KEY }}
-          path: lumina-ui
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/fontdf
-          ssh-key: ${{ secrets.FONTDF_DEPLOY_KEY }}
-          path: fontdf
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/android-text-input
-          ssh-key: ${{ secrets.ANDROID_TEXT_INPUT_DEPLOY_KEY }}
-          path: android-text-input
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/lumina-devtools
-          ssh-key: ${{ secrets.LUMINA_DEVTOOLS_DEPLOY_KEY }}
-          path: lumina-devtools
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/cargo-ship
-          ssh-key: ${{ secrets.CARGO_SHIP_DEPLOY_KEY }}
-          path: cargo-ship
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -132,7 +55,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-          workspaces: lumina-builder
           key: wasm32
 
       # The web build is what `trunk serve` ships; nothing native exercises
@@ -141,11 +63,9 @@ jobs:
       # the test and example targets too, which is what keeps a desktop-only
       # API from being tested unconditionally.
       - name: cargo check (wasm32)
-        working-directory: lumina-builder
         run: cargo check --target wasm32-unknown-unknown --all-targets
 
       - name: cargo clippy (wasm32)
-        working-directory: lumina-builder
         run: cargo lint-web
 
   test:
@@ -153,43 +73,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: lumina-builder
-
-      # Sibling path dependencies, read through per-repo deploy keys.
-      # fontdf, android-text-input, and lumina-devtools are optional or
-      # target-gated deps of lumina and lumina-ui that cargo still has to see
-      # to resolve the graph.
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/lumina
-          ssh-key: ${{ secrets.LUMINA_DEPLOY_KEY }}
-          path: lumina
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/lumina-ui
-          ssh-key: ${{ secrets.LUMINA_UI_DEPLOY_KEY }}
-          path: lumina-ui
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/fontdf
-          ssh-key: ${{ secrets.FONTDF_DEPLOY_KEY }}
-          path: fontdf
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/android-text-input
-          ssh-key: ${{ secrets.ANDROID_TEXT_INPUT_DEPLOY_KEY }}
-          path: android-text-input
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/lumina-devtools
-          ssh-key: ${{ secrets.LUMINA_DEVTOOLS_DEPLOY_KEY }}
-          path: lumina-devtools
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/cargo-ship
-          ssh-key: ${{ secrets.CARGO_SHIP_DEPLOY_KEY }}
-          path: cargo-ship
 
       # gtk3/libxdo: lumina's desktop stack links tray-icon and muda on
       # Linux. wayland/xkbcommon: winit's Linux backends.
@@ -209,11 +92,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-          workspaces: lumina-builder
           key: test
 
       - name: cargo test
-        working-directory: lumina-builder
         run: cargo test
 
   fmt:
@@ -231,44 +112,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: lumina-builder
-
-      # Sibling path dependencies, read through per-repo deploy keys.
-      # fontdf, android-text-input, and lumina-devtools are optional or
-      # target-gated deps of lumina and lumina-ui that cargo still has to see
-      # to resolve the graph.
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/lumina
-          ssh-key: ${{ secrets.LUMINA_DEPLOY_KEY }}
-          path: lumina
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/lumina-ui
-          ssh-key: ${{ secrets.LUMINA_UI_DEPLOY_KEY }}
-          path: lumina-ui
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/fontdf
-          ssh-key: ${{ secrets.FONTDF_DEPLOY_KEY }}
-          path: fontdf
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/android-text-input
-          ssh-key: ${{ secrets.ANDROID_TEXT_INPUT_DEPLOY_KEY }}
-          path: android-text-input
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/lumina-devtools
-          ssh-key: ${{ secrets.LUMINA_DEVTOOLS_DEPLOY_KEY }}
-          path: lumina-devtools
-      - uses: actions/checkout@v4
-        with:
-          repository: lumina-rs/cargo-ship
-          ssh-key: ${{ secrets.CARGO_SHIP_DEPLOY_KEY }}
-          path: cargo-ship
 
       - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          manifest-path: lumina-builder/Cargo.toml
