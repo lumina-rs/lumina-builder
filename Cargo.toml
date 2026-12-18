@@ -33,8 +33,8 @@ devtools = ["lumina-ui/devtools"]
 profiler = ["lumina/profiler", "lumina-ui/profiler"]
 
 [dependencies]
-lumina = { package = "lumina-engine", version = "0.1", path = "../lumina", features = ["serde", "webgpu"] }
-lumina-ui = { version = "0.1", path = "../lumina-ui", features = ["serde", "raster-images-extra"] }
+lumina = { package = "lumina-engine", version = "0.1", features = ["serde", "webgpu"] }
+lumina-ui = { version = "0.1", features = ["serde", "raster-images-extra"] }
 
 # Serialization for UI description format & theme documents
 serde = { version = "1", features = ["derive"] }
@@ -54,14 +54,14 @@ dirs = "6"
 # Safe local timezone offset for Version History / Recovery timestamps
 time = { version = "0.3", features = ["local-offset"] }
 # Native build & distribution pipeline
-cargo-ship = { package = "cargo-ship-cli", version = "0.1", path = "../cargo-ship", default-features = false }
+cargo-ship = { package = "cargo-ship-cli", version = "0.1", default-features = false }
 # Wire protocol types and WebSocket client for Live Connect (§5)
-lumina-devtools = { version = "0.1", path = "../lumina-devtools", default-features = false }
+lumina-devtools = { version = "0.1", default-features = false }
 tungstenite = "0.28"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # Spin up an in-process DevToolsServer for Live Connect loopback tests.
-lumina-devtools = { version = "0.1", path = "../lumina-devtools", features = ["websocket"] }
+lumina-devtools = { version = "0.1", features = ["websocket"] }
 
 # Web-only dependencies
 [target.'cfg(target_arch = "wasm32")'.dependencies]
