@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-18
+
+### Fixed
+- Generated `Cargo.toml` files in exported projects now declare crates.io version requirements (`lumina-engine = "0.1"` and `lumina-ui = "0.1"`) instead of pre-publish relative `../lumina` / `../lumina-ui` paths, so exported crates build standalone out of the box.
+- Legacy pre-`0.1.1` exports with broken relative `../lumina` / `../lumina-ui` paths now auto-upgrade to crates.io version requirements during Build & Distribute when no local sibling workspace is present.
+- Standalone source builds and tests no longer require sibling `lumina` / `lumina-ui` checkouts beside `lumina-builder`.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added
