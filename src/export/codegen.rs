@@ -2582,6 +2582,24 @@ fn required_ui_features(
     features
 }
 
+/// Returns the Cargo SemVer requirement for lockstep `lumina-engine` /
+/// `lumina-ui` dependencies derived from this crate's own version
+/// (`"0.1"` for `0.1.x`, `"0.2"` for `0.2.x`, `"1"` for `1.x.y`).
+pub(super) fn lumina_dep_version_req() -> String {
+    lumina_dep_version_req_for(
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR"),
+    )
+}
+
+fn lumina_dep_version_req_for(major: &str, minor: &str) -> String {
+    if major == "0" {
+        format!("0.{minor}")
+    } else {
+        major.to_string()
+    }
+}
+
 /// Emits `Cargo.toml` for the exported standalone crate (scaffolded once, then
 /// user-owned). Declares both `lumina` (`lumina-engine`) and `lumina-ui` as
 /// direct dependencies because `ui.rs` imports core types not re-exported by
@@ -2589,6 +2607,7 @@ fn required_ui_features(
 /// `lumina-ui` capabilities this project uses.
 fn cargo_toml(project: &Project, crate_name: &str, ui_features: &[&str]) -> String {
     let version = sanitize_semver(&project.metadata.app_version);
+    let dep_version = lumina_dep_version_req();
     let mut out = String::new();
     out.push_str("[package]\n");
     let _ = writeln!(out, "name = \"{crate_name}\"");
@@ -2618,14 +2637,10 @@ fn cargo_toml(project: &Project, crate_name: &str, ui_features: &[&str]) -> Stri
     out.push_str("[[bin]]\n");
     let _ = writeln!(out, "name = \"{crate_name}\"");
     out.push_str("path = \"src/main.rs\"\n\n");
-    out.push_str(
-        "# Lumina is not yet published to crates.io; path dependencies expect this crate\n",
-    );
-    out.push_str("# to sit beside the `lumina` and `lumina-ui` checkouts. Adjust these paths if\n");
-    out.push_str("# you exported elsewhere, or switch to version strings once published.\n");
     out.push_str("[dependencies]\n");
-    out.push_str(
-        "lumina = { package = \"lumina-engine\", path = \"../lumina\", default-features = false }\n",
+    let _ = writeln!(
+        out,
+        "lumina = {{ package = \"lumina-engine\", version = \"{dep_version}\", default-features = false }}"
     );
     let feat_list = ui_features
         .iter()
@@ -2634,7 +2649,7 @@ fn cargo_toml(project: &Project, crate_name: &str, ui_features: &[&str]) -> Stri
         .join(", ");
     let _ = writeln!(
         out,
-        "lumina-ui = {{ path = \"../lumina-ui\", default-features = false, features = [{feat_list}] }}"
+        "lumina-ui = {{ version = \"{dep_version}\", default-features = false, features = [{feat_list}] }}"
     );
 
     out.push('\n');
@@ -3204,12 +3219,20 @@ mod tests {
         assert!(toml.contains("authors = [\"Ada <ada@example.com>\"]"));
         assert!(toml.contains("[workspace]"));
         assert!(toml.contains(
-            "lumina = { package = \"lumina-engine\", path = \"../lumina\", default-features = false }"
+            "lumina = { package = \"lumina-engine\", version = \"0.1\", default-features = false }"
         ));
         assert!(toml.contains(
-            "lumina-ui = { path = \"../lumina-ui\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\"] }"
+            "lumina-ui = { version = \"0.1\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\"] }"
         ));
         assert!(toml.contains("opt-level = \"z\""));
+    }
+
+    #[test]
+    fn lumina_dep_version_req_tracks_lockstep_breaking_boundary() {
+        assert_eq!(lumina_dep_version_req_for("0", "1"), "0.1");
+        assert_eq!(lumina_dep_version_req_for("0", "2"), "0.2");
+        assert_eq!(lumina_dep_version_req_for("1", "0"), "1");
+        assert_eq!(lumina_dep_version_req_for("2", "5"), "2");
     }
 
     #[test]

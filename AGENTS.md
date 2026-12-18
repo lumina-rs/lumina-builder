@@ -60,7 +60,7 @@ trunk serve        # build and serve for web (wasm32) at localhost:8080
 trunk build        # web production build to dist/
 ```
 
-**Requires sibling checkouts** of `lumina` and `lumina-ui` at `../lumina` and `../lumina-ui` (referenced as path dependencies in `Cargo.toml`).
+Dependencies (`lumina-engine`, `lumina-ui`, `lumina-devtools`, `cargo-ship-cli`) resolve from crates.io. For coordinated cross-repo edits, override locally via `[patch.crates-io]` in `<workspace>/.cargo/config.toml`.
 
 Rust edition 2024, minimum toolchain version 1.94.
 
@@ -68,9 +68,9 @@ Rust edition 2024, minimum toolchain version 1.94.
 
 ```
 lumina-builder (this crate — application binary)
-├── lumina-ui   (widget toolkit — ../lumina-ui, path dep)
-├── lumina      (rendering, layout, events — ../lumina, path dep)
-└── cargo-ship  (build/bundle/sign/distribute — ../cargo-ship, library dep)
+├── lumina-ui   (widget toolkit — crates.io)
+├── lumina      (rendering, layout, events — crates.io)
+└── cargo-ship  (build/bundle/sign/distribute — crates.io library dep)
 ```
 
 The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose widgets belong in `lumina-ui`; editor-specific infrastructure (description format, canvas, code export) lives here.
@@ -146,8 +146,8 @@ If the correct solution requires something `lumina` or `lumina-ui` doesn't have 
 ## Dependencies
 
 - `serde` / `serde_json` — serialization for the UI description format
-- `lumina` / `lumina-ui` — local path dependencies (not from crates.io)
-- `cargo-ship` (`cargo_ship`) — library dependency for Build & Distribute (path dep `../cargo-ship`)
+- `lumina-engine` / `lumina-ui` — engine and widget toolkit (crates.io)
+- `cargo-ship-cli` (`cargo_ship`) — library dependency for Build & Distribute (crates.io)
 
 ## Visual Verification with MCP Server
 

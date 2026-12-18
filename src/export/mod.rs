@@ -207,15 +207,10 @@ fn relative_path_between(from_dir: &Path, to_dir: &Path) -> String {
     }
 }
 
-/// Rewrites default `path = "../lumina"` and `path = "../lumina-ui"` entries
-/// in `cargo_toml` when `dir` is not a direct sibling of those checkouts and a
-/// local workspace is available.
-#[cfg(not(target_arch = "wasm32"))]
-fn resolve_cargo_toml_for_dir(dir: &Path, cargo_toml: &str) -> String {
-    let ws = locate_lumina_workspace_dir();
-    resolve_cargo_toml_for_dir_with_ws(dir, cargo_toml, ws.as_deref())
-}
-
+/// Rewrites legacy `path = "../lumina"` and `path = "../lumina-ui"` entries
+/// in `cargo_toml` when `dir` is not a direct sibling of those checkouts:
+/// points at a discovered local workspace when available, otherwise upgrades
+/// them to crates.io version requirements.
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_cargo_toml_for_dir_with_ws(dir: &Path, cargo_toml: &str, ws: Option<&Path>) -> String {
     let sibling_lumina = dir.join("../lumina/Cargo.toml").is_file();
@@ -225,7 +220,16 @@ fn resolve_cargo_toml_for_dir_with_ws(dir: &Path, cargo_toml: &str, ws: Option<&
     }
 
     let Some(ws) = ws else {
-        return cargo_toml.to_string();
+        let dep_version = codegen::lumina_dep_version_req();
+        return cargo_toml
+            .replace(
+                "path = \"../lumina\"",
+                &format!("version = \"{dep_version}\""),
+            )
+            .replace(
+                "path = \"../lumina-ui\"",
+                &format!("version = \"{dep_version}\""),
+            );
     };
     let canon_dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let canon_ws = std::fs::canonicalize(ws).unwrap_or_else(|_| ws.to_path_buf());
@@ -242,10 +246,10 @@ fn resolve_cargo_toml_for_dir_with_ws(dir: &Path, cargo_toml: &str, ws: Option<&
         .replace("path = \"../lumina-ui\"", &format!("path = \"{ui_rel}\""))
 }
 
-/// Repairs unresolved `path = "../lumina"` / `path = "../lumina-ui"` entries
-/// in an existing exported `Cargo.toml` when the crate lives outside the
-/// sibling workspace and local checkouts can be located. Returns `Ok(true)` if
-/// `Cargo.toml` was updated.
+/// Repairs unresolved legacy `path = "../lumina"` / `path = "../lumina-ui"`
+/// entries in an existing exported `Cargo.toml` by pointing them at discovered
+/// local checkouts or upgrading them to crates.io version requirements. Returns
+/// `Ok(true)` if `Cargo.toml` was updated.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn repair_broken_sibling_paths(dir: &Path) -> std::io::Result<bool> {
     let ws = locate_lumina_workspace_dir();
@@ -1167,11 +1171,8 @@ pub fn append_missing_handler_stubs(
 /// Always overwrites `src/ui.rs` and `src/main.rs`. Writes `src/app.rs`,
 /// `Cargo.toml`, `index.html`, and `.gitignore` **only** if absent so
 /// user-written logic, dependencies, and web shell customizations are never
-/// clobbered. When `dir` is not directly beside the `lumina`/`lumina-ui`
-/// checkouts, rewrites the generated `Cargo.toml`'s sibling paths to the
-/// relative path to the local checkouts so the crate builds out of the box.
-/// Persists [`MANIFEST_FILENAME`] at the crate root and returns per-file
-/// outcomes plus the diff against any prior manifest.
+/// clobbered. Persists [`MANIFEST_FILENAME`] at the crate root and returns
+/// per-file outcomes plus the diff against any prior manifest.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_to_dir(
     dir: &Path,
@@ -1181,7 +1182,6 @@ pub fn write_to_dir(
     std::fs::create_dir_all(&src_dir)?;
 
     let prev_manifest = read_manifest(dir);
-    let resolved_cargo_toml = resolve_cargo_toml_for_dir(dir, &generated.cargo_toml);
 
     let mut generated_files: Vec<(&'static str, &str)> = vec![
         ("src/ui.rs", &generated.ui_rs),
@@ -1221,7 +1221,7 @@ pub fn write_to_dir(
     }
     let mut user_owned_files: Vec<(&'static str, &str)> = vec![
         ("src/app.rs", &generated.app_rs),
-        ("Cargo.toml", &resolved_cargo_toml),
+        ("Cargo.toml", &generated.cargo_toml),
         ("index.html", &generated.index_html),
         (".gitignore", &generated.gitignore),
     ];
@@ -2725,38 +2725,17 @@ mod tests {
     }
 
     /// End-to-end verification that the emitted Cargo crate (manifest, layout,
-    /// and sources) resolves against sibling `lumina` / `lumina-ui` checkouts
+    /// and sources) resolves `lumina-engine` and `lumina-ui` from crates.io
     /// and compiles cleanly with `-D warnings`. Marked `#[ignore]` so ordinary
     /// `cargo test` stays fast; run with `cargo test exported_crates_compile -- --ignored`.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore]
     fn exported_crates_compile_cleanly() {
-        let workspace_parent = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("lumina-builder sits beside sibling checkouts");
         let stage =
             std::env::temp_dir().join(format!("lumina-builder-compile-e2e-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&stage);
         std::fs::create_dir_all(&stage).unwrap();
-
-        // Expose the real sibling repos beside the exported crate so the
-        // unmodified `path = "../lumina"` and `path = "../lumina-ui"` entries
-        // in the emitted Cargo.toml resolve identically to a real export.
-        #[cfg(unix)]
-        for sibling in [
-            "lumina",
-            "lumina-ui",
-            "fontdf",
-            "lumina-devtools",
-            "android-text-input",
-            "seatd-client",
-        ] {
-            let src = workspace_parent.join(sibling);
-            if src.exists() {
-                std::os::unix::fs::symlink(&src, stage.join(sibling)).unwrap();
-            }
-        }
 
         let mut custom_theme_project = minimal_project();
         custom_theme_project.metadata.name = "Custom Theme App".to_string();
@@ -2885,28 +2864,10 @@ mod tests {
     #[test]
     #[ignore = "shells out to cargo check --target wasm32-unknown-unknown on exported crates"]
     fn exported_crates_compile_for_wasm32() {
-        let workspace_parent = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("lumina-builder sits beside sibling checkouts");
         let stage =
             std::env::temp_dir().join(format!("lumina-builder-wasm32-e2e-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&stage);
         std::fs::create_dir_all(&stage).unwrap();
-
-        #[cfg(unix)]
-        for sibling in [
-            "lumina",
-            "lumina-ui",
-            "fontdf",
-            "lumina-devtools",
-            "android-text-input",
-            "seatd-client",
-        ] {
-            let src = workspace_parent.join(sibling);
-            if src.exists() {
-                std::os::unix::fs::symlink(&src, stage.join(sibling)).unwrap();
-            }
-        }
 
         let mut custom_theme_project = minimal_project();
         custom_theme_project.metadata.name = "Custom Theme App".to_string();
@@ -3000,9 +2961,6 @@ mod tests {
         let original = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nlumina = { package = \"lumina-engine\", path = \"../lumina\" }\nlumina-ui = { path = \"../lumina-ui\" }\n";
         std::fs::write(dir.join("Cargo.toml"), original).unwrap();
 
-        // Without a discoverable workspace, repair is a clean no-op.
-        assert!(!repair_broken_sibling_paths_with_ws(&dir, None).unwrap());
-
         let repaired = repair_broken_sibling_paths_with_ws(&dir, Some(&ws)).unwrap();
         assert!(repaired, "should rewrite unresolved ../lumina paths");
         let after = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
@@ -3012,6 +2970,17 @@ mod tests {
         assert!(after.contains("path = \"../../workspace/lumina-ui\""));
         // Calling a second time is a no-op.
         assert!(!repair_broken_sibling_paths_with_ws(&dir, Some(&ws)).unwrap());
+
+        // Without a discoverable workspace, legacy ../lumina paths upgrade to
+        // crates.io version requirements.
+        let standalone = root.join("standalone/demo");
+        std::fs::create_dir_all(&standalone).unwrap();
+        std::fs::write(standalone.join("Cargo.toml"), original).unwrap();
+        assert!(repair_broken_sibling_paths_with_ws(&standalone, None).unwrap());
+        let upgraded = std::fs::read_to_string(standalone.join("Cargo.toml")).unwrap();
+        assert!(upgraded.contains("lumina = { package = \"lumina-engine\", version = \"0.1\" }"));
+        assert!(upgraded.contains("lumina-ui = { version = \"0.1\" }"));
+        assert!(!repair_broken_sibling_paths_with_ws(&standalone, None).unwrap());
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3136,7 +3105,7 @@ mod tests {
             );
             assert!(
                 generated.cargo_toml.contains(
-                    "lumina-ui = { path = \"../lumina-ui\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\", \"serde\"] }"
+                    "lumina-ui = { version = \"0.1\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\", \"serde\"] }"
                 ),
                 "unexpected Cargo.toml:\n{}",
                 generated.cargo_toml

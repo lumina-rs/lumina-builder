@@ -80,17 +80,17 @@ The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose wi
 ## Installing & Building
 
 ```bash
-cargo install lumina-builder   # install from crates.io (once published)
+cargo install lumina-builder
 ```
 
-From a source checkout:
+From a standalone source checkout:
 
 ```bash
 cargo run          # build and run natively (macOS, Linux, Windows)
 trunk serve        # build and serve WebGPU build at localhost:8080
 ```
 
-While local path dependencies are active in development, building from source requires sibling checkouts of `lumina`, `lumina-ui`, `fontdf`, `android-text-input`, `lumina-devtools`, and `cargo-ship` beside `lumina-builder`.
+Dependencies (`lumina-engine`, `lumina-ui`, `lumina-devtools`, and `cargo-ship-cli`) resolve from crates.io. For local cross-repo development against sibling checkouts, add a `[patch.crates-io]` section in a parent `.cargo/config.toml` (see `lumina/RELEASING.md`).
 
 ## Contributing
 
