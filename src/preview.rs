@@ -2091,288 +2091,290 @@ impl PreviewState {
                     EventResult::Consume
                 }));
 
-            let (layer_style, presented_card, card_transition): (Style, View, ViewTransition) =
-                match &ov.presentation {
-                    ScreenPresentation::Modal {
-                        max_width,
-                        max_height,
-                    } => {
-                        // Mirror `lumina_ui::StandardResolver::resolve_presentation`:
-                        // optional caps clamp to the artboard; `None` gives the
-                        // root the full artboard bounds with no hidden 420px cap.
-                        let root_style = screen
-                            .root
-                            .effective_style(proj.breakpoints.classify(artboard_w));
-                        let avail_w = max_width.map(|w| w.min(artboard_w)).unwrap_or(artboard_w);
-                        let avail_h = max_height.map(|h| h.min(artboard_h)).unwrap_or(artboard_h);
-                        let mut card_style = Style::new()
-                            .column()
-                            .max_width(avail_w)
-                            .max_height(avail_h)
-                            .pointer_events(true);
-                        if matches!(root_style.width, Some(Dimension::Percent(_))) {
-                            card_style = card_style.width(avail_w);
-                        }
-                        if matches!(root_style.height, Some(Dimension::Percent(_))) {
-                            card_style = card_style.height(avail_h);
-                        }
-                        if !root_owns_surface {
-                            card_style = widget_render::apply_overlay_surface(
-                                card_style,
-                                app_theme,
-                                Some(12.0),
-                            )
-                            .overflow(Overflow::Hidden);
-                        }
-                        let card = View::new()
-                            .key(format!("preview-ov-card-{ov_id}"))
-                            .style(card_style)
-                            .child(body);
-                        (
-                            Style::new()
-                                .absolute()
-                                .left(0.0)
-                                .top(0.0)
-                                .width_percent(100.0)
-                                .height_percent(100.0)
-                                .z_index(base_z + 2.0)
-                                .center()
-                                .pointer_events_none(),
-                            card,
-                            ViewTransition::scale_and_fade(0.95),
-                        )
+            let (layer_style, presented_card, enter_transition, exit_transition) = match &ov
+                .presentation
+            {
+                ScreenPresentation::Modal {
+                    max_width,
+                    max_height,
+                } => {
+                    // Mirror `lumina_ui::StandardResolver::resolve_presentation`:
+                    // optional caps clamp to the artboard; `None` gives the
+                    // root the full artboard bounds with no hidden 420px cap.
+                    let root_style = screen
+                        .root
+                        .effective_style(proj.breakpoints.classify(artboard_w));
+                    let avail_w = max_width.map(|w| w.min(artboard_w)).unwrap_or(artboard_w);
+                    let avail_h = max_height.map(|h| h.min(artboard_h)).unwrap_or(artboard_h);
+                    let mut card_style = Style::new()
+                        .column()
+                        .max_width(avail_w)
+                        .max_height(avail_h)
+                        .pointer_events(true);
+                    if matches!(root_style.width, Some(Dimension::Percent(_))) {
+                        card_style = card_style.width(avail_w);
                     }
-
-                    ScreenPresentation::Sheet { detent, grabber } => {
-                        let sheet_h = detent
-                            .map(|d| d.resolve(artboard_h))
-                            .unwrap_or(0.5 * artboard_h)
-                            .clamp(80.0, artboard_h);
-                        let mut children = Vec::with_capacity(2);
-                        if *grabber {
-                            let pill = View::new().style(
-                                Style::new()
-                                    .width(36.0)
-                                    .height(4.0)
-                                    .corner_radius(Radius::Px(2.0))
-                                    .background(border_col),
-                            );
-                            children.push(
-                                View::new()
-                                    .style(
-                                        Style::new()
-                                            .width_percent(100.0)
-                                            .height(20.0)
-                                            .flex_shrink(0.0)
-                                            .center(),
-                                    )
-                                    .child(pill),
-                            );
-                        }
-                        children.push(
-                            View::new()
-                                .style(
-                                    Style::new()
-                                        .column()
-                                        .width_percent(100.0)
-                                        .flex_grow(1.0)
-                                        .min_height(0.0),
-                                )
-                                .child(body),
-                        );
-                        let sheet_style = widget_render::apply_overlay_surface(
-                            Style::new()
-                                .absolute()
-                                .left(0.0)
-                                .bottom(0.0)
-                                .width_percent(100.0)
-                                .height(sheet_h)
-                                .column()
-                                .corner_radii([
-                                    Radius::Px(14.0),
-                                    Radius::Px(14.0),
-                                    Radius::None,
-                                    Radius::None,
-                                ])
-                                .overflow(Overflow::Hidden)
-                                .pointer_events(true),
-                            app_theme,
-                            None,
-                        );
-
-                        let sheet = View::new()
-                            .key(format!("preview-ov-card-{ov_id}"))
-                            .style(sheet_style)
-                            .on_pan(
-                                PanGesture::new(PanAxis::Vertical),
-                                clone!([self => st_swipe], move |phase| match phase {
-                                    PanPhase::End {
-                                        translation_y,
-                                        velocity_y,
-                                        ..
-                                    } => {
-                                        if translation_y > 60.0 || velocity_y > 400.0 {
-                                            st_swipe.dismiss_overlay_by_id(ov_id);
-                                        }
-                                        EventResult::Release
-                                    }
-                                    PanPhase::Begin { .. } | PanPhase::Update { .. } => {
-                                        EventResult::Consume
-                                    }
-                                    PanPhase::Cancel => EventResult::Release,
-                                }),
-                            )
-                            .children(children);
-                        (
-                            Style::new()
-                                .absolute()
-                                .left(0.0)
-                                .top(0.0)
-                                .width_percent(100.0)
-                                .height_percent(100.0)
-                                .z_index(base_z + 2.0)
-                                .pointer_events_none(),
-                            sheet,
-                            ViewTransition::offset(0.0, sheet_h),
-                        )
+                    if matches!(root_style.height, Some(Dimension::Percent(_))) {
+                        card_style = card_style.height(avail_h);
                     }
-
-                    ScreenPresentation::Drawer { edge, size } => {
-                        let axis_len = if edge.is_horizontal() {
-                            artboard_w
-                        } else {
-                            artboard_h
-                        };
-                        let clamped = size.clamp(120.0, axis_len);
-                        let (mut style, slide, pan_axis, dismiss_sign) = match edge {
-                            DrawerEdgeKind::Leading => (
-                                Style::new()
-                                    .absolute()
-                                    .left(0.0)
-                                    .top(0.0)
-                                    .width(clamped)
-                                    .height_percent(100.0),
-                                ViewTransition::offset(-clamped, 0.0),
-                                PanAxis::Horizontal,
-                                -1.0_f32,
-                            ),
-                            DrawerEdgeKind::Trailing => (
-                                Style::new()
-                                    .absolute()
-                                    .right(0.0)
-                                    .top(0.0)
-                                    .width(clamped)
-                                    .height_percent(100.0),
-                                ViewTransition::offset(clamped, 0.0),
-                                PanAxis::Horizontal,
-                                1.0_f32,
-                            ),
-                            DrawerEdgeKind::Top => (
-                                Style::new()
-                                    .absolute()
-                                    .left(0.0)
-                                    .top(0.0)
-                                    .width_percent(100.0)
-                                    .height(clamped),
-                                ViewTransition::offset(0.0, -clamped),
-                                PanAxis::Vertical,
-                                -1.0_f32,
-                            ),
-                            DrawerEdgeKind::Bottom => (
-                                Style::new()
-                                    .absolute()
-                                    .left(0.0)
-                                    .bottom(0.0)
-                                    .width_percent(100.0)
-                                    .height(clamped),
-                                ViewTransition::offset(0.0, clamped),
-                                PanAxis::Vertical,
-                                1.0_f32,
-                            ),
-                        };
-                        style = style
-                            .column()
-                            .overflow(Overflow::Hidden)
-                            .pointer_events(true);
-                        if !root_owns_drawer_surface {
-                            style = widget_render::apply_overlay_surface(style, app_theme, None);
-                        }
-
-                        let drawer = View::new()
-                            .key(format!("preview-ov-card-{ov_id}"))
-                            .style(style)
-                            .on_pan(
-                                PanGesture::new(pan_axis),
-                                clone!([self => st_swipe], move |phase| match phase {
-                                    PanPhase::End {
-                                        translation_x,
-                                        translation_y,
-                                        velocity_x,
-                                        velocity_y,
-                                        ..
-                                    } => {
-                                        let (t, v) = match pan_axis {
-                                            PanAxis::Horizontal => (translation_x, velocity_x),
-                                            PanAxis::Vertical => (translation_y, velocity_y),
-                                        };
-                                        if t * dismiss_sign > 60.0 || v * dismiss_sign > 400.0 {
-                                            st_swipe.dismiss_overlay_by_id(ov_id);
-                                        }
-                                        EventResult::Release
-                                    }
-                                    PanPhase::Begin { .. } | PanPhase::Update { .. } => {
-                                        EventResult::Consume
-                                    }
-                                    PanPhase::Cancel => EventResult::Release,
-                                }),
-                            )
-                            .child(body);
-                        (
-                            Style::new()
-                                .absolute()
-                                .left(0.0)
-                                .top(0.0)
-                                .width_percent(100.0)
-                                .height_percent(100.0)
-                                .z_index(base_z + 2.0)
-                                .pointer_events_none(),
-                            drawer,
-                            slide,
-                        )
+                    if !root_owns_surface {
+                        card_style =
+                            widget_render::apply_overlay_surface(card_style, app_theme, Some(12.0))
+                                .overflow(Overflow::Hidden);
                     }
-
-                    ScreenPresentation::Fullscreen | ScreenPresentation::Replace => (
+                    let card = View::new()
+                        .key(format!("preview-ov-card-{ov_id}"))
+                        .style(card_style)
+                        .child(body);
+                    (
                         Style::new()
                             .absolute()
                             .left(0.0)
                             .top(0.0)
                             .width_percent(100.0)
                             .height_percent(100.0)
-                            .z_index(base_z + 2.0),
+                            .z_index(base_z + 2.0)
+                            .center()
+                            .pointer_events_none(),
+                        card,
+                        ViewTransition::modal(0.97, 0.4),
+                        ViewTransition::scale_and_fade(0.97),
+                    )
+                }
+
+                ScreenPresentation::Sheet { detent, grabber } => {
+                    let sheet_h = detent
+                        .map(|d| d.resolve(artboard_h))
+                        .unwrap_or(0.5 * artboard_h)
+                        .clamp(80.0, artboard_h);
+                    let mut children = Vec::with_capacity(2);
+                    if *grabber {
+                        let pill = View::new().style(
+                            Style::new()
+                                .width(36.0)
+                                .height(4.0)
+                                .corner_radius(Radius::Px(2.0))
+                                .background(border_col),
+                        );
+                        children.push(
+                            View::new()
+                                .style(
+                                    Style::new()
+                                        .width_percent(100.0)
+                                        .height(20.0)
+                                        .flex_shrink(0.0)
+                                        .center(),
+                                )
+                                .child(pill),
+                        );
+                    }
+                    children.push(
                         View::new()
-                            .key(format!("preview-ov-card-{ov_id}"))
                             .style(
                                 Style::new()
-                                    .absolute()
-                                    .left(0.0)
-                                    .top(0.0)
-                                    .width_percent(100.0)
-                                    .height_percent(100.0)
                                     .column()
-                                    .background(app_theme.colors().background)
-                                    .overflow(Overflow::Hidden)
-                                    .pointer_events(true),
+                                    .width_percent(100.0)
+                                    .flex_grow(1.0)
+                                    .min_height(0.0),
                             )
                             .child(body),
-                        ViewTransition::fade(),
-                    ),
-                };
+                    );
+                    let sheet_style = widget_render::apply_overlay_surface(
+                        Style::new()
+                            .absolute()
+                            .left(0.0)
+                            .bottom(0.0)
+                            .width_percent(100.0)
+                            .height(sheet_h)
+                            .column()
+                            .corner_radii([
+                                Radius::Px(14.0),
+                                Radius::Px(14.0),
+                                Radius::None,
+                                Radius::None,
+                            ])
+                            .overflow(Overflow::Hidden)
+                            .pointer_events(true),
+                        app_theme,
+                        None,
+                    );
+
+                    let sheet = View::new()
+                        .key(format!("preview-ov-card-{ov_id}"))
+                        .style(sheet_style)
+                        .on_pan(
+                            PanGesture::new(PanAxis::Vertical),
+                            clone!([self => st_swipe], move |phase| match phase {
+                                PanPhase::End {
+                                    translation_y,
+                                    velocity_y,
+                                    ..
+                                } => {
+                                    if translation_y > 60.0 || velocity_y > 400.0 {
+                                        st_swipe.dismiss_overlay_by_id(ov_id);
+                                    }
+                                    EventResult::Release
+                                }
+                                PanPhase::Begin { .. } | PanPhase::Update { .. } => {
+                                    EventResult::Consume
+                                }
+                                PanPhase::Cancel => EventResult::Release,
+                            }),
+                        )
+                        .children(children);
+                    (
+                        Style::new()
+                            .absolute()
+                            .left(0.0)
+                            .top(0.0)
+                            .width_percent(100.0)
+                            .height_percent(100.0)
+                            .z_index(base_z + 2.0)
+                            .pointer_events_none(),
+                        sheet,
+                        ViewTransition::offset(0.0, sheet_h),
+                        ViewTransition::offset(0.0, sheet_h),
+                    )
+                }
+
+                ScreenPresentation::Drawer { edge, size } => {
+                    let axis_len = if edge.is_horizontal() {
+                        artboard_w
+                    } else {
+                        artboard_h
+                    };
+                    let clamped = size.clamp(120.0, axis_len);
+                    let (mut style, slide, pan_axis, dismiss_sign) = match edge {
+                        DrawerEdgeKind::Leading => (
+                            Style::new()
+                                .absolute()
+                                .left(0.0)
+                                .top(0.0)
+                                .width(clamped)
+                                .height_percent(100.0),
+                            ViewTransition::offset(-clamped, 0.0),
+                            PanAxis::Horizontal,
+                            -1.0_f32,
+                        ),
+                        DrawerEdgeKind::Trailing => (
+                            Style::new()
+                                .absolute()
+                                .right(0.0)
+                                .top(0.0)
+                                .width(clamped)
+                                .height_percent(100.0),
+                            ViewTransition::offset(clamped, 0.0),
+                            PanAxis::Horizontal,
+                            1.0_f32,
+                        ),
+                        DrawerEdgeKind::Top => (
+                            Style::new()
+                                .absolute()
+                                .left(0.0)
+                                .top(0.0)
+                                .width_percent(100.0)
+                                .height(clamped),
+                            ViewTransition::offset(0.0, -clamped),
+                            PanAxis::Vertical,
+                            -1.0_f32,
+                        ),
+                        DrawerEdgeKind::Bottom => (
+                            Style::new()
+                                .absolute()
+                                .left(0.0)
+                                .bottom(0.0)
+                                .width_percent(100.0)
+                                .height(clamped),
+                            ViewTransition::offset(0.0, clamped),
+                            PanAxis::Vertical,
+                            1.0_f32,
+                        ),
+                    };
+                    style = style
+                        .column()
+                        .overflow(Overflow::Hidden)
+                        .pointer_events(true);
+                    if !root_owns_drawer_surface {
+                        style = widget_render::apply_overlay_surface(style, app_theme, None);
+                    }
+
+                    let drawer = View::new()
+                        .key(format!("preview-ov-card-{ov_id}"))
+                        .style(style)
+                        .on_pan(
+                            PanGesture::new(pan_axis),
+                            clone!([self => st_swipe], move |phase| match phase {
+                                PanPhase::End {
+                                    translation_x,
+                                    translation_y,
+                                    velocity_x,
+                                    velocity_y,
+                                    ..
+                                } => {
+                                    let (t, v) = match pan_axis {
+                                        PanAxis::Horizontal => (translation_x, velocity_x),
+                                        PanAxis::Vertical => (translation_y, velocity_y),
+                                    };
+                                    if t * dismiss_sign > 60.0 || v * dismiss_sign > 400.0 {
+                                        st_swipe.dismiss_overlay_by_id(ov_id);
+                                    }
+                                    EventResult::Release
+                                }
+                                PanPhase::Begin { .. } | PanPhase::Update { .. } => {
+                                    EventResult::Consume
+                                }
+                                PanPhase::Cancel => EventResult::Release,
+                            }),
+                        )
+                        .child(body);
+                    (
+                        Style::new()
+                            .absolute()
+                            .left(0.0)
+                            .top(0.0)
+                            .width_percent(100.0)
+                            .height_percent(100.0)
+                            .z_index(base_z + 2.0)
+                            .pointer_events_none(),
+                        drawer,
+                        slide.clone(),
+                        slide,
+                    )
+                }
+
+                ScreenPresentation::Fullscreen | ScreenPresentation::Replace => (
+                    Style::new()
+                        .absolute()
+                        .left(0.0)
+                        .top(0.0)
+                        .width_percent(100.0)
+                        .height_percent(100.0)
+                        .z_index(base_z + 2.0),
+                    View::new()
+                        .key(format!("preview-ov-card-{ov_id}"))
+                        .style(
+                            Style::new()
+                                .absolute()
+                                .left(0.0)
+                                .top(0.0)
+                                .width_percent(100.0)
+                                .height_percent(100.0)
+                                .column()
+                                .background(app_theme.colors().background)
+                                .overflow(Overflow::Hidden)
+                                .pointer_events(true),
+                        )
+                        .child(body),
+                    ViewTransition::fade(),
+                    ViewTransition::fade(),
+                ),
+            };
 
             let layer = View::new()
                 .key(format!("preview-ov-{ov_id}"))
                 .style(layer_style)
-                .transition_in(card_transition.clone())
-                .transition_out(card_transition)
+                .transition_in(enter_transition)
+                .transition_out(exit_transition)
                 .role(Role::Dialog)
                 .label(&screen.name)
                 .child(presented_card);
@@ -2385,7 +2387,10 @@ impl PreviewState {
             .style(host_style)
             .children(host_children);
         if !reduced_motion {
-            host = host.animate_children(ChildAnimation::new().layout(false));
+            // Match `lumina_ui::StandardResolver`'s critically-damped theme spring.
+            let spring =
+                lumina::Transition::spring(app_theme.motion_profile().transition().duration(), 0.0);
+            host = host.animate_children(ChildAnimation::new().layout(false).spring(spring));
         }
         host
     }
@@ -4772,10 +4777,14 @@ mod tests {
             "scrim must not scale: {}",
             scrim_nt.scale
         );
-        assert!(modal_nt.opacity < 1.0, "modal should fade in");
+        assert!(
+            modal_nt.opacity >= 0.4 && modal_nt.opacity < 1.0,
+            "modal should fade in from 0.4 like StandardResolver: {}",
+            modal_nt.opacity
+        );
         assert!(
             modal_nt.scale < 0.999,
-            "modal layer must apply scale_and_fade(0.95): {}",
+            "modal layer must scale in from 0.97: {}",
             modal_nt.scale
         );
 
