@@ -212,16 +212,19 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
                     12.0,
                 );
                 let hash_to_id = Rc::new(hash_to_id);
+                let text_color = tc.text;
+                let primary_color = tc.primary;
+                let secondary_color = tc.text_secondary;
                 let mut tv = tree_view(
                     &tree_nodes,
                     clone!([state => state_hover], move |data: &LiveRowData, _depth, is_selected| {
                         let is_hovered = hovered_id == Some(data.view_id);
                         let name_color = if is_selected {
-                            tc.text
+                            text_color
                         } else if is_hovered {
-                            tc.primary
+                            primary_color
                         } else {
-                            tc.text_secondary
+                            secondary_color
                         };
 
                         let mut row_children = vec![
@@ -241,11 +244,11 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
                             row_children.push(
                                 label("focus")
                                     .caption()
-                                    .color(tc.primary)
+                                    .color(primary_color)
                                     .build()
-                                    .with_style(|s| {
+                                    .with_style(move |s| {
                                         s.padding_vh(Space::Px(0.0), Space::Px(4.0))
-                                            .background(tc.primary.with_alpha(0.14))
+                                            .background(primary_color.with_alpha(0.14))
                                             .corner_radius(Radius::Px(3.0))
                                             .flex_shrink(0.0)
                                     }),

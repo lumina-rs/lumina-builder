@@ -694,11 +694,11 @@ fn render_table_widget(
         .map(|c| widgets::TableColumn::new(&c.header, c.width))
         .collect();
     let rows: Vec<usize> = (0..row_count).collect();
-    let tc = theme.colors();
+    let text_secondary = theme.colors().text_secondary;
     widgets::table(&col_defs, &rows, move |_row, _col, _selected| {
         label("\u{2014}")
             .font_size(11.0)
-            .color(tc.text_secondary)
+            .color(text_secondary)
             .build()
     })
     .theme(theme)
@@ -725,17 +725,18 @@ fn render_tree_view_widget(
             widgets::TreeNode::leaf(i as u64, (item.clone(), icon))
         })
         .collect();
-    let tc = theme.colors();
+    let text_color = theme.colors().text;
+    let text_secondary = theme.colors().text_secondary;
     let body = theme.text_style(TextTier::Body);
     widgets::tree_view(&nodes, move |data, _depth, _selected| {
         let lbl = label(data.0.as_str())
             .typography(body)
-            .color(tc.text)
+            .color(text_color)
             .truncate()
             .build();
         if let Some(ref resolved) = data.1 {
             hstack(vec![
-                crate::assets::render_resolved_icon(resolved, 14.0, tc.text_secondary),
+                crate::assets::render_resolved_icon(resolved, 14.0, text_secondary),
                 lbl,
             ])
             .gap(Space::Xs)

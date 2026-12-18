@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Exported `Cargo.toml` manifests now include an opt-in `[features] devtools = ["lumina-ui/devtools"]` stanza so exported apps work out of the box with `lumina-mcp` and Builder Live Connect (`cargo run --features devtools`) with zero overhead in default and release builds.
 
+### Changed
+- Updated dependency floors to `lumina-engine 0.1.3` and `lumina-ui 0.1.2` (picking up `virtual_list`-backed `table` and `tree_view` with `RowExtent::Estimated`, `FocusRingTheme::keyboard_only`, `FocusIndicatorStyle::Underline` fixes, WCAG 3:1 High Contrast track contrast, and compositor overlay/cache fixes) and updated canvas and Live Connect `table`/`tree_view` closures to capture owned `Color` values.
+
 ## [0.1.2] - 2026-12-18
 
 ### Fixed
