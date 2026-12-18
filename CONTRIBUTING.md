@@ -64,6 +64,8 @@ cargo deny check
 
 Building requires sibling checkouts of `lumina` and `lumina-ui` at `../lumina` and `../lumina-ui`, and cargo also needs `../fontdf` and `../lumina-devtools` present to resolve their optional dependencies. If your change depends on an unreleased change in a sibling crate, open that PR first and link it.
 
+You don't need to edit `CHANGELOG.md` in your PR (concurrent PRs conflict on it); summarize any user-visible change in your PR description and a maintainer will update `## [Unreleased]` on merge.
+
 ## Reporting Vulnerabilities
 
 If you find a security issue, please report it privately via GitHub Security Advisories on the repository. Do not open a public issue for security vulnerabilities.
