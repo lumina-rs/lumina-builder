@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-18
+
+### Fixed
+- Fixed typing into the Widgets palette search bar, Icons browser search bar, and Materials inline rename field (Escape handlers moved to non-focusable wrapper views and blur callback moved onto `TextInput::on_blur` so `text_input`'s built-in handlers are no longer overwritten).
+- Updated dependency floors to `lumina-engine 0.1.2` and `lumina-ui 0.1.1` (picking up double/triple-click text selection, auto-measured variable-height virtualized lists, and chained key/focus handlers).
+
 ## [0.1.1] - 2026-12-18
 
 ### Fixed
