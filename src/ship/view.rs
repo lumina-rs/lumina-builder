@@ -897,11 +897,11 @@ impl DistributeViewState {
                         .corner_radius(Radius::Px(6.0))
                         .cursor(CursorStyle::Pointer)
                 })
-                .hover_style(StyleOverride::new().background(if selected {
-                    sel_hover_bg
+                .hover_style(if selected {
+                    StyleOverride::new().background(sel_hover_bg)
                 } else {
-                    tc.hover_overlay
-                }))
+                    StyleOverride::new().background_overlay(tc.hover_overlay)
+                })
                 .role(Role::RadioButton)
                 .label(format!("{name_lbl} target ({badge_text})"))
                 .on_click(clone!([self.selected_platform => sel_sig], move || {

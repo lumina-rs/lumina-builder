@@ -789,11 +789,11 @@ fn shortcut_row(
                         .flex_shrink(0.0)
                         .cursor(CursorStyle::Pointer),
                 )
-                .hover_style(StyleOverride::new().background(if is_capturing {
-                    bg
+                .hover_style(if is_capturing {
+                    StyleOverride::new().background(bg)
                 } else {
-                    tc.hover_overlay
-                }))
+                    StyleOverride::new().background_overlay(tc.hover_overlay)
+                })
                 .focused_style(
                     StyleOverride::new()
                         .outline(focus.width, tc.focus_ring)

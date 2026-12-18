@@ -373,14 +373,20 @@ fn action_card<F: Fn() + 'static>(
 ) -> View {
     let tc = theme.colors();
 
-    let (bg, hover_bg, border_color, title_color, subtitle_color) = if primary {
+    let (bg, hover_override, border_color, title_color, subtitle_color) = if primary {
         let fg = theme.button().primary_text.unwrap_or(tc.text);
         let hover = theme.button().primary_hover.unwrap_or(tc.primary);
-        (tc.primary, hover, tc.primary, fg, fg.with_alpha(0.78))
+        (
+            tc.primary,
+            StyleOverride::new().background(hover),
+            tc.primary,
+            fg,
+            fg.with_alpha(0.78),
+        )
     } else {
         (
             tc.surface,
-            tc.hover_overlay,
+            StyleOverride::new().background_overlay(tc.hover_overlay),
             tc.border,
             tc.text,
             tc.text_secondary,
@@ -406,7 +412,7 @@ fn action_card<F: Fn() + 'static>(
                 .corner_radius(Radius::Px(8.0))
                 .cursor(CursorStyle::Pointer)
         })
-        .hover_style(StyleOverride::new().background(hover_bg))
+        .hover_style(hover_override)
         .pressed_style(StyleOverride::new().scale(0.985))
         .focused_style(
             StyleOverride::new()
