@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Exported `Cargo.toml` manifests now include an opt-in `[features] devtools = ["lumina-ui/devtools"]` stanza so exported apps work out of the box with `lumina-mcp` and Builder Live Connect (`cargo run --features devtools`) with zero overhead in default and release builds.
+
 ## [0.1.2] - 2026-12-18
 
 ### Fixed
