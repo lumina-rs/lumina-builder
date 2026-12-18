@@ -820,7 +820,9 @@ fn hover_highlighting_tokens_causes_zero_specimen_reflow() {
         let outline_count = tree
             .generate_quads()
             .into_iter()
-            .filter(|q| q.style.outline_only && (q.style.outline_width - 2.0).abs() < 0.01)
+            .filter(|q| {
+                q.style.is_outline_only() && (q.style.outline_width_val() - 2.0).abs() < 0.01
+            })
             .count();
         (content_size, outline_count)
     };

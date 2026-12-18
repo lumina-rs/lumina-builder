@@ -2353,7 +2353,7 @@ impl<'a> Lowerer<'a> {
         }
         if let Some(lvl) = style.shadow {
             if lvl == crate::description::ShadowToken::None {
-                out.push("s.box_shadows.clear();".to_string());
+                out.push("s.clear_box_shadows();".to_string());
             } else {
                 ctx.needs_theme = true;
                 out.push(format!(

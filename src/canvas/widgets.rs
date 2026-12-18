@@ -906,7 +906,7 @@ pub(crate) fn apply_node_style(
             if preset.softness > 0.0 || preset.color.a > 0.0 {
                 s = s.shadow(preset.softness, preset.color, preset.offset);
             } else {
-                s.box_shadows.clear();
+                s.clear_box_shadows();
             }
         }
         let apply_mat_border = |mut mat: lumina::Material, widths: [f32; 4]| {

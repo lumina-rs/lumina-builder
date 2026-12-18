@@ -2334,7 +2334,9 @@ fn image_widget_matches_intrinsic_bounds_and_resizes_inner_view_when_style_chang
         "{inner_bounds:?}"
     );
     assert_eq!(
-        tree.get_style(inner_id).expect("inner style").image_fit,
+        tree.get_style(inner_id)
+            .expect("inner style")
+            .image_fit_val(),
         lumina::ImageFit::Contain
     );
 
