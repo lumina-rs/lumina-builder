@@ -2654,6 +2654,15 @@ fn cargo_toml(project: &Project, crate_name: &str, ui_features: &[&str]) -> Stri
 
     out.push('\n');
     out.push_str(
+        "# Opt-in live inspection, screenshots, and AI-agent automation (`lumina-mcp` /\n",
+    );
+    out.push_str("# Builder Live Connect). Run with `cargo run --features devtools`; omitted\n");
+    out.push_str("# from default and release builds.\n");
+    out.push_str("[features]\n");
+    out.push_str("devtools = [\"lumina-ui/devtools\"]\n");
+
+    out.push('\n');
+    out.push_str(
         "# Cargo ignores [profile.release] in dependencies, so every app crate sets its\n",
     );
     out.push_str("# own flags for lean native and WebAssembly release bundles.\n");
@@ -3224,6 +3233,7 @@ mod tests {
         assert!(toml.contains(
             "lumina-ui = { version = \"0.1\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\"] }"
         ));
+        assert!(toml.contains("[features]\ndevtools = [\"lumina-ui/devtools\"]"));
         assert!(toml.contains("opt-level = \"z\""));
     }
 
