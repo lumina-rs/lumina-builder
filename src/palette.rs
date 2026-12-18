@@ -435,6 +435,7 @@ impl PaletteState {
         };
 
         let search_input = text_input(&self.search)
+            .key("palette-search")
             .placeholder("Search widgets\u{2026}")
             .on_submit(clone!([self => pal], move |_| {
                 match &top_match {
@@ -477,20 +478,6 @@ impl PaletteState {
                 }
             }))
             .build()
-            .on_key_down(clone!([self.search => search], move |evt| {
-                if matches!(
-                    evt,
-                    KeyEvent::Down {
-                        key: Key::Escape,
-                        ..
-                    }
-                ) && !search.get_untracked().is_empty()
-                {
-                    search.set("");
-                    return EventResult::Consume;
-                }
-                EventResult::Propagate
-            }))
             .flex_fill();
         let search_bar = if search_text.is_empty() {
             search_input.fill_width()
@@ -519,6 +506,21 @@ impl PaletteState {
                     .flex_shrink(0.0)
                     .padding_edges(Space::Sm, Space::Px(10.0), Space::Sm, Space::Px(10.0)),
             )
+            .focusable(false)
+            .on_key_down(clone!([self.search => search], move |evt| {
+                if matches!(
+                    evt,
+                    KeyEvent::Down {
+                        key: Key::Escape,
+                        ..
+                    }
+                ) && !search.get_untracked().is_empty()
+                {
+                    search.set("");
+                    return EventResult::Consume;
+                }
+                EventResult::Propagate
+            }))
             .child(search_bar);
 
         let expanded = self.expanded.get();
@@ -1177,5 +1179,40 @@ mod tests {
             !palette.expanded.get_untracked().contains("Layout"),
             "clicking Layout disclosure header should collapse the category"
         );
+    }
+
+    #[test]
+    fn palette_search_accepts_typing_and_clears_on_escape() {
+        use lumina::{Key, KeyEvent, Modifiers};
+
+        lumina_ui::reset_build_ids();
+        let project = Signal::new(Project::new("Test"));
+        let palette = PaletteState::new(
+            project,
+            Signal::new(0),
+            Signal::new(HashSet::new()),
+            Rc::new(RefCell::new(UndoStack::new())),
+            ToastHost::new(),
+        );
+
+        let root = View::new()
+            .style(Style::new().width(240.0).height(600.0))
+            .child(palette.build());
+        let mut tree = ViewTree::new(root).expect("palette view");
+        tree.compute_layout(240.0, 600.0).expect("layout");
+
+        let (_, sb) = tree.view_by_key("palette-search").expect("search input");
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(sb.x + 12.0, sb.y + sb.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+
+        for ch in ['b', 't', 'n'] {
+            tree.handle_key_event(&mut ctx, KeyEvent::char(ch, Modifiers::default()));
+        }
+        assert_eq!(palette.search.get_untracked(), "btn");
+
+        tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Escape, Modifiers::default()));
+        assert_eq!(palette.search.get_untracked(), "");
     }
 }

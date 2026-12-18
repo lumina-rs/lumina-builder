@@ -273,19 +273,8 @@ impl IconBrowserState {
             .placeholder("Search icons\u{2026}")
             .consume_vertical_arrows(false)
             .build()
-            .on_key_down(clone!([self.search => search], move |e: &KeyEvent| {
-                if let KeyEvent::Down {
-                    key: Key::Escape, ..
-                } = e
-                    && !search.get_untracked().is_empty()
-                {
-                    search.set("");
-                    return EventResult::Consume;
-                }
-                EventResult::Propagate
-            }))
             .flex_fill();
-        let search_bar = if search_text.is_empty() {
+        let search_inner = if search_text.is_empty() {
             search_input.fill_width()
         } else {
             let clear_btn =
@@ -302,6 +291,21 @@ impl IconBrowserState {
                 .build()
                 .fill_width()
         };
+        let search_bar = View::new()
+            .style(Style::new().width_percent(100.0).flex_shrink(0.0))
+            .focusable(false)
+            .on_key_down(clone!([self.search => search], move |e: &KeyEvent| {
+                if let KeyEvent::Down {
+                    key: Key::Escape, ..
+                } = e
+                    && !search.get_untracked().is_empty()
+                {
+                    search.set("");
+                    return EventResult::Consume;
+                }
+                EventResult::Propagate
+            }))
+            .child(search_inner);
 
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut header_children = vec![top_row, search_bar];
@@ -579,5 +583,38 @@ mod tests {
             updated2.screens[0].root.children[1].widget,
             Widget::Icon { ref name, .. } if name == "material:home"
         ));
+    }
+
+    #[test]
+    fn icon_browser_search_accepts_typing_and_clears_on_escape() {
+        use lumina::{
+            InteractionContext, Key, KeyEvent, Modifiers, PointerEvent, PointerEventKind,
+        };
+
+        let theme = StudioTheme::light();
+        ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
+
+        let browser = test_browser(Project::new("IconTyping"));
+        let root = View::new()
+            .style(Style::new().size(240.0, 420.0).column())
+            .child(browser.build());
+        let mut tree = ViewTree::new(root).expect("tree");
+        tree.compute_layout(240.0, 420.0).expect("layout");
+
+        let (_, sb) = tree
+            .view_by_key("icon-browser-search")
+            .expect("icon search input");
+        let mut ctx = InteractionContext::new();
+        let click = PointerEvent::new(sb.x + 12.0, sb.y + sb.height / 2.0);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
+
+        for ch in ['s', 'a', 'v', 'e'] {
+            tree.handle_key_event(&mut ctx, KeyEvent::char(ch, Modifiers::default()));
+        }
+        assert_eq!(browser.search.get_untracked(), "save");
+
+        tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Escape, Modifiers::default()));
+        assert_eq!(browser.search.get_untracked(), "");
     }
 }

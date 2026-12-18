@@ -846,21 +846,8 @@ impl MaterialsViewState {
                     let input = widgets::text_input(&self.rename_buffer)
                         .key(format!("mat-rename-{name}"))
                         .on_submit(clone!([self => st], move |_| st.commit_rename()))
-                        .build()
-                        .on_key_down(clone!([self => st], move |e: &KeyEvent| {
-                            if let KeyEvent::Down {
-                                key: Key::Escape, ..
-                            } = e
-                            {
-                                st.renaming.set(None);
-                                return EventResult::Consume;
-                            }
-                            EventResult::Propagate
-                        }))
-                        .on_blur(clone!([self => st], move || {
-                            st.commit_rename();
-                            EventResult::Propagate
-                        }));
+                        .on_blur(clone!([self => st], move || st.commit_rename()))
+                        .build();
                     list_items.push(
                         View::new()
                             .style(Style::new().padding_edges(
@@ -869,6 +856,17 @@ impl MaterialsViewState {
                                 Space::Xs,
                                 Space::Sm,
                             ))
+                            .focusable(false)
+                            .on_key_down(clone!([self => st], move |e: &KeyEvent| {
+                                if let KeyEvent::Down {
+                                    key: Key::Escape, ..
+                                } = e
+                                {
+                                    st.renaming.set(None);
+                                    return EventResult::Consume;
+                                }
+                                EventResult::Propagate
+                            }))
                             .child(input),
                     );
                     continue;
