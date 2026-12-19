@@ -2145,9 +2145,9 @@ fn validation_fns(resolved: &ResolvedProject) -> String {
                     "Option<CivilDate>",
                     "&value.map(CivilDate::format_iso).unwrap_or_default()",
                 ),
-                ValidatedInputKind::Text { .. } | ValidatedInputKind::Select { .. } => {
-                    ("&str", "value")
-                }
+                ValidatedInputKind::Text { .. }
+                | ValidatedInputKind::Select { .. }
+                | ValidatedInputKind::Combobox { .. } => ("&str", "value"),
             };
             let _ = writeln!(
                 out,
@@ -2250,6 +2250,10 @@ fn emit_read_value_stmt(out: &mut String, f: &ValidatedField, var: &str) -> Stri
             let _ = writeln!(out, "        .unwrap_or(\"\");");
             var.to_string()
         }
+        ValidatedInputKind::Combobox { field_path } => {
+            let _ = writeln!(out, "    let {var} = {field_path}.value_untracked();");
+            format!("&{var}")
+        }
     }
 }
 
@@ -2273,6 +2277,7 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
                 || f.ty == "NumberInputState"
                 || f.ty == "DatePickerState"
                 || f.ty == "CalendarState"
+                || f.ty == "ComboboxState"
                 || f.ty == "Color"
         })
     });
@@ -2311,6 +2316,7 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
                 || f.ty == "NumberInputState"
                 || f.ty == "DatePickerState"
                 || f.ty == "CalendarState"
+                || f.ty == "ComboboxState"
         });
         if derives_partial_eq {
             out.push_str("#[derive(Clone, PartialEq)]\n");
@@ -2827,6 +2833,7 @@ fn required_ui_features(
     let uses_overlay_widgets = [
         "select(",
         "select_",
+        "combobox(",
         "menu_bar(",
         "menu_button(",
         "toolbar(",

@@ -140,6 +140,7 @@ pub(crate) fn apply_outer_layout_to_style(
         | Widget::DatePicker { .. }
         | Widget::Calendar { .. }
         | Widget::Select { .. }
+        | Widget::Combobox { .. }
         | Widget::Label { .. }
         | Widget::Image { .. }
         | Widget::Icon { .. }
@@ -790,6 +791,29 @@ pub(crate) fn render_calendar_static(
     cal.build()
 }
 
+pub(crate) fn render_combobox_static(
+    options: &[String],
+    selected: Option<usize>,
+    placeholder: &str,
+    allow_custom: bool,
+    clearable: bool,
+    validation: Option<lumina_ui::ValidationResult>,
+    theme: &dyn Theme,
+) -> View {
+    let option_refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
+    let mut cb = widgets::combobox_static(&option_refs, selected)
+        .allow_custom(allow_custom)
+        .clearable(clearable)
+        .theme(theme);
+    if !placeholder.is_empty() {
+        cb = cb.placeholder(placeholder);
+    }
+    if let Some(v) = validation {
+        cb = cb.validation(v);
+    }
+    cb.build()
+}
+
 pub(crate) fn render_label(
     text: &str,
     style: &NodeStyle,
@@ -1115,6 +1139,13 @@ mod tests {
                 options: vec!["One".into()],
                 selected: None,
                 placeholder: "Pick".into(),
+            },
+            Widget::Combobox {
+                options: vec!["One".into(), "Two".into()],
+                selected: Some(0),
+                placeholder: "Search".into(),
+                allow_custom: false,
+                clearable: true,
             },
             Widget::Label {
                 text: "Hello".into(),

@@ -2438,6 +2438,7 @@ fn check_form_validation(
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
             | Widget::Select { .. }
+            | Widget::Combobox { .. }
     );
     if !is_input {
         return;
@@ -2448,7 +2449,8 @@ fn check_form_validation(
         let placeholder = match &node.widget {
             Widget::TextInput { placeholder, .. }
             | Widget::TextArea { placeholder, .. }
-            | Widget::Select { placeholder, .. } => placeholder.as_str(),
+            | Widget::Select { placeholder, .. }
+            | Widget::Combobox { placeholder, .. } => placeholder.as_str(),
             _ => "",
         };
         let combined =
@@ -3102,6 +3104,12 @@ fn extract_widget_text(node: &WidgetNode, repeater: Option<&RepeaterBinding>) ->
             options,
             selected,
             placeholder,
+        }
+        | Widget::Combobox {
+            options,
+            selected,
+            placeholder,
+            ..
         } => selected
             .and_then(|i| options.get(i).cloned())
             .or_else(|| Some(placeholder.clone())),

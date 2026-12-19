@@ -114,7 +114,7 @@ impl TreeIcons {
 
             "Checkbox" | "Toggle" | "RadioGroup" | "Slider" => TOGGLE_SVG,
 
-            "Select" | "Tabs" | "Breadcrumb" => SELECT_SVG,
+            "Select" | "Combobox" | "Tabs" | "Breadcrumb" => SELECT_SVG,
 
             "Table" | "TreeView" | "ListView" => LIST_SVG,
 

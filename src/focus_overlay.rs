@@ -392,7 +392,9 @@ fn focus_display_label(node: &WidgetNode, widget: &Widget) -> String {
         Widget::TextArea { placeholder, .. } if !placeholder.trim().is_empty() => {
             Some(placeholder.trim())
         }
-        Widget::Select { placeholder, .. } if !placeholder.trim().is_empty() => {
+        Widget::Select { placeholder, .. } | Widget::Combobox { placeholder, .. }
+            if !placeholder.trim().is_empty() =>
+        {
             Some(placeholder.trim())
         }
         Widget::Chip { text, .. } if !text.trim().is_empty() => Some(text.trim()),

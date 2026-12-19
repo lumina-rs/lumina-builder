@@ -992,12 +992,14 @@ fn insert_missing_repeater_collection(
             || f.ty == "NumberInputState"
             || f.ty == "DatePickerState"
             || f.ty == "CalendarState"
+            || f.ty == "ComboboxState"
     });
     let needs_prelude = rep.fields.iter().any(|f| {
         f.ty == "TextFieldState"
             || f.ty == "NumberInputState"
             || f.ty == "DatePickerState"
             || f.ty == "CalendarState"
+            || f.ty == "ComboboxState"
     });
     let eol = if source.contains("\r\n") {
         "\r\n"
@@ -5417,6 +5419,62 @@ mod tests {
             assert_eq!(
                 cal_gen.ui_rs, formatted,
                 "Calendar ui.rs must be rustfmt-clean"
+            );
+        }
+    }
+
+    #[test]
+    fn combobox_export_codegen_and_feature_selection() {
+        let mut proj = Project::new("ComboApp");
+        proj.screens[0].root.children.push(wired(
+            named(
+                "Country",
+                Widget::Combobox {
+                    options: vec!["Japan".into(), "Germany".into(), "Brazil".into()],
+                    selected: Some(0),
+                    placeholder: "Search country...".into(),
+                    allow_custom: true,
+                    clearable: true,
+                },
+            )
+            .with_validation(vec![crate::description::ValidationRule::new(
+                crate::description::ValidationType::Required,
+                "Choose a country",
+            )]),
+            "on_change",
+            EventAction::handler("CountryChanged"),
+        ));
+        let cb_gen = generate(&proj).expect("combobox export succeeds");
+        assert!(
+            cb_gen.ui_rs.contains("ComboboxState::new(Some(0))"),
+            "ui.rs:\n{}",
+            cb_gen.ui_rs
+        );
+        assert!(
+            cb_gen.ui_rs.contains(
+                "combobox(&[\"Japan\", \"Germany\", \"Brazil\"], &state.ui.main_country)"
+            ),
+            "ui.rs:\n{}",
+            cb_gen.ui_rs
+        );
+        assert!(cb_gen.ui_rs.contains(".placeholder(\"Search country...\")"));
+        assert!(cb_gen.ui_rs.contains(".allow_custom(true)"));
+        assert!(cb_gen.ui_rs.contains(".clearable(true)"));
+        assert!(cb_gen.ui_rs.contains("validate_main_country_change"));
+        assert!(
+            cb_gen
+                .ui_rs
+                .contains("state.ui.main_country.value_untracked()")
+        );
+        assert!(
+            cb_gen.cargo_toml.contains("\"overlays\""),
+            "Combobox must enable lumina-ui overlays feature:\n{}",
+            cb_gen.cargo_toml
+        );
+        if let Some(formatted) = rustfmt(&cb_gen.ui_rs) {
+            assert_eq!(
+                cb_gen.ui_rs, formatted,
+                "Combobox ui.rs must be rustfmt-clean"
             );
         }
     }

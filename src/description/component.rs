@@ -981,6 +981,13 @@ pub fn apply_prop_bindings(
                 *placeholder = s;
             }
         }
+        Widget::Combobox { .. } => {
+            if let Some(s) = lookup_str("placeholder")
+                && let Widget::Combobox { placeholder, .. } = ensure_widget!()
+            {
+                *placeholder = s;
+            }
+        }
         Widget::ProgressBar { .. } => {
             if let Some(v) = lookup_f32("value")
                 && let Widget::ProgressBar { value, .. } = ensure_widget!()

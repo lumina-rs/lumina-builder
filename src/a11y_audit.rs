@@ -452,6 +452,12 @@ pub fn synthesize_announcement(
             options,
             selected,
             placeholder,
+        }
+        | Widget::Combobox {
+            options,
+            selected,
+            placeholder,
+            ..
         } => {
             if let Some(sel) = selected.and_then(|i| options.get(i)) {
                 states.push(format!("selected \"{sel}\""));
@@ -1411,6 +1417,7 @@ fn collect_widget_audit_rows(
             | Widget::DatePicker { .. }
             | Widget::Calendar { .. }
             | Widget::Select { .. }
+            | Widget::Combobox { .. }
     );
     let audit_pole =
         if !project.is_adaptive() && project.active_color_scheme() == lumina::ColorScheme::Dark {

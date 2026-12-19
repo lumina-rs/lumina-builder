@@ -68,6 +68,9 @@ pub(super) enum ValidatedInputKind {
         field_path: String,
         options: Vec<String>,
     },
+    Combobox {
+        field_path: String,
+    },
 }
 
 /// Metadata collected while lowering one validated input widget so `codegen.rs`
@@ -2340,6 +2343,60 @@ impl<'a> Lowerer<'a> {
                 }
                 e.method0("build")
             }
+            Widget::Combobox {
+                options,
+                selected,
+                placeholder,
+                allow_custom,
+                clearable,
+            } => {
+                let seed = match selected {
+                    Some(i) => format!("ComboboxState::new(Some({i}))"),
+                    None => "ComboboxState::new(None)".to_string(),
+                };
+                let field = self.claim(node, ctx, "ComboboxState", &seed);
+                let mut e = Expr::call(
+                    "combobox",
+                    vec![options_slice(options), Expr::atom(format!("&{field}"))],
+                );
+                if let Some(ph) = bound_opt_str_ctx(
+                    node,
+                    "placeholder",
+                    (!placeholder.is_empty()).then_some(placeholder.as_str()),
+                    ctx,
+                ) {
+                    e = e.method("placeholder", vec![ph]);
+                }
+                if *allow_custom {
+                    e = e.method("allow_custom", vec![Expr::atom("true")]);
+                }
+                if *clearable {
+                    e = e.method("clearable", vec![Expr::atom("true")]);
+                }
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                let on_change = wired.take("on_change");
+                if node.has_validation() {
+                    e = self.attach_validation(
+                        e,
+                        node,
+                        ctx,
+                        &field,
+                        ValidatedInputKind::Combobox {
+                            field_path: field.clone(),
+                        },
+                        on_change,
+                        "move |_, v|",
+                    );
+                } else if let Some(event) = on_change {
+                    e = e.method("on_change", vec![handler(&event, "move |_, _|")]);
+                }
+                if let Some(event) = wired.take("on_query_change") {
+                    e = e.method("on_query_change", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
 
             // ── Display ─────────────────────────────────────────────────
             Widget::Label { text } => {
@@ -3843,6 +3900,7 @@ fn responsive_touches_widget_builder(node: &WidgetNode) -> bool {
                 | Widget::TextArea { .. }
                 | Widget::NumberInput { .. }
                 | Widget::Select { .. }
+                | Widget::Combobox { .. }
                 | Widget::RadioGroup { .. }
         );
         (text_builder
@@ -4067,6 +4125,7 @@ fn takes_disabled(widget: &Widget) -> bool {
             | Widget::DatePicker { .. }
             | Widget::Calendar { .. }
             | Widget::Select { .. }
+            | Widget::Combobox { .. }
             | Widget::Tabs { .. }
     )
 }

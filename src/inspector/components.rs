@@ -1094,7 +1094,8 @@ pub(super) fn infer_prop_kind_for_widget_field(
             Widget::TextInput { placeholder, .. }
             | Widget::TextArea { placeholder, .. }
             | Widget::DatePicker { placeholder, .. }
-            | Widget::Select { placeholder, .. },
+            | Widget::Select { placeholder, .. }
+            | Widget::Combobox { placeholder, .. },
             "placeholder",
         ) => ComponentPropKind::String {
             default: placeholder.clone(),

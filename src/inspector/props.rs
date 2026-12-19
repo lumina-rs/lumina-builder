@@ -903,6 +903,63 @@ pub(super) fn build_property_editors(
                 ),
             ]
         }
+        Widget::Combobox {
+            options,
+            selected,
+            placeholder,
+            allow_custom,
+            clearable,
+        } => {
+            vec![
+                bindable_prop(ctx, "placeholder", "Placeholder", bctx, || {
+                    text_editor(ctx, "Placeholder", placeholder, |w, val| {
+                        if let Widget::Combobox { placeholder, .. } = w {
+                            *placeholder = val;
+                        }
+                    })
+                }),
+                option_index_editor(ctx, "Selected", options, *selected, true, |w, idx| {
+                    if let Widget::Combobox { selected, .. } = w {
+                        *selected = idx;
+                    }
+                }),
+                bool_editor(ctx, "Allow Custom Value", *allow_custom, |w, val| {
+                    if let Widget::Combobox { allow_custom, .. } = w {
+                        *allow_custom = val;
+                    }
+                }),
+                bool_editor(ctx, "Clearable", *clearable, |w, val| {
+                    if let Widget::Combobox { clearable, .. } = w {
+                        *clearable = val;
+                    }
+                }),
+                string_list_editor(
+                    ctx,
+                    "Options",
+                    "combobox_opt",
+                    options,
+                    1,
+                    "Option",
+                    |w, list| {
+                        if let Widget::Combobox {
+                            options, selected, ..
+                        } = w
+                        {
+                            *options = list;
+                            if let Some(idx) = *selected
+                                && idx >= options.len()
+                            {
+                                *selected = if options.is_empty() {
+                                    None
+                                } else {
+                                    Some(options.len() - 1)
+                                };
+                            }
+                        }
+                    },
+                ),
+            ]
+        }
 
         // ── Display ─────────────────────────────────────────────────────
         Widget::Label { text } => {

@@ -1,6 +1,6 @@
 //! Palette — widget catalog sidebar.
 //!
-//! Categorized list of all 40 widget types with collapsible categories,
+//! Categorized list of all 41 widget types with collapsible categories,
 //! search/filter, drag-to-canvas, and tooltip previews.
 
 use std::cell::RefCell;
@@ -144,6 +144,10 @@ const CATEGORIES: &[WidgetCategory] = &[
             WidgetEntry {
                 name: "Select",
                 description: "Dropdown menu for choosing one option",
+            },
+            WidgetEntry {
+                name: "Combobox",
+                description: "Searchable dropdown with live filtering and optional custom entry",
             },
         ],
     },

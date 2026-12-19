@@ -1224,6 +1224,7 @@ impl Checker<'_> {
             | Widget::TextInput { .. }
             | Widget::ColorPicker
             | Widget::Select { .. }
+            | Widget::Combobox { .. }
             | Widget::Label { .. }
             | Widget::Tabs { .. }
             | Widget::Badge { .. }

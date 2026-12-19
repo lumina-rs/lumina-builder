@@ -360,7 +360,8 @@ fn render_widget_with_validation_inner(
         | Widget::ColorPicker
         | Widget::DatePicker { .. }
         | Widget::Calendar { .. }
-        | Widget::Select { .. } => render_input_widget(
+        | Widget::Select { .. }
+        | Widget::Combobox { .. } => render_input_widget(
             widget,
             style,
             ctx,
@@ -655,6 +656,21 @@ fn render_input_widget(
             }
             sel.build()
         }
+        Widget::Combobox {
+            options,
+            selected,
+            placeholder,
+            allow_custom,
+            clearable,
+        } => widget_render::render_combobox_static(
+            options,
+            *selected,
+            placeholder,
+            *allow_custom,
+            *clearable,
+            validation,
+            theme,
+        ),
         _ => unreachable!("dispatched by category"),
     }
 }

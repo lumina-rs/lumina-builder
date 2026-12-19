@@ -195,6 +195,19 @@ pub enum Widget {
         #[serde(default)]
         placeholder: String,
     },
+    /// Searchable dropdown combining live text filtering with an anchored
+    /// option list and optional custom value entry.
+    Combobox {
+        options: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selected: Option<usize>,
+        #[serde(default)]
+        placeholder: String,
+        #[serde(default)]
+        allow_custom: bool,
+        #[serde(default)]
+        clearable: bool,
+    },
 
     // ── Display (7) ─────────────────────────────────────────────────────
     /// Text label.
@@ -433,6 +446,7 @@ impl Widget {
             | Widget::DatePicker { .. }
             | Widget::Calendar { .. }
             | Widget::Select { .. }
+            | Widget::Combobox { .. }
             | Widget::Label { .. }
             | Widget::Image { .. }
             | Widget::Icon { .. }
@@ -463,7 +477,8 @@ impl Widget {
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
             | Widget::DatePicker { .. }
-            | Widget::Select { .. } => true,
+            | Widget::Select { .. }
+            | Widget::Combobox { .. } => true,
             Widget::VStack { .. }
             | Widget::HStack { .. }
             | Widget::ZStack
@@ -529,6 +544,7 @@ impl Widget {
             | Widget::DatePicker { .. }
             | Widget::Calendar { .. }
             | Widget::Select { .. }
+            | Widget::Combobox { .. }
             | Widget::Label { .. }
             | Widget::Image { .. }
             | Widget::Icon { .. }
@@ -565,6 +581,7 @@ impl Widget {
             | Widget::DatePicker { .. }
             | Widget::Calendar { .. }
             | Widget::Select { .. }
+            | Widget::Combobox { .. }
             | Widget::Label { .. }
             | Widget::Tabs { .. }
             | Widget::Badge { .. }
@@ -629,6 +646,7 @@ impl Widget {
             | Widget::DatePicker { .. }
             | Widget::Calendar { .. }
             | Widget::Select { .. }
+            | Widget::Combobox { .. }
             | Widget::Label { .. }
             | Widget::Image { .. }
             | Widget::Icon { .. }
@@ -666,6 +684,7 @@ impl Widget {
             | Widget::DatePicker { .. }
             | Widget::Calendar { .. }
             | Widget::Select { .. }
+            | Widget::Combobox { .. }
             | Widget::Chip { .. } => true,
             Widget::VStack { .. }
             | Widget::HStack { .. }
@@ -711,6 +730,7 @@ impl Widget {
             | Widget::NumberInput { .. }
             | Widget::DatePicker { .. }
             | Widget::Select { .. }
+            | Widget::Combobox { .. }
             | Widget::Chip { .. }
             | Widget::ColorPicker => Some(WidgetFocusKind::Control),
 
@@ -769,7 +789,7 @@ impl Widget {
             Widget::TextInput { .. } => "text field",
             Widget::TextArea { .. } => "multiline text field",
             Widget::NumberInput { .. } => "spin button",
-            Widget::Select { .. } => "combo box",
+            Widget::Select { .. } | Widget::Combobox { .. } => "combo box",
             Widget::ColorPicker => "color well",
             Widget::DatePicker { .. } => "date picker",
             Widget::Calendar { .. } => "calendar",
@@ -817,6 +837,7 @@ impl Widget {
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
             | Widget::Select { .. }
+            | Widget::Combobox { .. }
             | Widget::ColorPicker
             | Widget::DatePicker { .. }
             | Widget::Image { .. }
@@ -861,6 +882,7 @@ impl Widget {
             | Widget::NumberInput { .. }
             | Widget::DatePicker { .. }
             | Widget::Select { .. }
+            | Widget::Combobox { .. }
             | Widget::VStack { .. }
             | Widget::HStack { .. }
             | Widget::ZStack
@@ -914,7 +936,8 @@ impl Widget {
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
             | Widget::DatePicker { .. }
-            | Widget::Select { .. } => WidgetTextContrastModel::InputWell,
+            | Widget::Select { .. }
+            | Widget::Combobox { .. } => WidgetTextContrastModel::InputWell,
             Widget::Label { .. }
             | Widget::Calendar { .. }
             | Widget::RichLabel { .. }
@@ -1037,6 +1060,13 @@ impl Widget {
                 selected: None,
                 placeholder: "Select\u{2026}".into(),
             },
+            "Combobox" => Widget::Combobox {
+                options: vec!["Option 1".into(), "Option 2".into(), "Option 3".into()],
+                selected: None,
+                placeholder: "Search\u{2026}".into(),
+                allow_custom: false,
+                clearable: true,
+            },
             "Label" => Widget::Label {
                 text: "Label".to_string(),
             },
@@ -1139,6 +1169,7 @@ impl Widget {
             Widget::DatePicker { .. } => "DatePicker",
             Widget::Calendar { .. } => "Calendar",
             Widget::Select { .. } => "Select",
+            Widget::Combobox { .. } => "Combobox",
             Widget::Label { .. } => "Label",
             Widget::Image { .. } => "Image",
             Widget::Icon { .. } => "Icon",
@@ -1211,6 +1242,11 @@ impl Widget {
                 }
             }
             Widget::Select {
+                options,
+                placeholder,
+                ..
+            }
+            | Widget::Combobox {
                 options,
                 placeholder,
                 ..

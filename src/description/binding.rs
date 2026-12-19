@@ -282,7 +282,7 @@ pub fn resolve_bound_widget(
                 *step = Some(v);
             }
         }
-        Widget::Select { placeholder, .. } => {
+        Widget::Select { placeholder, .. } | Widget::Combobox { placeholder, .. } => {
             if let Some(s) = resolve_str("placeholder") {
                 *placeholder = s;
             }
