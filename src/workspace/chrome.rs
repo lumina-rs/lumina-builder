@@ -1667,11 +1667,18 @@ impl Workspace {
 
         let sel_count = self.canvas.selection.get().len();
         let proj = self.project.get();
-        let screen_name = proj
-            .screens
-            .get(self.active_screen.get())
-            .map(|s| s.name.as_str())
-            .unwrap_or("\u{2014}");
+        let active_comp = self
+            .active_component
+            .get()
+            .and_then(|cid| proj.component_by_id(&cid));
+        let screen_name: String = if let Some(comp) = active_comp {
+            format!("\u{25C7} {}", comp.name)
+        } else {
+            proj.screens
+                .get(self.active_screen.get())
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| "\u{2014}".to_string())
+        };
         let sel_text = if sel_count > 0 {
             format!("{sel_count} selected")
         } else {
@@ -2023,51 +2030,77 @@ impl Workspace {
                 .placement(OverlayAlignment::Top)
                 .build()
         };
-        let active_screen_idx = self.active_screen.get();
-        let artboards = proj.effective_artboards(active_screen_idx);
-        let active_ab_idx = self
-            .canvas
-            .active_artboard
-            .get()
-            .min(artboards.len().saturating_sub(1));
-        if let Some(ab) = artboards.get(active_ab_idx) {
-            let cls = proj.breakpoints.classify(ab.width);
-            let ab_text = if artboards.len() > 1 {
-                format!(
-                    "{} \u{00B7} {}\u{00D7}{} \u{00B7} {} ({}/{})",
-                    ab.name,
-                    ab.width.round() as i32,
-                    ab.height.round() as i32,
-                    cls.label(),
-                    active_ab_idx + 1,
-                    artboards.len()
-                )
-            } else {
-                format!(
-                    "{}\u{00D7}{} \u{00B7} {}",
-                    ab.width.round() as i32,
-                    ab.height.round() as i32,
-                    cls.label()
-                )
-            };
-            let ab_tip = keybindings::tooltip_with_shortcut(
-                "Cycle artboard size preset",
-                actions,
-                keybindings::VIEW_CYCLE_ARTBOARD_PRESET,
+        if let Some(comp) = active_comp {
+            let cls = proj.breakpoints.classify(comp.width);
+            let ab_text = format!(
+                "{}\u{00D7}{} \u{00B7} {}",
+                comp.width.round() as i32,
+                comp.height.round() as i32,
+                cls.label()
             );
-            let ab_readout = Tooltip::new(&ab_tip)
+            let ab_readout = Tooltip::new("Component master preview dimensions")
                 .key("sb-artboard-tip")
                 .trigger(
                     interactive_surface(label(ab_text).caption().build())
                         .padding_vh(Space::Px(1.0), Space::Px(5.0))
                         .corner_radius(Radius::Px(3.0))
-                        .label("Artboard dimensions and size class — click to cycle size preset")
-                        .on_click(clone!([self.canvas => canvas], move || canvas.cycle_preset()))
+                        .label("Component preview dimensions and size class")
                         .build(),
                 )
                 .placement(OverlayAlignment::Top)
                 .build();
             right_items.push(ab_readout);
+        } else {
+            let active_screen_idx = self.active_screen.get();
+            let artboards = proj.effective_artboards(active_screen_idx);
+            let active_ab_idx = self
+                .canvas
+                .active_artboard
+                .get()
+                .min(artboards.len().saturating_sub(1));
+            if let Some(ab) = artboards.get(active_ab_idx) {
+                let cls = proj.breakpoints.classify(ab.width);
+                let ab_text = if artboards.len() > 1 {
+                    format!(
+                        "{} \u{00B7} {}\u{00D7}{} \u{00B7} {} ({}/{})",
+                        ab.name,
+                        ab.width.round() as i32,
+                        ab.height.round() as i32,
+                        cls.label(),
+                        active_ab_idx + 1,
+                        artboards.len()
+                    )
+                } else {
+                    format!(
+                        "{}\u{00D7}{} \u{00B7} {}",
+                        ab.width.round() as i32,
+                        ab.height.round() as i32,
+                        cls.label()
+                    )
+                };
+                let ab_tip = keybindings::tooltip_with_shortcut(
+                    "Cycle artboard size preset",
+                    actions,
+                    keybindings::VIEW_CYCLE_ARTBOARD_PRESET,
+                );
+                let ab_readout = Tooltip::new(&ab_tip)
+                    .key("sb-artboard-tip")
+                    .trigger(
+                        interactive_surface(label(ab_text).caption().build())
+                            .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                            .corner_radius(Radius::Px(3.0))
+                            .label(
+                                "Artboard dimensions and size class — click to cycle size preset",
+                            )
+                            .on_click(
+                                clone!([self.canvas => canvas], move || canvas.cycle_preset()),
+                            )
+                            .build(),
+                    )
+                    .placement(OverlayAlignment::Top)
+                    .build();
+                right_items.push(ab_readout);
+            }
         }
         right_items.push(appearance_pill);
         right_items.push(theme_select);

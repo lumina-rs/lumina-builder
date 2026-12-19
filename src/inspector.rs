@@ -844,8 +844,13 @@ impl InspectorState {
         let ctx = NodeEditorCtx::new(&edits, &self.cache, id, &*theme);
 
         // Identity section: widget type badge + name editor
+        let widget_heading = match node.widget {
+            Widget::ComponentInstance { .. } => "Component Instance",
+            Widget::ComponentSlot => "Component Slot",
+            _ => node.widget.type_name(),
+        };
         let identity = vstack(vec![
-            label(node.widget.type_name())
+            label(widget_heading)
                 .typography(theme.text_style(TextTier::Subheading))
                 .color(tc.text)
                 .weight(FontWeight::Bold)
