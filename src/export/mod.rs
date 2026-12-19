@@ -2759,6 +2759,7 @@ mod tests {
             ("reactions", reactions_project()),
             ("sample", crate::workspace::sample_project()),
             ("custom-theme", custom_theme_project),
+            ("reusable-components", reusable_components_project()),
         ] {
             let generated = generate(&project).unwrap();
             let crate_dir = stage.join(&generated.crate_name);
@@ -2891,6 +2892,7 @@ mod tests {
             ("reactions", reactions_project()),
             ("sample", crate::workspace::sample_project()),
             ("custom-theme", custom_theme_project),
+            ("reusable-components", reusable_components_project()),
         ] {
             let generated = generate(&project).unwrap();
             let crate_dir = stage.join(&generated.crate_name);
@@ -4981,5 +4983,321 @@ mod tests {
                 "TaskFlow adaptive glass ui.rs must be syntactically valid Rust"
             );
         }
+    }
+
+    fn reusable_components_project() -> Project {
+        use crate::description::{
+            BadgeVariant, ButtonVariant, ColorValue, ComponentDef, ComponentEventDef,
+            ComponentPropDef, ComponentPropValue, EventAction, RepeaterBinding, Screen, Widget,
+            WidgetNode,
+        };
+
+        // 1. Stateless component with String, Bool (visible), F32, Color, Icon props + single-use event.
+        let mut badge_tile = ComponentDef::new("Metric Badge");
+        badge_tile.description = "Stateless KPI badge with optional alert pill".into();
+        badge_tile.props = vec![
+            ComponentPropDef::string("label", "Metric"),
+            ComponentPropDef::bool("show_pill", true),
+            ComponentPropDef::f32("progress", 0.5),
+            ComponentPropDef::color("accent", ColorValue::token("primary")),
+            ComponentPropDef::icon("glyph", "star"),
+        ];
+        badge_tile.events = vec![ComponentEventDef::new("on_inspect")];
+        let mut inspect_btn = WidgetNode::new(Widget::Button {
+            text: "Inspect".into(),
+            variant: ButtonVariant::Secondary,
+            icon: None,
+        });
+        inspect_btn.events.insert(
+            "on_click".into(),
+            EventAction::component_event("on_inspect"),
+        );
+        badge_tile.root = WidgetNode::new(Widget::VStack { gap: Some(6.0) })
+            .with_binding("style.background", "props.accent")
+            .with_child(
+                WidgetNode::new(Widget::Icon {
+                    name: "star".into(),
+                    size: Some(16.0),
+                    color: None,
+                })
+                .with_binding("name", "props.glyph"),
+            )
+            .with_child(
+                WidgetNode::new(Widget::Label {
+                    text: "Metric".into(),
+                })
+                .with_binding("text", "props.label"),
+            )
+            .with_child(
+                WidgetNode::new(Widget::Badge {
+                    text: "LIVE".into(),
+                    variant: BadgeVariant::Default,
+                })
+                .with_binding("visible", "props.show_pill"),
+            )
+            .with_child(
+                WidgetNode::new(Widget::ProgressBar {
+                    value: 0.5,
+                    label: None,
+                })
+                .with_binding("value", "props.progress"),
+            )
+            .with_child(inspect_btn);
+        let badge_tile_id = badge_tile.id.clone();
+
+        // 2. Stateful slotted component with multi-use exposed event + nested Metric Badge!
+        let mut task_card = ComponentDef::new("Task Card");
+        task_card.description = "Reusable stateful card with slot and nested badge".into();
+        task_card.props = vec![
+            ComponentPropDef::string("title", "Untitled"),
+            ComponentPropDef::bool("urgent", false),
+            ComponentPropDef::color("tint", ColorValue::hex("#3B82F6")),
+        ];
+        task_card.events = vec![ComponentEventDef::new("on_open")];
+
+        let mut btn_a = WidgetNode::new(Widget::Button {
+            text: "Open".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        });
+        btn_a
+            .events
+            .insert("on_click".into(), EventAction::component_event("on_open"));
+        let mut btn_b = WidgetNode::new(Widget::Button {
+            text: "Quick View".into(),
+            variant: ButtonVariant::Ghost,
+            icon: None,
+        });
+        btn_b
+            .events
+            .insert("on_click".into(), EventAction::component_event("on_open"));
+
+        let mut nested_badge = WidgetNode::new(Widget::ComponentInstance {
+            component_id: badge_tile_id.clone(),
+            overrides: std::collections::BTreeMap::new(),
+        })
+        .with_binding("label", "props.title")
+        .with_binding("show_pill", "props.urgent")
+        .with_binding("accent", "props.tint");
+        nested_badge
+            .events
+            .insert("on_inspect".into(), EventAction::component_event("on_open"));
+
+        task_card.root = WidgetNode::new(Widget::Panel { glass: None }).with_child(
+            WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+                .with_child(nested_badge)
+                .with_child(
+                    WidgetNode::new(Widget::Checkbox {
+                        label: "Done".into(),
+                        checked: false,
+                    })
+                    .with_name("DoneToggle"),
+                )
+                .with_child(WidgetNode::new(Widget::ComponentSlot))
+                .with_child(btn_a)
+                .with_child(btn_b),
+        );
+        let task_card_id = task_card.id.clone();
+
+        // Screen with two instances of Task Card + a Repeater instantiating Task Card.
+        let mut card_one = WidgetNode::new(Widget::ComponentInstance {
+            component_id: task_card_id.clone(),
+            overrides: std::collections::BTreeMap::from([
+                ("title".into(), ComponentPropValue::String("Alpha".into())),
+                ("urgent".into(), ComponentPropValue::Bool(true)),
+            ]),
+        })
+        .with_name("AlphaCard")
+        .with_child(WidgetNode::new(Widget::Label {
+            text: "Slotted note".into(),
+        }));
+        card_one
+            .events
+            .insert("on_open".into(), EventAction::navigate_to("Detail"));
+
+        let mut card_two = WidgetNode::new(Widget::ComponentInstance {
+            component_id: task_card_id.clone(),
+            overrides: std::collections::BTreeMap::from([(
+                "title".into(),
+                ComponentPropValue::String("Beta".into()),
+            )]),
+        })
+        .with_name("BetaCard");
+        card_two
+            .events
+            .insert("on_open".into(), EventAction::handler("OpenTask"));
+
+        let row_card = WidgetNode::new(Widget::ComponentInstance {
+            component_id: task_card_id,
+            overrides: std::collections::BTreeMap::new(),
+        })
+        .with_binding("title", "task.name")
+        .with_binding("urgent", "task.urgent")
+        .with_binding("tint", "task.tint");
+
+        let repeater = WidgetNode::new(Widget::VStack { gap: Some(6.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "state.tasks".into(),
+                item_var: "task".into(),
+                key: Some("id".into()),
+                sample_count: 2,
+                sample_data: Some(vec![
+                    serde_json::json!({ "id": 1, "name": "One", "urgent": true }),
+                    serde_json::json!({ "id": 2, "name": "Two", "urgent": false }),
+                ]),
+            })
+            .with_child(row_card);
+
+        let mut home = Screen::new("Home");
+        home.is_start = true;
+        home.root = WidgetNode::new(Widget::VStack { gap: Some(12.0) })
+            .with_child(card_one)
+            .with_child(card_two)
+            .with_child(repeater);
+
+        let detail = Screen::new("Detail");
+
+        let mut proj = Project::new("Reusable Components App");
+        // Intentionally insert dependent (task_card) before dependency (badge_tile)
+        // to exercise topological sorting.
+        proj.components = vec![task_card, badge_tile];
+        proj.screens = vec![home, detail];
+        proj
+    }
+
+    #[test]
+    fn reusable_components_export_emits_typed_fns_state_structs_slots_events_and_is_rustfmt_clean()
+    {
+        let proj = reusable_components_project();
+        let generated = generate(&proj).expect("reusable components export succeeds");
+
+        // Stateless component emits no state struct and takes no AppState.
+        assert!(
+            !generated.ui_rs.contains("pub struct MetricBadgeState"),
+            "stateless Metric Badge must not emit a state struct:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("fn metric_badge("),
+            "metric_badge function must be emitted:\n{}",
+            generated.ui_rs
+        );
+        let metric_start = generated.ui_rs.find("fn metric_badge(").unwrap();
+        let task_start = generated.ui_rs.find("fn task_card(").unwrap();
+        assert!(
+            metric_start < task_start,
+            "topological order must emit dependency `metric_badge` before `task_card`"
+        );
+        let metric_sig = &generated.ui_rs
+            [metric_start..generated.ui_rs[metric_start..].find('{').unwrap() + metric_start];
+        assert!(
+            !metric_sig.contains("AppState") && !metric_sig.contains("MetricBadgeState"),
+            "stateless metric_badge signature must omit AppState and state struct: {metric_sig}"
+        );
+        assert!(
+            metric_sig.contains("accent: Color")
+                && metric_sig.contains("glyph: IconSource")
+                && metric_sig.contains("on_inspect: impl Fn() + 'static"),
+            "metric_badge must expose typed props and event callback: {metric_sig}"
+        );
+
+        // Stateful slotted component emits companion struct, two UiState fields,
+        // Rc::new hoisting for multi-use event, and slot splicing.
+        assert!(
+            generated.ui_rs.contains("pub struct TaskCardState"),
+            "stateful Task Card must emit companion TaskCardState:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub home_alpha_card: TaskCardState")
+                && generated
+                    .ui_rs
+                    .contains("pub home_beta_card: TaskCardState"),
+            "each non-repeater TaskCard instance must own its own TaskCardState field on UiState:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("let on_open = std::rc::Rc::new(on_open);"),
+            "multi-use exposed event on_open must hoist std::rc::Rc::new:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("child_views.extend(children);"),
+            "ComponentSlot alongside siblings must splice children via extend:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("&TaskCardState::new()"),
+            "stateful component inside repeater must allocate per-row TaskCardState:\n{}",
+            generated.ui_rs
+        );
+
+        // Repeater item struct in app.rs infers Color / bool / String fields and imports Color.
+        assert!(
+            generated.app_rs.contains("pub tint: Color,")
+                && generated.app_rs.contains("pub urgent: bool,")
+                && generated.app_rs.contains("pub name: String,")
+                && generated.app_rs.contains("use lumina_ui::prelude::*;"),
+            "app.rs repeater scaffold must infer typed component prop fields:\n{}",
+            generated.app_rs
+        );
+
+        // All generated Rust files must be syntactically valid and rustfmt-clean.
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(
+                    *src, formatted,
+                    "reusable components exported `{name}` must be rustfmt-clean"
+                );
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "shells out to cargo check -D warnings on exported reusable-components crate"]
+    fn reusable_components_exported_crate_compiles_with_deny_warnings() {
+        let stage = std::env::temp_dir().join(format!(
+            "lumina-builder-reusable-comp-check-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&stage);
+        std::fs::create_dir_all(&stage).unwrap();
+
+        let proj = reusable_components_project();
+        let generated = generate(&proj).unwrap();
+        let crate_dir = stage.join(&generated.crate_name);
+        write_to_dir(&crate_dir, &generated).unwrap();
+
+        // Reuse the builder's own target dir deps cache if available for speed, or a dedicated target dir.
+        let target_dir = stage.join("target");
+        let output = Command::new("cargo")
+            .args(["check", "--offline"])
+            .current_dir(&crate_dir)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("RUSTC_WRAPPER", "")
+            .env("CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE", "allow")
+            .env("RUSTFLAGS", "-D warnings")
+            .output()
+            .expect("failed to invoke cargo check");
+
+        let ok = output.status.success();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let _ = std::fs::remove_dir_all(&stage);
+
+        assert!(
+            ok,
+            "exported reusable-components crate failed `cargo check -D warnings`:\n--- ui.rs ---\n{}\n--- app.rs ---\n{}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}",
+            generated.ui_rs, generated.app_rs,
+        );
     }
 }

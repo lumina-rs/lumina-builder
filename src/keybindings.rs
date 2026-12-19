@@ -38,6 +38,8 @@ pub const EDIT_TOGGLE_HIDE: ActionId = ActionId("edit.toggle_hide");
 
 pub const CANVAS_WRAP: ActionId = ActionId("canvas.wrap");
 pub const CANVAS_UNWRAP: ActionId = ActionId("canvas.unwrap");
+pub const CANVAS_CREATE_COMPONENT: ActionId = ActionId("canvas.create_component");
+pub const CANVAS_DETACH_INSTANCE: ActionId = ActionId("canvas.detach_instance");
 pub const CANVAS_SEARCH: ActionId = ActionId("canvas.search");
 pub const CANVAS_PREVIEW: ActionId = ActionId("canvas.preview");
 pub const PREVIEW_CYCLE_STATES: ActionId = ActionId("preview.cycle_states");
@@ -146,6 +148,14 @@ pub fn spec_for(id: ActionId) -> ActionSpec {
         "canvas.unwrap" => ActionSpec::new(CANVAS_UNWRAP, "Unwrap container")
             .category("Canvas")
             .default_shortcut(shortcuts::unwrap_container()),
+        "canvas.create_component" => ActionSpec::new(CANVAS_CREATE_COMPONENT, "Create component")
+            .category("Canvas")
+            .default_shortcut(shortcuts::create_component()),
+        "canvas.detach_instance" => {
+            ActionSpec::new(CANVAS_DETACH_INSTANCE, "Detach component instance")
+                .category("Canvas")
+                .default_shortcut(shortcuts::detach_instance())
+        }
         "canvas.search" => ActionSpec::new(CANVAS_SEARCH, "Search project")
             .category("Canvas")
             .default_shortcut(shortcuts::search_project()),
@@ -306,6 +316,8 @@ pub const ALL_ACTION_IDS: &[ActionId] = &[
     EDIT_TOGGLE_HIDE,
     CANVAS_WRAP,
     CANVAS_UNWRAP,
+    CANVAS_CREATE_COMPONENT,
+    CANVAS_DETACH_INSTANCE,
     CANVAS_SEARCH,
     CANVAS_DISMISS,
     WORKSPACE_SCREENS,

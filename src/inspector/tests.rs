@@ -65,6 +65,7 @@ impl Inspecting {
         DocRef {
             project: self.project.clone(),
             active_screen: Signal::new(0),
+            active_component: Signal::new(None),
             undo: self.undo.clone(),
             toasts: self.toasts.clone(),
             assets: Rc::new(RefCell::new(crate::assets::AssetStore::new())),

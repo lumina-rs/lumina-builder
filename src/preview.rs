@@ -262,7 +262,12 @@ impl PreviewState {
     /// Advances `owner_id` to its next visual state (`Default → s0 → s1 → … → Default`) (§1.16).
     pub fn cycle_node_state(&self, owner_id: &str) {
         let proj = self.project.get_untracked();
-        let Some(owner) = proj.find_node(owner_id) else {
+        let Some(owner) = proj.find_node(owner_id).or_else(|| {
+            owner_id
+                .rsplit("::")
+                .next()
+                .and_then(|leaf| proj.find_node(leaf))
+        }) else {
             return;
         };
         if owner.states.is_empty() {
@@ -298,7 +303,7 @@ impl PreviewState {
             return false;
         };
         let mut owners = Vec::new();
-        collect_visible_stateful_nodes(&screen.root, &active_states, &mut owners);
+        collect_visible_stateful_nodes(&proj, &screen.root, &active_states, &mut owners);
         if owners.is_empty() {
             return false;
         }
@@ -680,9 +685,10 @@ impl PreviewState {
         let Some(screen) = proj.screens.get(screen_idx) else {
             return false;
         };
-        let Some(node) = screen.root.find_node(&stop.node_id) else {
+        let Some(node_owned) = find_expanded_node(&proj, &screen.root, &stop.node_id) else {
             return false;
         };
+        let node = &node_owned;
 
         let label = stop
             .announcement
@@ -1080,7 +1086,7 @@ impl PreviewState {
             let current_has_validation = proj
                 .screens
                 .get(validation_target_idx)
-                .is_some_and(|s| subtree_has_validation(&s.root, &active_node_states));
+                .is_some_and(|s| subtree_has_validation(&proj, &s.root, &active_node_states));
 
             if current_has_validation {
                 hud_items.push(
@@ -1380,15 +1386,15 @@ impl PreviewState {
         // Mount the state switcher out-of-flow and reserve a fixed top band
         // whenever any screen in the project has states so navigating between
         // stateful and stateless screens never shifts the artboard.
-        let project_has_states = proj.screens.iter().any(|s| subtree_has_states(&s.root));
+        let project_has_states = proj.screens.iter().any(|s| subtree_has_states(&s.root))
+            || proj.components.iter().any(|c| subtree_has_states(&c.root));
         let state_source_idx = active_overlays
             .last()
             .map(|o| o.screen_idx)
             .unwrap_or(current_idx);
-        let state_bar = proj
-            .screens
-            .get(state_source_idx)
-            .and_then(|s| self.build_preview_state_bar(&s.root, &active_node_states, &*studio));
+        let state_bar = proj.screens.get(state_source_idx).and_then(|s| {
+            self.build_preview_state_bar(&proj, &s.root, &active_node_states, &*studio)
+        });
 
         let mut stage_children = Vec::with_capacity(3);
         stage_children.push(artboard_frame);
@@ -1560,6 +1566,7 @@ impl PreviewState {
                     self.dark_mode.set(next);
                 }
             }
+            EventAction::ComponentEvent { .. } => {}
         }
     }
 
@@ -2517,12 +2524,20 @@ impl PreviewState {
             .breakpoints
             .classify(self.viewport_size.get_untracked().0);
         let mut errors = 0usize;
-        self.validate_subtree(&screen.root, &active_states, size_class, None, &mut errors);
+        self.validate_subtree(
+            &proj,
+            &screen.root,
+            &active_states,
+            size_class,
+            None,
+            &mut errors,
+        );
         (errors == 0, errors)
     }
 
     fn validate_subtree(
         &self,
+        proj: &Project,
         raw_node: &WidgetNode,
         active_states: &BTreeMap<String, String>,
         size_class: ResponsiveSizeClass,
@@ -2534,6 +2549,21 @@ impl PreviewState {
         }
         let node = raw_node.resolve_active(active_states);
         if node.is_hidden_at(size_class) {
+            return;
+        }
+        if matches!(node.widget, Widget::ComponentInstance { .. }) {
+            if let Some(expanded) =
+                crate::description::expand_component_instance_scoped(proj, node, &node.id.0, None)
+            {
+                self.validate_subtree(
+                    proj,
+                    &expanded,
+                    active_states,
+                    size_class,
+                    scope_key,
+                    errors,
+                );
+            }
             return;
         }
         let field_id = match scope_key {
@@ -2560,6 +2590,7 @@ impl PreviewState {
                 };
                 for child in &node.children {
                     self.validate_subtree(
+                        proj,
                         child,
                         active_states,
                         size_class,
@@ -2570,7 +2601,7 @@ impl PreviewState {
             }
         } else {
             for child in &node.children {
-                self.validate_subtree(child, active_states, size_class, scope_key, errors);
+                self.validate_subtree(proj, child, active_states, size_class, scope_key, errors);
             }
         }
     }
@@ -2672,6 +2703,23 @@ impl PreviewState {
         let node = raw_node.resolve_active(&active_states);
         if node.is_hidden_at(size_class) {
             return View::new();
+        }
+        if matches!(node.widget, Widget::ComponentInstance { .. }) {
+            let rep_ctx = item_ctx.map(|c| (c.item_var.as_str(), c.sample.as_ref(), c.copy_index));
+            if let Some(expanded) = crate::description::expand_component_instance_scoped(
+                proj, node, &node.id.0, rep_ctx,
+            ) {
+                return self.render_interactive_node_scoped(
+                    &expanded,
+                    is_root,
+                    elevated_overlay_root,
+                    proj,
+                    theme,
+                    scheme,
+                    item_ctx,
+                    outlet_slot,
+                );
+            }
         }
 
         let scoped_size = node
@@ -2984,6 +3032,10 @@ impl PreviewState {
                 } else {
                     widget_render::render_route_outlet_placeholder(theme)
                 }
+            }
+            Widget::ComponentSlot => widget_render::render_component_slot_placeholder(theme),
+            Widget::ComponentInstance { component_id, .. } => {
+                widget_render::render_missing_component_placeholder(theme, &component_id.0)
             }
             Widget::Divider {
                 vertical,
@@ -3585,23 +3637,25 @@ impl PreviewState {
     /// preview artboard whenever the visible screen contains stateful nodes (§1.16).
     fn build_preview_state_bar(
         &self,
+        proj: &Project,
         root: &WidgetNode,
         active_states: &BTreeMap<String, String>,
         studio: &dyn Theme,
     ) -> Option<View> {
         with_control_size(ControlSize::Small, || {
-            self.build_preview_state_bar_inner(root, active_states, studio)
+            self.build_preview_state_bar_inner(proj, root, active_states, studio)
         })
     }
 
     fn build_preview_state_bar_inner(
         &self,
+        proj: &Project,
         root: &WidgetNode,
         active_states: &BTreeMap<String, String>,
         studio: &dyn Theme,
     ) -> Option<View> {
         let mut stateful = Vec::new();
-        collect_visible_stateful_nodes(root, active_states, &mut stateful);
+        collect_visible_stateful_nodes(proj, root, active_states, &mut stateful);
         if stateful.is_empty() {
             return None;
         }
@@ -3761,7 +3815,33 @@ fn subtree_has_states(node: &WidgetNode) -> bool {
         || node.states.values().any(subtree_has_states)
 }
 
+fn find_expanded_node(proj: &Project, node: &WidgetNode, target_id: &str) -> Option<WidgetNode> {
+    if node.id.0 == target_id {
+        return Some(node.clone());
+    }
+    if matches!(node.widget, Widget::ComponentInstance { .. }) {
+        if let Some(expanded) =
+            crate::description::expand_component_instance_scoped(proj, node, &node.id.0, None)
+        {
+            return find_expanded_node(proj, &expanded, target_id);
+        }
+        return None;
+    }
+    for child in &node.children {
+        if let Some(found) = find_expanded_node(proj, child, target_id) {
+            return Some(found);
+        }
+    }
+    for variant in node.states.values() {
+        if let Some(found) = find_expanded_node(proj, variant, target_id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 fn collect_visible_stateful_nodes(
+    proj: &Project,
     raw_node: &WidgetNode,
     active_states: &BTreeMap<String, String>,
     out: &mut Vec<(String, String, Vec<String>)>,
@@ -3780,12 +3860,27 @@ fn collect_visible_stateful_nodes(
     if effective.hidden {
         return;
     }
+    if matches!(effective.widget, Widget::ComponentInstance { .. }) {
+        if let Some(expanded) = crate::description::expand_component_instance_scoped(
+            proj,
+            effective,
+            &effective.id.0,
+            None,
+        ) {
+            collect_visible_stateful_nodes(proj, &expanded, active_states, out);
+        }
+        return;
+    }
     for child in &effective.children {
-        collect_visible_stateful_nodes(child, active_states, out);
+        collect_visible_stateful_nodes(proj, child, active_states, out);
     }
 }
 
-fn subtree_has_validation(raw_node: &WidgetNode, active_states: &BTreeMap<String, String>) -> bool {
+fn subtree_has_validation(
+    proj: &Project,
+    raw_node: &WidgetNode,
+    active_states: &BTreeMap<String, String>,
+) -> bool {
     if raw_node.hidden {
         return false;
     }
@@ -3793,11 +3888,15 @@ fn subtree_has_validation(raw_node: &WidgetNode, active_states: &BTreeMap<String
     if node.hidden {
         return false;
     }
+    if matches!(node.widget, Widget::ComponentInstance { .. }) {
+        return crate::description::expand_component_instance_scoped(proj, node, &node.id.0, None)
+            .is_some_and(|expanded| subtree_has_validation(proj, &expanded, active_states));
+    }
     node.has_validation()
         || node
             .children
             .iter()
-            .any(|c| subtree_has_validation(c, active_states))
+            .any(|c| subtree_has_validation(proj, c, active_states))
 }
 
 fn apply_nav_op(
@@ -5317,6 +5416,197 @@ mod tests {
             (unbounded_bounds.width - inner_artboard_w).abs() < 1.0,
             "unbounded modal with width: 100% must span inner artboard ({inner_artboard_w}), got {}",
             unbounded_bounds.width
+        );
+    }
+
+    #[test]
+    fn preview_reusable_components_isolate_state_fire_events_and_splice_slots() {
+        use crate::description::{
+            ComponentDef, ComponentEventDef, ComponentPropDef, ComponentPropValue, RepeaterBinding,
+            Screen,
+        };
+
+        // Build a reusable Card component with:
+        // - `title` prop bound to a Label
+        // - `checked` stateful Checkbox
+        // - `on_open` exposed ComponentEvent on a Button
+        // - `ComponentSlot` for caller-supplied children
+        let mut comp = ComponentDef::new("Task Card");
+        comp.props = vec![ComponentPropDef::string("title", "Default Title")];
+        comp.events = vec![ComponentEventDef::new("on_open")];
+
+        let cb_node = WidgetNode::new(Widget::Checkbox {
+            label: "Done".into(),
+            checked: false,
+        })
+        .with_name("DoneBox");
+        let cb_master_id = cb_node.id.0.clone();
+
+        let mut btn_node = WidgetNode::new(Widget::Button {
+            text: "Open".into(),
+            variant: crate::description::ButtonVariant::Primary,
+            icon: None,
+        })
+        .with_name("OpenBtn");
+        btn_node
+            .events
+            .insert("on_click".into(), EventAction::component_event("on_open"));
+        let btn_master_id = btn_node.id.0.clone();
+
+        let slot_node = WidgetNode::new(Widget::ComponentSlot);
+        comp.root = WidgetNode::new(Widget::VStack { gap: Some(6.0) })
+            .with_child(
+                WidgetNode::new(Widget::Label {
+                    text: "Default Title".into(),
+                })
+                .with_binding("text", "props.title"),
+            )
+            .with_child(cb_node)
+            .with_child(btn_node)
+            .with_child(slot_node);
+        let comp_id = comp.id.clone();
+
+        // Instance 1: wired to navigate to "Detail", with a slotted child Label
+        let slot_child = WidgetNode::new(Widget::Label {
+            text: "Extra slot content".into(),
+        });
+        let slot_child_id = slot_child.id.0.clone();
+
+        let mut inst1 = WidgetNode::new(Widget::ComponentInstance {
+            component_id: comp_id.clone(),
+            overrides: BTreeMap::from([(
+                "title".into(),
+                ComponentPropValue::String("Alpha".into()),
+            )]),
+        })
+        .with_child(slot_child);
+        inst1
+            .events
+            .insert("on_open".into(), EventAction::navigate_to("Detail"));
+        let inst1_id = inst1.id.0.clone();
+
+        // Instance 2: no event, different title override
+        let inst2 = WidgetNode::new(Widget::ComponentInstance {
+            component_id: comp_id.clone(),
+            overrides: BTreeMap::from([(
+                "title".into(),
+                ComponentPropValue::String("Beta".into()),
+            )]),
+        });
+        let inst2_id = inst2.id.0.clone();
+
+        // Instance 3 inside a Repeater with 2 items
+        let mut rep_inst = WidgetNode::new(Widget::ComponentInstance {
+            component_id: comp_id,
+            overrides: BTreeMap::new(),
+        })
+        .with_binding("title", "row.name");
+        let rep_inst_id = rep_inst.id.0.clone();
+        rep_inst.name = Some("RowCard".into());
+        inst1.name = Some("AlphaCard".into());
+
+        let rep_container = WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "state.rows".into(),
+                item_var: "row".into(),
+                key: Some("id".into()),
+                sample_count: 2,
+                sample_data: Some(vec![
+                    serde_json::json!({ "id": 1, "name": "Row One" }),
+                    serde_json::json!({ "id": 2, "name": "Row Two" }),
+                ]),
+            })
+            .with_child(rep_inst);
+
+        let mut home = Screen::new("Home");
+        home.width = 800.0;
+        home.height = 600.0;
+        home.is_start = true;
+        home.root = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+            .with_child(inst1)
+            .with_child(inst2)
+            .with_child(rep_container);
+
+        let mut detail = Screen::new("Detail");
+        detail.width = 800.0;
+        detail.height = 600.0;
+
+        let mut proj = Project::new("Component Preview");
+        proj.components.push(comp);
+        proj.screens = vec![home, detail];
+
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+
+        let mut tree = ViewTree::new(preview.build()).expect("component preview tree");
+        tree.compute_layout(1200.0, 800.0)
+            .expect("component preview layout");
+
+        // Slot child retains its own `pv-<slot_child_id>` view key.
+        assert!(
+            tree.find_view_by_key(&format!("pv-{slot_child_id}"))
+                .is_some(),
+            "slotted child must render with its own view key"
+        );
+
+        // Verify resolved prop text labels rendered for inst1 ("Alpha"), inst2 ("Beta"),
+        // and both repeater rows ("Row One", "Row Two").
+        let mut rendered_texts = Vec::new();
+        tree.for_each_view(|v| {
+            if let Some(t) = v.text_content() {
+                rendered_texts.push(t.text.clone());
+            }
+        });
+        for expected in ["Alpha", "Beta", "Row One", "Row Two", "Extra slot content"] {
+            assert!(
+                rendered_texts.iter().any(|t| t == expected),
+                "expected `{expected}` in rendered preview texts, got: {rendered_texts:?}"
+            );
+        }
+
+        // Master checkboxes under inst1, inst2, and both repeater rows all have distinct keys.
+        let cb1_key = format!("{inst1_id}::{cb_master_id}");
+        let cb2_key = format!("{inst2_id}::{cb_master_id}");
+        let rep_cb0_key = format!("{rep_inst_id}::{cb_master_id}#0");
+        let rep_cb1_key = format!("{rep_inst_id}::{cb_master_id}#1");
+
+        // Flip inst1's checkbox state and verify inst2 + repeater rows stay false.
+        preview.widget_state.bool(&cb1_key, false).set(true);
+        assert!(preview.widget_state.bool(&cb1_key, false).get_untracked());
+        assert!(!preview.widget_state.bool(&cb2_key, false).get_untracked());
+        assert!(
+            !preview
+                .widget_state
+                .bool(&rep_cb0_key, false)
+                .get_untracked()
+        );
+        assert!(
+            !preview
+                .widget_state
+                .bool(&rep_cb1_key, false)
+                .get_untracked()
+        );
+
+        // Clicking inst1's exposed button navigates to "Detail" (screen index 1).
+        let _ = btn_master_id;
+        let mut first_open_btn = None;
+        tree.for_each_view(|v| {
+            if first_open_btn.is_none()
+                && v.a11y().role == Role::Button
+                && v.a11y().label.as_deref() == Some("Open")
+            {
+                first_open_btn = Some(v.id());
+            }
+        });
+        let btn1_id = first_open_btn.expect("inst1 Open button must render");
+        assert!(
+            tree.dispatch_click(btn1_id),
+            "dispatch_click on inst1 exposed button should invoke handler"
+        );
+        assert_eq!(
+            preview.current_screen(),
+            Some(1),
+            "clicking exposed ComponentEvent button on inst1 should navigate to Detail"
         );
     }
 }

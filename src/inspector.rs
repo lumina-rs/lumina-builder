@@ -24,12 +24,13 @@ use lumina_ui::{PresentExt, Radius, ScrollController, ScrollState, StateStore};
 
 use crate::canvas::resolve_project_theme;
 use crate::description::{
-    KeyboardShortcut, MaterialRef, NodeStyle, Project, ResponsiveSizeClass, WidgetNode,
-    state_variant_name, validate_state_name,
+    ComponentId, KeyboardShortcut, MaterialRef, NodeStyle, Project, ResponsiveSizeClass, Widget,
+    WidgetNode, state_variant_name, validate_state_name,
 };
 use crate::edit;
 use crate::undo::UndoStack;
 
+mod components;
 mod events;
 mod helpers;
 mod props;
@@ -41,7 +42,7 @@ mod style;
 #[cfg(test)]
 mod tests;
 
-use events::{available_events, build_event_editors};
+use events::{available_events_for_project, build_event_editors};
 use helpers::name_editor;
 use props::{BindingCtx, build_property_editors};
 use responsive::build_responsive_scope_controls;
@@ -79,6 +80,7 @@ pub enum ShortcutRecordTarget {
 pub struct InspectorState {
     project: Signal<Project>,
     active_screen: Signal<usize>,
+    pub active_component: Signal<Option<ComponentId>>,
     selection: Signal<HashSet<String>>,
     undo: Rc<RefCell<UndoStack>>,
     toasts: ToastHost,
@@ -107,6 +109,13 @@ pub struct InspectorState {
     sec_keyboard_shortcuts: Signal<bool>,
     sec_wrap_in: Signal<bool>,
     sec_bulk_actions: Signal<bool>,
+    pub(super) sec_component_props: Signal<bool>,
+    pub(super) sec_component_events: Signal<bool>,
+    sec_component_instance: Signal<bool>,
+    /// Optional callbacks connecting Inspector component actions to Canvas/Workspace.
+    pub(super) on_edit_component: Option<Rc<dyn Fn(ComponentId)>>,
+    pub(super) on_exit_component: Option<Rc<dyn Fn()>>,
+    pub(super) on_detach_instance: Option<Rc<dyn Fn(String)>>,
     /// Active shortcut-recording target, when the user clicked "Record…".
     pub recording_shortcut: Signal<Option<ShortcutRecordTarget>>,
     /// Shared signal of node IDs currently previewing their validation error state on the canvas.
@@ -165,6 +174,7 @@ impl InspectorState {
         Self {
             project,
             active_screen,
+            active_component: Signal::new(None),
             selection,
             undo,
             toasts,
@@ -188,6 +198,12 @@ impl InspectorState {
             sec_keyboard_shortcuts: Signal::new(false),
             sec_wrap_in: Signal::new(true),
             sec_bulk_actions: Signal::new(true),
+            sec_component_props: Signal::new(true),
+            sec_component_events: Signal::new(true),
+            sec_component_instance: Signal::new(true),
+            on_edit_component: None,
+            on_exit_component: None,
+            on_detach_instance: None,
             recording_shortcut: Signal::new(None),
             error_preview_nodes: Signal::new(HashSet::new()),
             active_states: Signal::new(BTreeMap::new()),
@@ -215,6 +231,21 @@ impl InspectorState {
             custom_widgets_revision: Signal::new(0),
             preview_pole: Signal::new(crate::theme_editor::ThemePole::Light),
         }
+    }
+
+    /// Connects the inspector to the shared active-component signal and master/detach callbacks.
+    pub fn with_component_editing(
+        mut self,
+        active_component: Signal<Option<ComponentId>>,
+        on_edit: impl Fn(ComponentId) + 'static,
+        on_exit: impl Fn() + 'static,
+        on_detach: impl Fn(String) + 'static,
+    ) -> Self {
+        self.active_component = active_component;
+        self.on_edit_component = Some(Rc::new(on_edit));
+        self.on_exit_component = Some(Rc::new(on_exit));
+        self.on_detach_instance = Some(Rc::new(on_detach));
+        self
     }
 
     /// Shares the canvas light/dark preview pole so inline contrast badges track it live.
@@ -561,17 +592,24 @@ impl InspectorState {
             .role(Role::Heading { level: 2 });
         let sel = self.selection.get();
         let proj = self.project.get();
+        let active_comp_id = self.active_component.get();
+        let active_comp_def = active_comp_id
+            .as_ref()
+            .and_then(|cid| proj.component_by_id(cid));
         let idx = self.active_screen.get();
-        let Some(screen) = proj.screens.get(idx) else {
+        let Some(doc) = active_comp_def
+            .map(|c| &c.root)
+            .or_else(|| proj.screens.get(idx).map(|s| &s.root))
+        else {
             return build_panel(header, Vec::new(), &self.scroll);
         };
-        let doc = &screen.root;
         let _ = self.assets_revision.get();
         let scope = self.active_breakpoint_scope.get();
         let _ = self.custom_widgets_revision.get();
         let edits = DocRef {
             project: self.project.clone(),
             active_screen: self.active_screen.clone(),
+            active_component: self.active_component.clone(),
             undo: self.undo.clone(),
             toasts: self.toasts.clone(),
             assets: self.assets.clone(),
@@ -582,8 +620,31 @@ impl InspectorState {
             custom_widgets: self.custom_widgets.clone(),
         };
 
-        // No widget selected — inspect the active Screen (name, dimensions, presets, start flag).
+        // No widget selected — inspect the active ComponentDef master or active Screen.
         if sel.is_empty() {
+            if let Some(comp) = active_comp_def {
+                let comp_key = format!("__component_{}__", comp.id.0);
+                {
+                    let prev = self.last_scope_key.borrow_mut().replace(comp_key.clone());
+                    let changed = prev.as_deref() != Some(comp_key.as_str());
+                    self.cache.scope(&comp_key);
+                    if changed {
+                        self.scroll.scroll_signal().set(ScrollState::new());
+                    }
+                }
+                let comp_items = components::build_component_def_inspector(
+                    self,
+                    &edits,
+                    &self.cache,
+                    comp,
+                    &proj,
+                    &*theme,
+                );
+                return build_panel(header, comp_items, &self.scroll);
+            }
+            let Some(screen) = proj.screens.get(idx) else {
+                return build_panel(header, Vec::new(), &self.scroll);
+            };
             let ab_idx = self.active_artboard.get();
             let screen_prefix = format!("__screen_{idx}_");
             let screen_key = format!("{screen_prefix}ab_{ab_idx}__");
@@ -798,17 +859,54 @@ impl InspectorState {
 
         let mut primary_groups: Vec<View> = Vec::new();
 
-        let enclosing_repeater = screen.root.ancestor_repeater(id);
+        let enclosing_repeater = doc.ancestor_repeater(id);
         let binding_ctx = BindingCtx {
             repeater: enclosing_repeater,
+            component: active_comp_def,
             bindings: &node.bindings,
         };
+
+        // Component Instance section (replaces generic Properties when inspecting an instance)
+        if let Widget::ComponentInstance {
+            component_id,
+            overrides,
+        } = &node.widget
+        {
+            let outer_props = active_comp_def.map(|c| c.props.as_slice()).unwrap_or(&[]);
+            let inst_rows = components::build_component_instance_section(
+                self,
+                ctx,
+                node,
+                component_id,
+                overrides,
+                &proj,
+                enclosing_repeater,
+                outer_props,
+            );
+            sections.push(divider().build());
+            sections.push(section_disclosure(
+                "Component",
+                &self.sec_component_instance,
+                inst_rows,
+                &*theme,
+            ));
+        }
 
         // Properties section
         #[cfg(feature = "profiler")]
         let props_start = Instant::now();
 
-        let props = build_property_editors(ctx, &node.widget, &binding_ctx);
+        let mut props = build_property_editors(ctx, &node.widget, &binding_ctx);
+        if let Some(comp) = active_comp_def
+            && node.id.0 != comp.root.id.0
+        {
+            props.push(components::build_component_visibility_binding_row(
+                ctx,
+                node,
+                &comp.id,
+                &comp.props,
+            ));
+        }
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("inspector:property_editors", props_start.elapsed());
@@ -932,7 +1030,7 @@ impl InspectorState {
         }
 
         // Events section
-        let avail_events = available_events(&node.widget);
+        let avail_events = available_events_for_project(&node.widget, &proj);
         if !avail_events.is_empty() || !node.events.is_empty() {
             let screen_names: Vec<String> = proj.screens.iter().map(|s| s.name.clone()).collect();
             let app_theme = resolve_project_theme(&proj);
@@ -1079,6 +1177,7 @@ fn build_panel(header: View, items: Vec<View>, scroll: &ScrollController) -> Vie
 struct DocRef {
     project: Signal<Project>,
     active_screen: Signal<usize>,
+    active_component: Signal<Option<ComponentId>>,
     undo: Rc<RefCell<UndoStack>>,
     toasts: ToastHost,
     assets: Rc<RefCell<crate::assets::AssetStore>>,
@@ -1106,11 +1205,17 @@ impl DocRef {
     /// Edits the widget `id` as one undoable step. An edit that would leave
     /// the project invalid is not made, and the user is told why.
     fn update_node(&self, id: &str, f: impl FnOnce(&mut WidgetNode) + 'static) {
+        let comp_id = self.active_component.get_untracked();
         let idx = self.active_screen.get_untracked();
         let id = id.to_string();
         edit::commit(&self.project, &self.undo, &self.toasts, move |proj| {
-            if let Some(screen) = proj.screens.get_mut(idx)
-                && let Some(node) = screen.root.find_node_mut(&id)
+            let root = if let Some(ref cid) = comp_id {
+                proj.component_by_id_mut(cid).map(|c| &mut c.root)
+            } else {
+                proj.screens.get_mut(idx).map(|s| &mut s.root)
+            };
+            if let Some(root) = root
+                && let Some(node) = root.find_node_mut(&id)
             {
                 f(node);
             }
@@ -1125,6 +1230,7 @@ impl DocRef {
         coalesce_key: &str,
         f: impl FnOnce(&mut WidgetNode) + 'static,
     ) {
+        let comp_id = self.active_component.get_untracked();
         let idx = self.active_screen.get_untracked();
         let id = id.to_string();
         edit::commit_coalesced(
@@ -1133,8 +1239,13 @@ impl DocRef {
             &self.toasts,
             coalesce_key,
             move |proj| {
-                if let Some(screen) = proj.screens.get_mut(idx)
-                    && let Some(node) = screen.root.find_node_mut(&id)
+                let root = if let Some(ref cid) = comp_id {
+                    proj.component_by_id_mut(cid).map(|c| &mut c.root)
+                } else {
+                    proj.screens.get_mut(idx).map(|s| &mut s.root)
+                };
+                if let Some(root) = root
+                    && let Some(node) = root.find_node_mut(&id)
                 {
                     f(node);
                 }
@@ -1152,18 +1263,28 @@ impl DocRef {
         });
     }
 
-    /// Edits the project as one undoable step (used for screen-level properties).
+    /// Edits the project as one undoable step (used for screen- and component-level properties).
     fn update_project(&self, f: impl FnOnce(&mut Project) + 'static) {
         edit::commit(&self.project, &self.undo, &self.toasts, f);
     }
 
-    /// Edits the active screen's root tree as one undoable step (used for
-    /// multi-selection bulk operations).
+    /// Like [`Self::update_project`], returning whether validation accepted the edit.
+    fn update_project_checked(&self, f: impl FnOnce(&mut Project) + 'static) -> bool {
+        edit::commit(&self.project, &self.undo, &self.toasts, f)
+    }
+
+    /// Edits the active screen's or active component's root tree as one undoable step.
     fn update_active_root(&self, f: impl FnOnce(&mut WidgetNode) + 'static) {
+        let comp_id = self.active_component.get_untracked();
         let idx = self.active_screen.get_untracked();
         edit::commit(&self.project, &self.undo, &self.toasts, move |proj| {
-            if let Some(screen) = proj.screens.get_mut(idx) {
-                f(&mut screen.root);
+            let root = if let Some(ref cid) = comp_id {
+                proj.component_by_id_mut(cid).map(|c| &mut c.root)
+            } else {
+                proj.screens.get_mut(idx).map(|s| &mut s.root)
+            };
+            if let Some(root) = root {
+                f(root);
             }
         });
     }

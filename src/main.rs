@@ -1031,6 +1031,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }),
         )
+        .action(
+            keybindings::spec_for(keybindings::CANVAS_CREATE_COMPONENT),
+            clone!([ws], move || {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                    ws.canvas.create_component_from_selection();
+                }
+            }),
+        )
+        .action(
+            keybindings::spec_for(keybindings::CANVAS_DETACH_INSTANCE),
+            clone!([ws], move || {
+                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                    ws.canvas.detach_selected_instances();
+                }
+            }),
+        )
         // ── Canvas & Flow zoom actions ─────────────────────────────────
         .action(
             keybindings::spec_for(keybindings::VIEW_ZOOM_IN),

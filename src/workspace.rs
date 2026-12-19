@@ -18,7 +18,9 @@ use lumina_ui::overlay::ToastLayerExt;
 use lumina_ui::widgets::{self, TextFieldState, ToastHost, split_view};
 
 use crate::canvas::CanvasState;
-use crate::description::{AppTheme, NavMode, NavTransitionKind, Project, Screen};
+use crate::description::{
+    AppTheme, ComponentDef, ComponentId, NavMode, NavTransitionKind, Project, Screen,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::description::{Widget, WidgetNode};
 use crate::edit;
@@ -101,6 +103,13 @@ fn sanitize_filename(name: &str) -> String {
 // Workspace
 // =============================================================================
 
+/// Active tab in the top pane of the left sidebar (`Screens` | `Components`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftTopTab {
+    Screens,
+    Components,
+}
+
 /// Active tab in the lower half of the left sidebar (below Screens & Layers).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeftBottomTab {
@@ -118,6 +127,12 @@ pub struct Workspace {
 
     /// Index of the active screen.
     pub active_screen: Signal<usize>,
+
+    /// When `Some`, the Design workspace is editing this reusable component's master tree.
+    pub active_component: Signal<Option<ComponentId>>,
+
+    /// Active tab in the top-left pane (`Screens` | `Components`).
+    pub left_top_tab: Signal<LeftTopTab>,
 
     /// Canvas state (pan, zoom, selection).
     pub canvas: CanvasState,
@@ -278,6 +293,13 @@ pub struct Workspace {
     /// Editable buffer backing the screen rename input.
     screen_rename_buffer: TextFieldState,
 
+    // ── Components list context menu + rename state ────────────────────────
+    component_ctx_visible: Signal<bool>,
+    component_ctx_position: Signal<(f32, f32)>,
+    component_ctx_target: Signal<Option<ComponentId>>,
+    pub component_rename_target: Signal<Option<ComponentId>>,
+    component_rename_buffer: TextFieldState,
+
     // ── Project search (Cmd+F) ─────────────────────────────────────────────
     /// Whether the search palette is visible.
     pub search_visible: Signal<bool>,
@@ -359,6 +381,8 @@ impl Workspace {
 
         let project = Signal::new(project);
         let active_screen = Signal::new(0);
+        let active_component: Signal<Option<ComponentId>> = Signal::new(None);
+        let left_top_tab = Signal::new(LeftTopTab::Screens);
         let undo = Rc::new(RefCell::new(UndoStack::new()));
         let toasts = ToastHost::new();
         let assets = Rc::new(RefCell::new(crate::assets::AssetStore::new()));
@@ -373,6 +397,7 @@ impl Workspace {
             undo.clone(),
             toasts.clone(),
         )
+        .with_active_component(active_component.clone())
         .with_live_appearance(prefs.live())
         .with_assets(assets.clone(), assets_revision.clone(), file.clone())
         .with_custom_widgets(custom_widgets.clone(), custom_widgets_revision.clone())
@@ -384,6 +409,7 @@ impl Workspace {
             undo.clone(),
             toasts.clone(),
         )
+        .with_active_component(active_component.clone())
         .with_custom_widgets(custom_widgets.clone(), custom_widgets_revision.clone());
         let mode = Signal::new(WorkspaceMode::Screens);
         let flow_view = FlowViewState::new(project.clone(), active_screen.clone(), undo.clone());
@@ -493,6 +519,15 @@ impl Workspace {
             canvas.selection.clone(),
             undo.clone(),
             toasts.clone(),
+        )
+        .with_component_editing(
+            active_component.clone(),
+            clone!([canvas, left_top_tab], move |cid| {
+                left_top_tab.set(LeftTopTab::Components);
+                canvas.edit_component(cid);
+            }),
+            clone!([canvas], move || canvas.exit_component_edit()),
+            clone!([canvas], move |nid| canvas.detach_instance(&nid)),
         )
         .with_error_preview(canvas.error_preview_nodes.clone())
         .with_active_states(canvas.active_states.clone())
@@ -750,6 +785,13 @@ impl Workspace {
             screen_ctx_target: Signal::new(None),
             screen_rename_target: Signal::new(None),
             screen_rename_buffer: TextFieldState::new(""),
+            component_ctx_visible: Signal::new(false),
+            component_ctx_position: Signal::new((0.0, 0.0)),
+            component_ctx_target: Signal::new(None),
+            component_rename_target: Signal::new(None),
+            component_rename_buffer: TextFieldState::new(""),
+            active_component,
+            left_top_tab,
             search_visible: Signal::new(false),
             search_query: TextFieldState::new(""),
             search_selected_idx: Signal::new(0),
@@ -1256,9 +1298,96 @@ impl Workspace {
         });
     }
 
+    // ── Reusable component operations ──────────────────────────────────────
+
+    /// Creates a new empty [`ComponentDef`], switches to the Components tab, and opens it for editing.
+    pub fn add_component(&self) {
+        let new_id: Rc<RefCell<Option<ComponentId>>> = Rc::new(RefCell::new(None));
+        let id_mut = new_id.clone();
+        self.do_action(move |proj| {
+            let name = proj.unique_component_name("Component");
+            let comp = ComponentDef::new(name);
+            *id_mut.borrow_mut() = Some(comp.id.clone());
+            proj.components.push(comp);
+        });
+        if let Some(cid) = new_id.borrow().clone() {
+            self.left_top_tab.set(LeftTopTab::Components);
+            self.canvas.edit_component(cid);
+        }
+    }
+
+    /// Renames component `id` (trimmed, non-empty).
+    pub fn rename_component(&self, id: &ComponentId, new_name: &str) {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let unchanged = self
+            .project
+            .get_untracked()
+            .component_by_id(id)
+            .is_some_and(|c| c.name == trimmed);
+        if unchanged {
+            return;
+        }
+        let cid = id.clone();
+        let next = trimmed.to_string();
+        self.do_action(move |proj| {
+            if let Some(comp) = proj.component_by_id_mut(&cid) {
+                comp.name = next;
+            }
+        });
+    }
+
+    /// Duplicates component `id` with fresh node IDs and opens the copy for editing.
+    pub fn duplicate_component(&self, id: &ComponentId) {
+        let new_id: Rc<RefCell<Option<ComponentId>>> = Rc::new(RefCell::new(None));
+        let id_mut = new_id.clone();
+        let source_id = id.clone();
+        self.do_action(move |proj| {
+            let Some(src) = proj.component_by_id(&source_id).cloned() else {
+                return;
+            };
+            let copy_name = proj.unique_component_name(&format!("{} Copy", src.name));
+            let copy = ComponentDef {
+                id: ComponentId::new(),
+                name: copy_name,
+                description: src.description,
+                width: src.width,
+                height: src.height,
+                props: src.props,
+                events: src.events,
+                root: src.root.deep_clone(),
+            };
+            *id_mut.borrow_mut() = Some(copy.id.clone());
+            proj.components.push(copy);
+        });
+        if let Some(cid) = new_id.borrow().clone() {
+            self.left_top_tab.set(LeftTopTab::Components);
+            self.canvas.edit_component(cid);
+        }
+    }
+
+    /// Deletes component `id`, optionally detaching all existing instances in-place.
+    pub fn delete_component(&self, id: &ComponentId, detach_instances: bool) {
+        let cid = id.clone();
+        self.do_action(move |proj| {
+            proj.delete_component(&cid, detach_instances);
+        });
+        if self.active_component.get_untracked().as_ref() == Some(id) {
+            self.canvas.exit_component_edit();
+        }
+        self.validate_selection();
+    }
+
     /// Removes selected node IDs that no longer exist in the project.
     fn validate_selection(&self) {
         let proj = self.project.get_untracked();
+        if let Some(cid) = self.active_component.get_untracked()
+            && proj.component_by_id(&cid).is_none()
+        {
+            self.active_component.set(None);
+        }
         if proj.screens.is_empty() {
             self.canvas.selection.update(|s| s.clear());
             return;
@@ -1270,9 +1399,9 @@ impl Workspace {
             idx = proj.screens.len() - 1;
             self.active_screen.set(idx);
         }
-        if let Some(screen) = proj.screens.get(idx) {
+        if let Some(root) = self.canvas.active_root(&proj) {
             self.canvas.selection.update(|sel| {
-                sel.retain(|id| screen.root.find_node(id).is_some());
+                sel.retain(|id| root.find_node(id).is_some());
             });
         }
         self.canvas.prune_active_states();

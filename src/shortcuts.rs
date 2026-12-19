@@ -106,6 +106,14 @@ pub fn unwrap_container() -> Shortcut {
     primary_shift(Key::G)
 }
 
+pub fn create_component() -> Shortcut {
+    primary_alt(Key::K)
+}
+
+pub fn detach_instance() -> Shortcut {
+    primary_alt(Key::B)
+}
+
 pub fn search_project() -> Shortcut {
     primary(Key::F)
 }

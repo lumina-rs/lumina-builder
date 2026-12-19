@@ -2365,6 +2365,9 @@ pub fn relink_image_source(project: &mut Project, old_source: &str, new_source: 
     for screen in &mut project.screens {
         total += walk(&mut screen.root, old_source, new_source);
     }
+    for comp in &mut project.components {
+        total += walk(&mut comp.root, old_source, new_source);
+    }
     total
 }
 

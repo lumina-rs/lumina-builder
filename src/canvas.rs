@@ -14,9 +14,9 @@ use lumina_ui::theme::Theme;
 use lumina_ui::widgets::ToastHost;
 
 use crate::description::{
-    AppTheme, Artboard, DrawerEdgeKind, HighContrastMode, NodeStyle, Project, QUICK_SCREEN_PRESETS,
-    RepeaterBinding, ResponsiveSizeClass, Screen, Widget, WidgetNode, state_variant_name,
-    validate_state_name,
+    AppTheme, Artboard, ComponentDef, ComponentId, DrawerEdgeKind, HighContrastMode, NodeStyle,
+    Project, QUICK_SCREEN_PRESETS, RepeaterBinding, ResponsiveSizeClass, Screen, Widget,
+    WidgetNode, state_variant_name, validate_state_name,
 };
 use crate::edit;
 use crate::preferences::{CanvasBackground, LiveAppearance};
@@ -475,6 +475,7 @@ struct SelectionFrameItem {
     has_tooltip: bool,
     has_validation: bool,
     has_states: bool,
+    is_component_instance: bool,
     repeater_count: Option<usize>,
 }
 
@@ -605,6 +606,7 @@ pub(crate) fn compute_artboard_layout(artboards: &[Artboard], gap: f32) -> Artbo
 struct DesignBoundsSyncKey {
     project_version: u64,
     screen_idx: usize,
+    active_component_version: u64,
     active_states_version: u64,
     surface_build_epoch: u64,
     surface_view_id: Option<lumina::ViewId>,
@@ -632,6 +634,13 @@ pub struct CanvasState {
 
     /// Active screen index (shared with workspace).
     pub active_screen: Signal<usize>,
+
+    /// When `Some`, the Design workspace is editing this reusable component's master tree
+    /// instead of `active_screen` (shared with workspace, inspector, and palette).
+    pub active_component: Signal<Option<ComponentId>>,
+
+    /// Tracks the last pointer-down on a `ComponentInstance` for double-click-to-edit-master.
+    last_instance_click: Rc<RefCell<Option<(String, web_time::Instant)>>>,
 
     /// Set of selected node IDs.
     pub selection: Signal<HashSet<String>>,
@@ -853,6 +862,8 @@ impl CanvasState {
         Self {
             project,
             active_screen,
+            active_component: Signal::new(None),
+            last_instance_click: Rc::new(RefCell::new(None)),
             selection: Signal::new(HashSet::new()),
             pan_x: Signal::new(0.0),
             pan_y: Signal::new(0.0),
@@ -913,6 +924,59 @@ impl CanvasState {
             on_open_audit_report: None,
             highlighted_token: Signal::new(None),
         }
+    }
+
+    /// Connects the canvas to the workspace's shared active-component editing context.
+    pub fn with_active_component(mut self, active_component: Signal<Option<ComponentId>>) -> Self {
+        self.active_component = active_component;
+        self
+    }
+
+    /// Opens `id` for master-component editing in the canvas.
+    pub fn edit_component(&self, id: ComponentId) {
+        self.active_component.set(Some(id));
+        self.selection.update(|s| s.clear());
+        self.zoom_to_fit();
+    }
+
+    /// Exits master-component editing and returns to the active screen.
+    pub fn exit_component_edit(&self) {
+        if self.active_component.get_untracked().is_some() {
+            self.active_component.set(None);
+            self.selection.update(|s| s.clear());
+            self.zoom_to_fit();
+        }
+    }
+
+    /// Returns the active root [`WidgetNode`] — either the active component's master root
+    /// or the active screen's root.
+    pub fn active_root<'a>(&self, proj: &'a Project) -> Option<&'a WidgetNode> {
+        if let Some(cid) = self.active_component.get_untracked()
+            && let Some(comp) = proj.component_by_id(&cid)
+        {
+            return Some(&comp.root);
+        }
+        proj.screens
+            .get(self.active_screen.get_untracked())
+            .map(|s| &s.root)
+    }
+
+    /// Returns the active root [`WidgetNode`] mutably.
+    pub fn active_root_mut<'a>(&self, proj: &'a mut Project) -> Option<&'a mut WidgetNode> {
+        if let Some(cid) = self.active_component.get_untracked()
+            && let Some(pos) = proj.components.iter().position(|c| c.id == cid)
+        {
+            return Some(&mut proj.components[pos].root);
+        }
+        proj.screens
+            .get_mut(self.active_screen.get_untracked())
+            .map(|s| &mut s.root)
+    }
+
+    /// Returns the active [`ComponentDef`] if currently editing a component master.
+    pub fn active_component_def<'a>(&self, proj: &'a Project) -> Option<&'a ComponentDef> {
+        let cid = self.active_component.get_untracked()?;
+        proj.component_by_id(&cid)
     }
 
     /// Connects the canvas to the shared token-highlight signal from [`ReactiveTokenStore`].
@@ -1004,9 +1068,20 @@ impl CanvasState {
     pub fn center_in_viewport(&self, viewport_w: f32, viewport_h: f32) {
         self.viewport_size.set([viewport_w, viewport_h]);
         let proj = self.project.get_untracked();
-        let idx = self.active_screen.get_untracked();
         let zoom = self.zoom.get_untracked();
-        let artboards = proj.effective_artboards(idx);
+        let artboards = if let Some(comp) = self.active_component_def(&proj) {
+            vec![Artboard {
+                id: format!("component-{}", comp.id.0),
+                name: comp.name.clone(),
+                width: comp.width,
+                height: comp.height,
+                show_bezel: false,
+                position: None,
+            }]
+        } else {
+            let idx = self.active_screen.get_untracked();
+            proj.effective_artboards(idx)
+        };
         if artboards.is_empty() {
             return;
         }
@@ -1029,9 +1104,21 @@ impl CanvasState {
         }
     }
 
-    /// Returns `(clamped_index, active_artboard, active_size_class)` for the current screen (§1.10).
+    /// Returns `(clamped_index, active_artboard, active_size_class)` for the current screen or component (§1.10).
     pub fn active_artboard_info(&self) -> Option<(usize, Artboard, ResponsiveSizeClass)> {
         let proj = self.project.get_untracked();
+        if let Some(comp) = self.active_component_def(&proj) {
+            let ab = Artboard {
+                id: format!("component-{}", comp.id.0),
+                name: comp.name.clone(),
+                width: comp.width,
+                height: comp.height,
+                show_bezel: false,
+                position: None,
+            };
+            let class = proj.breakpoints.classify(ab.width);
+            return Some((0, ab, class));
+        }
         let idx = self.active_screen.get_untracked();
         let artboards = proj.effective_artboards(idx);
         if artboards.is_empty() {
@@ -1056,7 +1143,6 @@ impl CanvasState {
     /// Updates artboard `ab_idx`'s dimensions (and syncs `screen.width`/`height`
     /// when editing single-artboard mode or artboard 0) (§1.10).
     pub fn set_artboard_size(&self, ab_idx: usize, width: f32, height: f32) {
-        let screen_idx = self.active_screen.get_untracked();
         let w = width.clamp(
             crate::validation::SCREEN_SIZE.min,
             crate::validation::SCREEN_SIZE.max,
@@ -1065,6 +1151,17 @@ impl CanvasState {
             crate::validation::SCREEN_SIZE.min,
             crate::validation::SCREEN_SIZE.max,
         );
+        if let Some(cid) = self.active_component.get_untracked() {
+            edit::commit(&self.project, &self.undo, &self.toasts, move |proj| {
+                if let Some(comp) = proj.component_by_id_mut(&cid) {
+                    comp.width = w;
+                    comp.height = h;
+                }
+            });
+            self.zoom_to_fit();
+            return;
+        }
+        let screen_idx = self.active_screen.get_untracked();
         let needs_change = {
             let proj = self.project.get_untracked();
             if proj.artboards.is_empty() {
@@ -1150,6 +1247,8 @@ impl CanvasState {
             tokens: &resolved_tokens,
             theme_transition: lumina::Transition::INSTANT,
             materials: &proj.materials,
+            components: &proj.components,
+            component_props: None,
             keyboard_shortcuts: &proj.keyboard_shortcuts,
             active_route_name: None,
             elevated_overlay_root: false,

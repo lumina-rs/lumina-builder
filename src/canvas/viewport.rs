@@ -141,6 +141,9 @@ impl CanvasState {
 
         let grid_layer = self.build_pasteboard_grid(pasteboard);
         let mut vp_children = vec![grid_layer, surface, marquee_overlay];
+        if let Some(comp_bar) = self.build_component_edit_banner() {
+            vp_children.push(comp_bar);
+        }
         if let Some(switcher) = self.build_state_switcher_bar() {
             vp_children.push(switcher);
         }
@@ -578,6 +581,95 @@ impl CanvasState {
         )
     }
 
+    /// Floating violet breadcrumb banner anchored at top-center of the canvas
+    /// viewport when editing a reusable [`ComponentDef`](crate::description::ComponentDef)
+    /// master, with a one-click return button back to the active screen.
+    #[inline(never)]
+    fn build_component_edit_banner(&self) -> Option<View> {
+        let comp_id = self.active_component.get()?;
+        let proj = self.project.get();
+        let comp = proj.component_by_id(&comp_id)?;
+        let inst_count = proj.component_instance_count(&comp_id);
+        let screen_name = proj
+            .screens
+            .get(self.active_screen.get())
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| "Screen".to_string());
+
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors();
+        let accent = crate::widget_render::COMPONENT_ACCENT;
+        let (pill_bg, pill_fg) = crate::theme::accent_pill(accent, tc.surface_elevated, 0.14);
+        let count_text = if inst_count == 1 {
+            "1 instance".to_string()
+        } else {
+            format!("{inst_count} instances")
+        };
+
+        let back_btn = widgets::button(format!("\u{2190} Back to {screen_name}"))
+            .variant(widgets::ButtonVariant::Ghost)
+            .size(widgets::ControlSize::Small)
+            .build()
+            .key("component-edit-back-btn")
+            .on_click(clone!([self => canvas], move || {
+                canvas.exit_component_edit();
+            }));
+
+        let banner = hstack(vec![
+            widgets::icon(crate::icons::COMPONENT_ICON)
+                .size(13.0)
+                .color(accent)
+                .build(),
+            label(format!("Component: {}", comp.name))
+                .typography(theme.text_style(TextTier::Caption))
+                .weight(FontWeight::SemiBold)
+                .color(tc.text)
+                .build(),
+            View::new()
+                .style(
+                    Style::new()
+                        .padding_vh(Space::Px(2.0), Space::Px(6.0))
+                        .background(pill_bg)
+                        .corner_radius(Radius::Full),
+                )
+                .child(
+                    label(&count_text)
+                        .typography(theme.text_style(TextTier::Caption))
+                        .color(pill_fg)
+                        .build(),
+                ),
+            back_btn,
+        ])
+        .gap(Space::Sm)
+        .align(AlignItems::Center)
+        .build()
+        .key("canvas-component-banner")
+        .with_style(move |s| {
+            s.padding_vh(Space::Px(4.0), Space::Px(10.0))
+                .background(tc.surface_elevated)
+                .border(1.5, accent.with_alpha(0.55))
+                .corner_radius(Radius::Lg)
+                .pointer_events(true)
+        })
+        .on_pointer_down(|_| EventResult::Consume);
+
+        Some(
+            View::new()
+                .key("canvas-component-banner-host")
+                .style(
+                    Style::new()
+                        .absolute()
+                        .left(0.0)
+                        .top(10.0)
+                        .width_percent(100.0)
+                        .row()
+                        .justify(JustifyContent::Center)
+                        .pointer_events_none(),
+                )
+                .child(banner),
+        )
+    }
+
     /// Floating segmented state switcher pill anchored at top-center of the
     /// canvas viewport whenever the selected widget has named states or lives
     /// inside an active state variant (§1.16).
@@ -589,16 +681,20 @@ impl CanvasState {
         }
         let selected_id = sel.iter().next()?;
         let proj = self.project.get();
-        let idx = self.active_screen.get();
-        let screen = proj.screens.get(idx)?;
+        let active_comp = self.active_component.get();
+        let root = if let Some(ref cid) = active_comp {
+            proj.component_by_id(cid).map(|c| &c.root)
+        } else {
+            proj.screens.get(self.active_screen.get()).map(|s| &s.root)
+        }?;
         let active_states = self.active_states.get();
 
         let (owner, active_name): (&WidgetNode, Option<String>) = if let Some(node) =
-            screen.root.find_node(selected_id)
+            root.find_node(selected_id)
             && node.has_states()
         {
             (node, active_states.get(&node.id.0).cloned())
-        } else if let Some((owner, state_name)) = screen.root.find_state_owner(selected_id) {
+        } else if let Some((owner, state_name)) = root.find_state_owner(selected_id) {
             (owner, Some(state_name.to_string()))
         } else {
             return None;
@@ -714,6 +810,7 @@ impl CanvasState {
             .on_pointer_down(|_| EventResult::Consume)
             .children(segments);
 
+        let top_offset = if active_comp.is_some() { 50.0 } else { 10.0 };
         Some(
             View::new()
                 .key("canvas-state-switcher-host")
@@ -721,7 +818,7 @@ impl CanvasState {
                     Style::new()
                         .absolute()
                         .left(0.0)
-                        .top(10.0)
+                        .top(top_offset)
                         .width_percent(100.0)
                         .row()
                         .justify(lumina::JustifyContent::Center)
@@ -775,25 +872,37 @@ impl CanvasState {
                 let items: Vec<MenuEntry> = if let Some(ref nid) = target {
                     // Right-clicked on a node — full context menu
                     let proj = canvas.project.get_untracked();
-                    let idx = canvas.active_screen.get_untracked();
-                    let is_root = proj
-                        .screens
-                        .get(idx)
-                        .is_some_and(|s| s.root.id.0 == *nid);
-                    let (is_container, has_children, is_repeater, is_locked, is_hidden) = proj
-                        .screens
-                        .get(idx)
-                        .and_then(|s| s.root.find_node(nid))
+                    let active_root = canvas.active_root(&proj);
+                    let is_root = active_root.is_some_and(|r| r.id.0 == *nid);
+                    let (
+                        is_container,
+                        has_children,
+                        is_repeater,
+                        is_locked,
+                        is_hidden,
+                        instance_comp_id,
+                        has_overrides,
+                    ) = active_root
+                        .and_then(|r| r.find_node(nid))
                         .map(|n| {
+                            let (inst_cid, has_ov) = match &n.widget {
+                                Widget::ComponentInstance {
+                                    component_id,
+                                    overrides,
+                                } => (Some(component_id.clone()), !overrides.is_empty()),
+                                _ => (None, false),
+                            };
                             (
                                 n.widget.is_container(),
                                 !n.children.is_empty(),
                                 n.repeater.is_some(),
                                 n.locked,
                                 n.hidden,
+                                inst_cid,
+                                has_ov,
                             )
                         })
-                        .unwrap_or((false, false, false, false, false));
+                        .unwrap_or((false, false, false, false, false, None, false));
                     let repeater_label = if is_repeater {
                         "Disable Repeater"
                     } else {
@@ -803,7 +912,7 @@ impl CanvasState {
                     let hide_label = if is_hidden { "Show" } else { "Hide" };
 
                     let _ = canvas.actions.revision().get();
-                    vec![
+                    let mut entries: Vec<MenuEntry> = vec![
                         menu_item("Cut")
                             .shortcut_opt(canvas.actions.shortcut(keybindings::EDIT_CUT))
                             .disabled(is_root || is_locked)
@@ -828,6 +937,47 @@ impl CanvasState {
                             .action(clone!([canvas => c], move || c.delete_selected()))
                             .into(),
                         menu_separator(),
+                    ];
+                    if let Some(cid) = instance_comp_id {
+                        entries.push(
+                            menu_item("Edit Master Component")
+                                .action(clone!([canvas => c, cid], move || c.edit_component(cid.clone())))
+                                .into(),
+                        );
+                        entries.push(
+                            menu_item("Detach Instance")
+                                .shortcut_opt(
+                                    canvas.actions.shortcut(keybindings::CANVAS_DETACH_INSTANCE),
+                                )
+                                .disabled(is_locked)
+                                .action(clone!([canvas => c, nid], move || c.detach_instance(&nid)))
+                                .into(),
+                        );
+                        entries.push(
+                            menu_item("Reset Overrides")
+                                .disabled(!has_overrides || is_locked)
+                                .action(clone!(
+                                    [canvas => c, nid],
+                                    move || c.reset_instance_overrides(&nid)
+                                ))
+                                .into(),
+                        );
+                        entries.push(menu_separator());
+                    } else if !is_root {
+                        entries.push(
+                            menu_item("Create Component")
+                                .shortcut_opt(
+                                    canvas.actions.shortcut(keybindings::CANVAS_CREATE_COMPONENT),
+                                )
+                                .disabled(is_locked)
+                                .action(clone!([canvas => c], move || {
+                                    c.create_component_from_selection()
+                                }))
+                                .into(),
+                        );
+                        entries.push(menu_separator());
+                    }
+                    entries.extend(vec![
                         menu_item("Wrap in VStack")
                             .shortcut_opt(canvas.actions.shortcut(keybindings::CANVAS_WRAP))
                             .action(clone!([canvas => c], move || {
@@ -865,7 +1015,8 @@ impl CanvasState {
                         menu_item(hide_label)
                             .action(clone!([canvas => c, nid], move || c.toggle_hide(&nid)))
                             .into(),
-                    ]
+                    ]);
+                    entries
                 } else {
                     // Right-clicked on empty canvas — paste only
                     let _ = canvas.actions.revision().get();
@@ -1039,7 +1190,7 @@ impl CanvasState {
                 }
             ))
             .on_pointer_up(clone!(
-                [self.marquee => marquee, self.selection => selection, self.project => project, self.active_screen => active_screen, self.active_states => active_states, self.pan_dragging => pan_dragging, self.last_node_bounds => last_node_bounds],
+                [self => canvas, self.marquee => marquee, self.selection => selection, self.project => project, self.active_states => active_states, self.pan_dragging => pan_dragging, self.last_node_bounds => last_node_bounds],
                 move |_event| {
                     // End pan-drag if active
                     if pan_dragging.get_untracked() {
@@ -1064,17 +1215,16 @@ impl CanvasState {
                     };
 
                     let proj = project.get_untracked();
-                    let idx = active_screen.get_untracked();
                     let active_states = active_states.get_untracked();
                     let bounds_map = last_node_bounds.borrow();
-                    if let Some(screen) = proj.screens.get(idx) {
+                    if let Some(root) = canvas.active_root(&proj) {
                         let current_sel = selection.get_untracked();
                         let scope_root = current_sel
                             .iter()
                             .next()
-                            .and_then(|id| screen.root.find_state_owner(id))
+                            .and_then(|id| root.find_state_owner(id))
                             .and_then(|(owner, name)| owner.states.get(name))
-                            .unwrap_or(&screen.root);
+                            .unwrap_or(root);
                         let mut ids = Vec::new();
                         collect_selectable_ids(scope_root, &active_states, &mut ids);
                         let hits: Vec<String> = ids

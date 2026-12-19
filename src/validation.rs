@@ -14,16 +14,18 @@
 //! Each rule guards a precondition some code has, or keeps a number where
 //! `f32` arithmetic on it stays exact. A value that is merely unusual passes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use lumina::{Color, Dimension, MaterialConfig};
 
 use crate::canvas::MAX_ZOOM;
 use crate::description::{
-    BorderColors, ColorValue, Edges, EventAction, MaterialRef, NodeStyle, Project, RepeaterBinding,
-    SCHEMA_VERSION, Screen, ScreenPresentation, SheetDetent, ValidationRule, ValidationType,
-    Widget, WidgetNode, state_variant_name, validate_state_name,
+    BorderColors, ColorValue, ComponentDef, ComponentId, ComponentPropKind, ComponentPropValue,
+    Edges, EventAction, MaterialRef, NodeStyle, Project, RepeaterBinding, SCHEMA_VERSION, Screen,
+    ScreenPresentation, SheetDetent, ValidationRule, ValidationType, Widget, WidgetNode,
+    component_expanded_widget_counts, count_component_slots, detect_component_cycle,
+    state_variant_name, validate_component_ident, validate_state_name,
 };
 
 // =============================================================================
@@ -403,8 +405,34 @@ pub fn validate(project: &Project) -> Result<(), InvalidProject> {
     }
 
     let mut ids = HashSet::new();
+    let comp_expanded = component_expanded_widget_counts(&project.components);
+
+    if let Some(cycle) = detect_component_cycle(&project.components) {
+        problems.push(Problem {
+            place: "Components".to_string(),
+            id: None,
+            issue: format!(
+                "circular component reference ({}); components cannot contain themselves",
+                cycle.join(" \u{2192} ")
+            ),
+        });
+    }
+
+    let mut comp_ids: HashSet<&str> = HashSet::new();
+    let mut comp_names: HashSet<String> = HashSet::new();
+    for comp in &project.components {
+        check_component(
+            comp,
+            &mut comp_ids,
+            &mut comp_names,
+            &mut ids,
+            &comp_expanded,
+            &mut problems,
+        );
+    }
+
     for screen in &project.screens {
-        check_screen(screen, &mut ids, &mut problems);
+        check_screen(screen, &mut ids, &comp_expanded, &mut problems);
     }
 
     if problems.is_empty() {
@@ -414,7 +442,122 @@ pub fn validate(project: &Project) -> Result<(), InvalidProject> {
     }
 }
 
-fn check_screen<'a>(screen: &'a Screen, ids: &mut HashSet<&'a str>, problems: &mut Vec<Problem>) {
+fn check_component<'a>(
+    comp: &'a ComponentDef,
+    comp_ids: &mut HashSet<&'a str>,
+    comp_names: &mut HashSet<String>,
+    ids: &mut HashSet<&'a str>,
+    comp_expanded: &HashMap<ComponentId, usize>,
+    problems: &mut Vec<Problem>,
+) {
+    let place = format!("Component \u{201C}{}\u{201D}", comp.name);
+    {
+        let mut on_comp = Checker {
+            place: &place,
+            id: None,
+            problems: &mut *problems,
+        };
+        if comp.id.0.trim().is_empty() {
+            on_comp.report("a component cannot have an empty id");
+        } else if !comp_ids.insert(comp.id.0.as_str()) {
+            on_comp.report(
+                "it shares its id with another component; every component id must be unique",
+            );
+        }
+        let trimmed_name = comp.name.trim();
+        if trimmed_name.is_empty() {
+            on_comp.report("a component cannot have an empty name");
+        } else if !comp_names.insert(trimmed_name.to_ascii_lowercase()) {
+            on_comp.report(format!(
+                "component name \u{201C}{trimmed_name}\u{201D} duplicates another component"
+            ));
+        }
+        on_comp.number("width", comp.width, SCREEN_SIZE);
+        on_comp.number("height", comp.height, SCREEN_SIZE);
+
+        let mut prop_names = HashSet::new();
+        for prop in &comp.props {
+            if let Err(reason) = validate_component_ident(&prop.name) {
+                on_comp.report(format!(
+                    "prop \u{201C}{}\u{201D} is invalid: {reason}",
+                    prop.name
+                ));
+            } else if !prop_names.insert(prop.name.as_str()) {
+                on_comp.report(format!(
+                    "prop \u{201C}{}\u{201D} is declared more than once",
+                    prop.name
+                ));
+            }
+            match &prop.kind {
+                ComponentPropKind::F32 {
+                    default,
+                    min,
+                    max,
+                    step,
+                } => {
+                    let prefix = format!("props.{}", prop.name);
+                    on_comp.number(&format!("{prefix}.default"), *default, NUMBER);
+                    on_comp.optional(&format!("{prefix}.min"), *min, NUMBER);
+                    on_comp.optional(&format!("{prefix}.max"), *max, NUMBER);
+                    on_comp.optional(&format!("{prefix}.step"), *step, NON_NEGATIVE);
+                    if let (Some(lo), Some(hi)) = (*min, *max)
+                        && lo.is_finite()
+                        && hi.is_finite()
+                        && lo > hi
+                    {
+                        on_comp.report(format!("{prefix} min ({lo}) exceeds max ({hi})"));
+                    }
+                }
+                ComponentPropKind::Color { default } => {
+                    on_comp.color(&format!("props.{}.default", prop.name), Some(default));
+                }
+                ComponentPropKind::Enum { options, .. } => {
+                    if options.is_empty() {
+                        on_comp.report(format!(
+                            "enum prop \u{201C}{}\u{201D} must declare at least one option",
+                            prop.name
+                        ));
+                    }
+                }
+                ComponentPropKind::String { .. }
+                | ComponentPropKind::Bool { .. }
+                | ComponentPropKind::Icon { .. }
+                | ComponentPropKind::Image { .. } => {}
+            }
+        }
+
+        let mut event_names = HashSet::new();
+        for ev in &comp.events {
+            if let Err(reason) = validate_component_ident(&ev.name) {
+                on_comp.report(format!(
+                    "event \u{201C}{}\u{201D} is invalid: {reason}",
+                    ev.name
+                ));
+            } else if !event_names.insert(ev.name.as_str()) {
+                on_comp.report(format!(
+                    "event \u{201C}{}\u{201D} is declared more than once",
+                    ev.name
+                ));
+            }
+        }
+
+        let slot_count = count_component_slots(&comp.root);
+        if slot_count > 1 {
+            on_comp.report(format!(
+                "it contains {slot_count} ComponentSlot widgets; a component can have at most one ComponentSlot"
+            ));
+        }
+    }
+
+    check_widget_tree(&place, &comp.root, ids, comp_expanded, problems);
+}
+
+fn check_screen<'a>(
+    screen: &'a Screen,
+    ids: &mut HashSet<&'a str>,
+    comp_expanded: &HashMap<ComponentId, usize>,
+    problems: &mut Vec<Problem>,
+) {
     let place = format!("Screen \u{201C}{}\u{201D}", screen.name);
     let mut on_screen = Checker {
         place: &place,
@@ -429,14 +572,30 @@ fn check_screen<'a>(screen: &'a Screen, ids: &mut HashSet<&'a str>, problems: &m
     }
     on_screen.presentation("presentation", &screen.presentation);
 
+    check_widget_tree(&place, &screen.root, ids, comp_expanded, problems);
+}
+
+fn check_widget_tree<'a>(
+    container_place: &str,
+    root: &'a WidgetNode,
+    ids: &mut HashSet<&'a str>,
+    comp_expanded: &HashMap<ComponentId, usize>,
+    problems: &mut Vec<Problem>,
+) {
     // The walk keeps its own stack: a tree being checked may be deeper than
     // the limit it is checked against.
     let mut preview_widgets: usize = 0;
-    let mut pending = vec![(&screen.root, 1_usize, 1_usize)];
+    let mut pending = vec![(root, 1_usize, 1_usize)];
     while let Some((node, depth, copies)) = pending.pop() {
-        preview_widgets = preview_widgets.saturating_add(copies);
+        let extra = match &node.widget {
+            Widget::ComponentInstance { component_id, .. } => {
+                comp_expanded.get(component_id).copied().unwrap_or(1)
+            }
+            _ => 1,
+        };
+        preview_widgets = preview_widgets.saturating_add(copies.saturating_mul(extra));
 
-        let place = format!("{place}, {}", describe(node));
+        let place = format!("{container_place}, {}", describe(node));
         let mut on_node = Checker {
             place: &place,
             id: Some(&node.id.0),
@@ -497,11 +656,16 @@ fn check_screen<'a>(screen: &'a Screen, ids: &mut HashSet<&'a str>, problems: &m
     }
 
     if preview_widgets > MAX_PREVIEW_WIDGETS {
+        let source_noun = if comp_expanded.is_empty() {
+            "repeaters"
+        } else {
+            "repeaters or components"
+        };
         problems.push(Problem {
-            place,
+            place: container_place.to_string(),
             id: None,
             issue: format!(
-                "its repeaters preview {preview_widgets} widgets on the canvas; a screen can preview {MAX_PREVIEW_WIDGETS}"
+                "its {source_noun} preview {preview_widgets} widgets on the canvas; a screen can preview {MAX_PREVIEW_WIDGETS}"
             ),
         });
     }
@@ -919,7 +1083,14 @@ impl Checker<'_> {
         match widget {
             Widget::VStack { gap } | Widget::HStack { gap } => self.optional("gap", *gap, NUMBER),
             Widget::Spacer { min_size } => self.optional("min_size", *min_size, NUMBER),
-            Widget::RouteOutlet => {}
+            Widget::RouteOutlet | Widget::ComponentSlot => {}
+            Widget::ComponentInstance { overrides, .. } => {
+                for (k, val) in overrides {
+                    if let ComponentPropValue::F32(v) = val {
+                        self.number(&format!("overrides.{k}"), *v, NUMBER);
+                    }
+                }
+            }
             Widget::Divider {
                 thickness, color, ..
             } => {

@@ -5,11 +5,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Artboard, ConfirmationGuard, CustomPreset, DEFAULT_ARTBOARD_GAP, DEVICE_PRESETS, EventAction,
-    KeyboardShortcut, MaterialDef, NavMode, NavTransitionKind, ProjectBreakpoints, ReactionLint,
-    ReactionLintSeverity, Screen, ScreenPresentation, ShortcutModifier, ToastReaction, WidgetNode,
-    default_artboard_gap, default_true, is_default_artboard_gap, is_destructive_event_name,
-    is_false, is_true,
+    Artboard, ComponentDef, ComponentId, ConfirmationGuard, CustomPreset, DEFAULT_ARTBOARD_GAP,
+    DEVICE_PRESETS, EventAction, KeyboardShortcut, MaterialDef, NavMode, NavTransitionKind,
+    ProjectBreakpoints, ReactionLint, ReactionLintSeverity, Screen, ScreenPresentation,
+    ShortcutModifier, ToastReaction, Widget, WidgetNode, default_artboard_gap, default_true,
+    is_default_artboard_gap, is_destructive_event_name, is_false, is_true,
+    materialize_component_instance,
 };
 
 // =============================================================================
@@ -383,6 +384,10 @@ pub struct Project {
     /// The screens that make up this project.
     pub screens: Vec<Screen>,
 
+    /// Reusable component definitions instantiated across screens and other components.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<ComponentDef>,
+
     /// The theme used to render canvas widgets (not the builder chrome).
     /// When [`appearance_mode`](Self::appearance_mode) is
     /// [`AppearanceMode::Adaptive`] and this is a built-in theme, this is the
@@ -649,6 +654,7 @@ impl Project {
                 app_version: default_app_version(),
             },
             screens: vec![Screen::start("Main")],
+            components: Vec::new(),
             app_theme: AppTheme::Frosted,
             appearance_mode: AppearanceMode::Adaptive,
             dark_app_theme: Some(AppTheme::Obsidian),
@@ -673,11 +679,15 @@ impl Project {
         }
     }
 
-    /// Returns `true` when any screen (or state variant) contains responsive overrides (§1.10).
+    /// Returns `true` when any screen or component (or state variant) contains responsive overrides (§1.10).
     pub fn has_responsive_overrides(&self) -> bool {
         self.screens
             .iter()
             .any(|s| s.root.subtree_has_responsive_overrides())
+            || self
+                .components
+                .iter()
+                .any(|c| c.root.subtree_has_responsive_overrides())
     }
 
     /// Matches `(width, height)` against built-in [`DEVICE_PRESETS`] and `custom_presets`
@@ -1040,16 +1050,137 @@ impl Project {
         self.screens.iter().find(|s| s.name == name)
     }
 
-    /// Finds a node by ID across all screens and all state subtrees.
-    pub fn find_node(&self, id: &str) -> Option<&WidgetNode> {
-        self.screens.iter().find_map(|s| s.root.find_node(id))
+    // ── Reusable Components ────────────────────────────────────────────
+
+    /// Looks up a component definition by its stable [`ComponentId`].
+    pub fn component_by_id(&self, id: &ComponentId) -> Option<&ComponentDef> {
+        self.components.iter().find(|c| &c.id == id)
     }
 
-    /// Finds a node by ID mutably across all screens and all state subtrees.
-    pub fn find_node_mut(&mut self, id: &str) -> Option<&mut WidgetNode> {
+    /// Looks up a component definition mutably by its stable [`ComponentId`].
+    pub fn component_by_id_mut(&mut self, id: &ComponentId) -> Option<&mut ComponentDef> {
+        self.components.iter_mut().find(|c| &c.id == id)
+    }
+
+    /// Looks up a component definition by display name.
+    pub fn component_by_name(&self, name: &str) -> Option<&ComponentDef> {
+        self.components.iter().find(|c| c.name == name)
+    }
+
+    /// Returns `true` when `node` can accept child widgets — either because its widget type
+    /// is a built-in container, or because it is a [`Widget::ComponentInstance`] whose
+    /// definition contains a [`Widget::ComponentSlot`].
+    pub fn node_accepts_children(&self, node: &WidgetNode) -> bool {
+        if node.widget.is_container() {
+            return true;
+        }
+        if let Widget::ComponentInstance { component_id, .. } = &node.widget {
+            return self
+                .component_by_id(component_id)
+                .is_some_and(ComponentDef::has_slot);
+        }
+        false
+    }
+
+    /// Counts how many [`Widget::ComponentInstance`] nodes reference `id` across all screens
+    /// and component definitions (including inside state variants).
+    pub fn component_instance_count(&self, id: &ComponentId) -> usize {
+        fn count_in(node: &WidgetNode, id: &ComponentId) -> usize {
+            let mut n = usize::from(matches!(
+                &node.widget,
+                Widget::ComponentInstance { component_id, .. } if component_id == id
+            ));
+            for child in &node.children {
+                n += count_in(child, id);
+            }
+            for variant in node.states.values() {
+                n += count_in(variant, id);
+            }
+            n
+        }
+        let in_screens: usize = self.screens.iter().map(|s| count_in(&s.root, id)).sum();
+        let in_comps: usize = self.components.iter().map(|c| count_in(&c.root, id)).sum();
+        in_screens + in_comps
+    }
+
+    /// Generates a unique component display name derived from `base` (e.g. `"Card"`, `"Card 2"`).
+    pub fn unique_component_name(&self, base: &str) -> String {
+        let trimmed = base.trim();
+        let base = if trimmed.is_empty() {
+            "Component"
+        } else {
+            trimmed
+        };
+        let taken: HashSet<&str> = self.components.iter().map(|c| c.name.as_str()).collect();
+        if !taken.contains(base) {
+            return base.to_string();
+        }
+        let mut n = 2_usize;
+        loop {
+            let candidate = format!("{base} {n}");
+            if !taken.contains(candidate.as_str()) {
+                return candidate;
+            }
+            n += 1;
+        }
+    }
+
+    /// Deletes the component with `id`, optionally detaching all instances in-place into
+    /// regular widgets before removing the definition.
+    pub fn delete_component(&mut self, id: &ComponentId, detach_instances: bool) -> bool {
+        let Some(pos) = self.components.iter().position(|c| &c.id == id) else {
+            return false;
+        };
+        if detach_instances {
+            let snapshot = self.clone();
+            fn detach_in(node: &mut WidgetNode, id: &ComponentId, snapshot: &Project) {
+                if let Widget::ComponentInstance { component_id, .. } = &node.widget
+                    && component_id == id
+                    && let Some(mat) = materialize_component_instance(snapshot, node)
+                {
+                    *node = mat;
+                    return;
+                }
+                for child in &mut node.children {
+                    detach_in(child, id, snapshot);
+                }
+                for variant in node.states.values_mut() {
+                    detach_in(variant, id, snapshot);
+                }
+            }
+            for screen in &mut self.screens {
+                detach_in(&mut screen.root, id, &snapshot);
+            }
+            for comp in &mut self.components {
+                if &comp.id != id {
+                    detach_in(&mut comp.root, id, &snapshot);
+                }
+            }
+        }
+        self.components.remove(pos);
+        true
+    }
+
+    /// Finds a node by ID across all screens, components, and state subtrees.
+    pub fn find_node(&self, id: &str) -> Option<&WidgetNode> {
         self.screens
+            .iter()
+            .find_map(|s| s.root.find_node(id))
+            .or_else(|| self.components.iter().find_map(|c| c.root.find_node(id)))
+    }
+
+    /// Finds a node by ID mutably across all screens, components, and state subtrees.
+    pub fn find_node_mut(&mut self, id: &str) -> Option<&mut WidgetNode> {
+        if let Some(found) = self
+            .screens
             .iter_mut()
             .find_map(|s| s.root.find_node_mut(id))
+        {
+            return Some(found);
+        }
+        self.components
+            .iter_mut()
+            .find_map(|c| c.root.find_node_mut(id))
     }
 
     /// Renames a screen and updates all `NavigateTo`, `PresentOverlay`, and
@@ -1074,6 +1205,9 @@ impl Project {
             }
             update_nav_refs(&mut screen.root, old_name, new_name);
         }
+        for comp in &mut self.components {
+            update_nav_refs(&mut comp.root, old_name, new_name);
+        }
         true
     }
 
@@ -1084,6 +1218,10 @@ impl Project {
         for screen in &self.screens {
             collect_broken_refs(&screen.name, &screen.root, &screen_names, &mut broken);
         }
+        for comp in &self.components {
+            let label = format!("Component \u{201C}{}\u{201D}", comp.name);
+            collect_broken_refs(&label, &comp.root, &screen_names, &mut broken);
+        }
         broken
     }
 
@@ -1092,12 +1230,16 @@ impl Project {
     /// and [`broken_nav_refs`](Self::broken_nav_refs).
     pub fn overlay_refs(&self) -> Vec<OverlayRef> {
         let mut refs = Vec::new();
+        let mut visited = Vec::new();
         for (screen_idx, screen) in self.screens.iter().enumerate() {
             collect_overlay_refs(
                 screen_idx,
                 &screen.name,
                 &screen.root,
+                None,
                 &self.screens,
+                &self.components,
+                &mut visited,
                 &mut refs,
             );
         }
@@ -1127,7 +1269,7 @@ impl Project {
             .filter(|s| {
                 s.is_overlay()
                     && !s.effective_dismiss_on_backdrop()
-                    && !subtree_has_visible_dismiss(&s.root)
+                    && !subtree_has_visible_dismiss(&s.root, &self.components, &mut Vec::new())
             })
             .map(|s| s.name.clone())
             .collect()
@@ -1180,6 +1322,10 @@ impl Project {
         for screen in &self.screens {
             collect_color_scheme_toggles(&screen.name, &screen.root, &mut out);
         }
+        for comp in &self.components {
+            let label = format!("Component \u{201C}{}\u{201D}", comp.name);
+            collect_color_scheme_toggles(&label, &comp.root, &mut out);
+        }
         out
     }
 
@@ -1198,7 +1344,27 @@ impl Project {
         let needle = trimmed.to_lowercase();
         let mut hits = Vec::new();
         for (screen_idx, screen) in self.screens.iter().enumerate() {
-            collect_hits(&needle, screen_idx, &screen.name, &screen.root, &mut hits);
+            collect_hits(
+                &needle,
+                screen_idx,
+                None,
+                &screen.name,
+                &screen.root,
+                &self.components,
+                &mut hits,
+            );
+        }
+        for comp in &self.components {
+            let label = format!("Component: {}", comp.name);
+            collect_hits(
+                &needle,
+                0,
+                Some(&comp.id),
+                &label,
+                &comp.root,
+                &self.components,
+                &mut hits,
+            );
         }
         hits
     }
@@ -1208,13 +1374,17 @@ impl Project {
     /// Preview, and export codegen.
     pub fn nav_edges(&self) -> Vec<NavEdge> {
         let mut edges = Vec::new();
+        let mut visited = Vec::new();
         for (screen_idx, screen) in self.screens.iter().enumerate() {
             collect_nav_edges(
                 screen_idx,
                 &screen.name,
                 &screen.root,
+                None,
                 &self.screens,
+                &self.components,
                 self.default_transition,
+                &mut visited,
                 &mut edges,
             );
         }
@@ -1227,6 +1397,9 @@ impl Project {
         let mut out = BTreeSet::new();
         for screen in &self.screens {
             collect_visible_handler_events(&screen.root, &mut out);
+        }
+        for comp in &self.components {
+            collect_visible_handler_events(&comp.root, &mut out);
         }
         out
     }
@@ -1263,6 +1436,10 @@ impl Project {
         let mut out = Vec::new();
         for screen in &self.screens {
             collect_widgets_firing_event(&screen.name, &screen.root, event, &mut out);
+        }
+        for comp in &self.components {
+            let label = format!("Component: {}", comp.name);
+            collect_widgets_firing_event(&label, &comp.root, event, &mut out);
         }
         out
     }
@@ -1450,12 +1627,16 @@ pub struct NavEdge {
     pub effective_transition: NavTransitionKind,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_nav_edges(
     source_screen_idx: usize,
     source_screen_name: &str,
     node: &WidgetNode,
+    anchor_node_id: Option<&str>,
     screens: &[Screen],
+    components: &[ComponentDef],
     default_transition: NavTransitionKind,
+    visited: &mut Vec<ComponentId>,
     out: &mut Vec<NavEdge>,
 ) {
     for (event_name, action) in &node.events {
@@ -1478,7 +1659,7 @@ fn collect_nav_edges(
             out.push(NavEdge {
                 source_screen_idx,
                 source_screen_name: source_screen_name.to_string(),
-                source_node_id: node.id.0.clone(),
+                source_node_id: anchor_node_id.unwrap_or(&node.id.0).to_string(),
                 source_widget_label: widget_label,
                 event_name: event_name.clone(),
                 target_screen_name: screen.clone(),
@@ -1489,13 +1670,34 @@ fn collect_nav_edges(
             });
         }
     }
+    if let Widget::ComponentInstance { component_id, .. } = &node.widget
+        && !visited.iter().any(|id| id == component_id)
+        && let Some(def) = components.iter().find(|c| c.id == *component_id)
+    {
+        visited.push(component_id.clone());
+        collect_nav_edges(
+            source_screen_idx,
+            source_screen_name,
+            &def.root,
+            Some(anchor_node_id.unwrap_or(&node.id.0)),
+            screens,
+            components,
+            default_transition,
+            visited,
+            out,
+        );
+        visited.pop();
+    }
     for child in &node.children {
         collect_nav_edges(
             source_screen_idx,
             source_screen_name,
             child,
+            anchor_node_id,
             screens,
+            components,
             default_transition,
+            visited,
             out,
         );
     }
@@ -1504,8 +1706,11 @@ fn collect_nav_edges(
             source_screen_idx,
             source_screen_name,
             variant,
+            anchor_node_id,
             screens,
+            components,
             default_transition,
+            visited,
             out,
         );
     }
@@ -1514,9 +1719,11 @@ fn collect_nav_edges(
 /// A single match returned by [`Project::search`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchHit {
-    /// Index of the screen that contains the match.
+    /// Index of the screen that contains the match (unused when `component_id` is `Some`).
     pub screen_idx: usize,
-    /// Name of that screen (for display in result rows).
+    /// When `Some`, this match lives inside a reusable [`ComponentDef`] master tree.
+    pub component_id: Option<ComponentId>,
+    /// Name of the screen or component (for display in result rows).
     pub screen_name: String,
     /// The matching node's ID — navigation target.
     pub node_id: String,
@@ -1535,11 +1742,26 @@ pub struct SearchHit {
 fn collect_hits(
     needle: &str,
     screen_idx: usize,
+    component_id: Option<&ComponentId>,
     screen_name: &str,
     node: &WidgetNode,
+    components: &[ComponentDef],
     hits: &mut Vec<SearchHit>,
 ) {
-    let display = node.display_name().to_string();
+    let display = if let Some(name) = node.name.as_deref() {
+        name.to_string()
+    } else if let Widget::ComponentInstance {
+        component_id: cid, ..
+    } = &node.widget
+    {
+        components
+            .iter()
+            .find(|c| &c.id == cid)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| "Missing Component".to_string())
+    } else {
+        node.display_name().to_string()
+    };
     let type_name = node.widget.type_name();
     let searchable = node.widget.searchable_text();
 
@@ -1555,6 +1777,7 @@ fn collect_hits(
         };
         hits.push(SearchHit {
             screen_idx,
+            component_id: component_id.cloned(),
             screen_name: screen_name.to_string(),
             node_id: node.id.0.clone(),
             display_name: display,
@@ -1564,10 +1787,26 @@ fn collect_hits(
     }
 
     for child in &node.children {
-        collect_hits(needle, screen_idx, screen_name, child, hits);
+        collect_hits(
+            needle,
+            screen_idx,
+            component_id,
+            screen_name,
+            child,
+            components,
+            hits,
+        );
     }
     for variant in node.states.values() {
-        collect_hits(needle, screen_idx, screen_name, variant, hits);
+        collect_hits(
+            needle,
+            screen_idx,
+            component_id,
+            screen_name,
+            variant,
+            components,
+            hits,
+        );
     }
 }
 
@@ -1624,11 +1863,15 @@ pub struct OverlayRef {
     pub effective_presentation: ScreenPresentation,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_overlay_refs(
     source_screen_idx: usize,
     source_screen_name: &str,
     node: &WidgetNode,
+    anchor_node_id: Option<&str>,
     screens: &[Screen],
+    components: &[ComponentDef],
+    visited: &mut Vec<ComponentId>,
     out: &mut Vec<OverlayRef>,
 ) {
     for (event_name, action) in &node.events {
@@ -1659,7 +1902,7 @@ fn collect_overlay_refs(
             out.push(OverlayRef {
                 source_screen_idx,
                 source_screen_name: source_screen_name.to_string(),
-                source_node_id: node.id.0.clone(),
+                source_node_id: anchor_node_id.unwrap_or(&node.id.0).to_string(),
                 source_widget_label: widget_label,
                 event_name: event_name.clone(),
                 target_screen_name: screen.clone(),
@@ -1669,15 +1912,54 @@ fn collect_overlay_refs(
             });
         }
     }
+    if let Widget::ComponentInstance { component_id, .. } = &node.widget
+        && !visited.iter().any(|id| id == component_id)
+        && let Some(def) = components.iter().find(|c| c.id == *component_id)
+    {
+        visited.push(component_id.clone());
+        collect_overlay_refs(
+            source_screen_idx,
+            source_screen_name,
+            &def.root,
+            Some(anchor_node_id.unwrap_or(&node.id.0)),
+            screens,
+            components,
+            visited,
+            out,
+        );
+        visited.pop();
+    }
     for child in &node.children {
-        collect_overlay_refs(source_screen_idx, source_screen_name, child, screens, out);
+        collect_overlay_refs(
+            source_screen_idx,
+            source_screen_name,
+            child,
+            anchor_node_id,
+            screens,
+            components,
+            visited,
+            out,
+        );
     }
     for variant in node.states.values() {
-        collect_overlay_refs(source_screen_idx, source_screen_name, variant, screens, out);
+        collect_overlay_refs(
+            source_screen_idx,
+            source_screen_name,
+            variant,
+            anchor_node_id,
+            screens,
+            components,
+            visited,
+            out,
+        );
     }
 }
 
-fn subtree_has_visible_dismiss(node: &WidgetNode) -> bool {
+fn subtree_has_visible_dismiss(
+    node: &WidgetNode,
+    components: &[ComponentDef],
+    visited: &mut Vec<ComponentId>,
+) -> bool {
     if node.hidden {
         return false;
     }
@@ -1688,7 +1970,20 @@ fn subtree_has_visible_dismiss(node: &WidgetNode) -> bool {
     {
         return true;
     }
-    node.children.iter().any(subtree_has_visible_dismiss)
+    if let Widget::ComponentInstance { component_id, .. } = &node.widget
+        && !visited.iter().any(|id| id == component_id)
+        && let Some(def) = components.iter().find(|c| c.id == *component_id)
+    {
+        visited.push(component_id.clone());
+        let found = subtree_has_visible_dismiss(&def.root, components, visited);
+        visited.pop();
+        if found {
+            return true;
+        }
+    }
+    node.children
+        .iter()
+        .any(|c| subtree_has_visible_dismiss(c, components, visited))
 }
 
 /// Recursively updates `NavigateTo` and `PresentOverlay` references in a widget tree.

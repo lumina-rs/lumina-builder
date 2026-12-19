@@ -1123,7 +1123,7 @@ fn evaluate_project_inner<'a>(
     for (screen_idx, screen) in project.screens.iter().enumerate() {
         if screen.is_overlay()
             && !screen.effective_dismiss_on_backdrop()
-            && !subtree_has_visible_dismiss(&screen.root)
+            && !subtree_has_visible_dismiss(project, &screen.root)
         {
             push_issue(
                 project,
@@ -1430,6 +1430,30 @@ fn walk_node(
     ctx: &mut WalkContext<'_>,
 ) {
     if node.hidden {
+        return;
+    }
+
+    if matches!(node.widget, Widget::ComponentInstance { .. }) {
+        let rep_ctx = active_repeater.map(|r| (r.item_var.as_str(), r.sample_item(0), 0usize));
+        if let Some(expanded) = crate::description::expand_component_instance_scoped(
+            ctx.project,
+            node,
+            &node.id.0,
+            rep_ctx,
+        ) {
+            walk_node(
+                &expanded,
+                parent_bgs,
+                parent_opacity,
+                blur_depth,
+                state_name,
+                active_repeater,
+                parent_explicit_height,
+                adjacent_label,
+                scroll_ancestor,
+                ctx,
+            );
+        }
         return;
     }
 
@@ -2569,6 +2593,14 @@ fn collect_inactive_scheme_toggles(
     if node.hidden {
         return;
     }
+    if matches!(node.widget, Widget::ComponentInstance { .. }) {
+        if let Some(expanded) =
+            crate::description::expand_component_instance_scoped(project, node, &node.id.0, None)
+        {
+            collect_inactive_scheme_toggles(project, screen_idx, screen, &expanded, issues);
+        }
+        return;
+    }
     let has_toggle = node
         .events
         .values()
@@ -3352,9 +3384,15 @@ fn node_has_backdrop_blur(node: &WidgetNode, project: &Project) -> bool {
     false
 }
 
-fn subtree_has_visible_dismiss(node: &WidgetNode) -> bool {
+fn subtree_has_visible_dismiss(project: &Project, node: &WidgetNode) -> bool {
     if node.hidden {
         return false;
+    }
+    if matches!(node.widget, Widget::ComponentInstance { .. }) {
+        return crate::description::expand_component_instance_scoped(
+            project, node, &node.id.0, None,
+        )
+        .is_some_and(|exp| subtree_has_visible_dismiss(project, &exp));
     }
     if node
         .events
@@ -3363,8 +3401,13 @@ fn subtree_has_visible_dismiss(node: &WidgetNode) -> bool {
     {
         return true;
     }
-    node.children.iter().any(subtree_has_visible_dismiss)
-        || node.states.values().any(subtree_has_visible_dismiss)
+    node.children
+        .iter()
+        .any(|c| subtree_has_visible_dismiss(project, c))
+        || node
+            .states
+            .values()
+            .any(|v| subtree_has_visible_dismiss(project, v))
 }
 
 fn node_display_name(node: &WidgetNode) -> String {

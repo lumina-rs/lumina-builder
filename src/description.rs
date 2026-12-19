@@ -13,6 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 mod binding;
+mod component;
 mod events;
 mod node;
 mod project;
@@ -28,6 +29,16 @@ pub use crate::tokens::{ProjectTokens, ShadowToken, TokenBindings};
 
 pub use binding::{
     RepeaterBinding, json_value_to_display_string, resolve_binding_value, resolve_bound_widget,
+};
+#[allow(unused_imports)]
+pub use component::{
+    ComponentDef, ComponentEventDef, ComponentId, ComponentPropDef, ComponentPropKind,
+    ComponentPropValue, DEFAULT_COMPONENT_HEIGHT, DEFAULT_COMPONENT_WIDTH,
+    MAX_COMPONENT_NESTING_DEPTH, PROP_BINDING_PREFIX, apply_prop_bindings, collect_component_refs,
+    component_contains_slot, component_expanded_widget_counts, count_component_slots,
+    detect_component_cycle, expand_component_instance_scoped, format_prop_binding,
+    materialize_component_instance, parse_prop_binding, resolve_instance_props,
+    sanitize_component_ident, validate_component_ident,
 };
 pub use events::{
     DEFAULT_DRAWER_SIZE, DEFAULT_MODAL_MAX_WIDTH, DrawerEdgeKind, EventAction, NavMode,

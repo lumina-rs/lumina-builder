@@ -157,6 +157,8 @@ impl Workspace {
             .set(crate::theme_editor::ThemePole::Light);
         self.sync_app_theme_picker();
         self.active_screen.set(0);
+        self.active_component.set(None);
+        self.left_top_tab.set(super::LeftTopTab::Screens);
         self.canvas.selection.update(|s| s.clear());
         self.canvas.zoom_to_fit();
         self.undo.borrow_mut().clear();

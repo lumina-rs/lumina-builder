@@ -521,8 +521,12 @@ pub fn synthesize_announcement(
         | Widget::HStack { .. }
         | Widget::ZStack
         | Widget::SplitView { .. } => node.name.as_deref().and_then(non_empty),
-        Widget::Divider { .. } | Widget::Spacer { .. } | Widget::RouteOutlet => None,
+        Widget::Divider { .. }
+        | Widget::Spacer { .. }
+        | Widget::RouteOutlet
+        | Widget::ComponentSlot => None,
         Widget::Custom { type_name, .. } => non_empty(type_name),
+        Widget::ComponentInstance { .. } => node.name.as_deref().and_then(non_empty),
     };
 
     if required {
@@ -1311,6 +1315,27 @@ fn collect_widget_audit_rows(
     out: &mut Vec<WidgetAuditEntry>,
 ) {
     if node.is_hidden_at(size_class) {
+        return;
+    }
+
+    if matches!(node.widget, Widget::ComponentInstance { .. }) {
+        if let Some(expanded) =
+            crate::description::expand_component_instance_scoped(project, node, &node.id.0, None)
+        {
+            collect_widget_audit_rows(
+                project,
+                screen_idx,
+                screen,
+                &expanded,
+                size_class,
+                adjacent_label,
+                stop_by_id,
+                total_stops,
+                node_findings,
+                options,
+                out,
+            );
+        }
         return;
     }
 

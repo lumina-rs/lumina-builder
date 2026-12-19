@@ -3,7 +3,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::description::{Project, RepeaterBinding, Widget, WidgetNode};
+use crate::description::{
+    ComponentDef, NodeStyle, Project, RepeaterBinding, Widget, WidgetNode,
+    materialize_component_instance,
+};
 use crate::edit;
 
 use super::{
@@ -54,11 +57,10 @@ impl CanvasState {
         }
     }
 
-    /// Selects all unlocked, visible non-root widgets on the active screen.
+    /// Selects all unlocked, visible non-root widgets on the active screen or component.
     pub fn select_all(&self) {
         let proj = self.project.get_untracked();
-        let idx = self.active_screen.get_untracked();
-        let Some(screen) = proj.screens.get(idx) else {
+        let Some(root) = self.active_root(&proj) else {
             return;
         };
         let mut ids = std::collections::HashSet::new();
@@ -72,21 +74,32 @@ impl CanvasState {
                 }
             }
         }
-        collect(&screen.root, true, &mut ids);
+        collect(root, true, &mut ids);
         if !ids.is_empty() {
             self.selection.set(ids);
         }
     }
 
-    /// Zoom to fit: fits all artboards for the active screen inside the viewport
+    /// Zoom to fit: fits all artboards for the active screen or component inside the viewport
     /// (capped at the user's configured default zoom, 100% by default) and centers them.
     pub fn zoom_to_fit(&self) {
         let default_zoom = self.default_zoom.get_untracked().clamp(MIN_ZOOM, MAX_ZOOM);
         let [vw, vh] = self.viewport_size.get_untracked();
         if vw > 0.0 && vh > 0.0 {
             let proj = self.project.get_untracked();
-            let idx = self.active_screen.get_untracked();
-            let artboards = proj.effective_artboards(idx);
+            let artboards = if let Some(comp) = self.active_component_def(&proj) {
+                vec![crate::description::Artboard {
+                    id: format!("component-{}", comp.id.0),
+                    name: comp.name.clone(),
+                    width: comp.width,
+                    height: comp.height,
+                    show_bezel: false,
+                    position: None,
+                }]
+            } else {
+                let idx = self.active_screen.get_untracked();
+                proj.effective_artboards(idx)
+            };
             let layout = compute_artboard_layout(&artboards, proj.artboard_gap);
             let total_w = layout.bounds.width;
             let total_h = layout.bounds.height;
@@ -174,8 +187,7 @@ impl CanvasState {
             return false;
         }
         let proj = self.project.get_untracked();
-        let idx = self.active_screen.get_untracked();
-        let Some(screen) = proj.screens.get(idx) else {
+        let Some(root) = self.active_root(&proj) else {
             return false;
         };
         let first_id = sel.iter().next().cloned();
@@ -183,12 +195,9 @@ impl CanvasState {
             return false;
         };
         // Check if parent is a flow container (HStack or VStack).
-        screen
-            .root
-            .find_parent_of(&first_id)
-            .is_some_and(|(parent, _)| {
-                matches!(parent.widget, Widget::VStack { .. } | Widget::HStack { .. })
-            })
+        root.find_parent_of(&first_id).is_some_and(|(parent, _)| {
+            matches!(parent.widget, Widget::VStack { .. } | Widget::HStack { .. })
+        })
     }
 
     /// Applies an alignment action to the parent container of the selected nodes.
@@ -211,11 +220,10 @@ impl CanvasState {
         // etc.) don't have a main axis to align along, so this is a no-op
         // rather than pushing a misleading undo snapshot.
         let proj = self.project.get_untracked();
-        let idx = self.active_screen.get_untracked();
-        let Some(screen) = proj.screens.get(idx) else {
+        let Some(root) = self.active_root(&proj) else {
             return;
         };
-        let Some((parent, _)) = screen.root.find_parent_of(&first_id) else {
+        let Some((parent, _)) = root.find_parent_of(&first_id) else {
             return;
         };
 
@@ -253,11 +261,16 @@ impl CanvasState {
         edit::commit(&self.project, &self.undo, &self.toasts, f)
     }
 
-    /// [`edit`](Self::edit), on the active screen's tree.
+    /// [`edit`](Self::edit), on the active screen's or active component's root tree.
     pub(super) fn edit_active_root(&self, f: impl FnOnce(&mut WidgetNode)) -> bool {
+        let comp_id = self.active_component.get_untracked();
         let idx = self.active_screen.get_untracked();
         self.edit(move |proj| {
-            if let Some(screen) = proj.screens.get_mut(idx) {
+            if let Some(cid) = comp_id
+                && let Some(comp) = proj.component_by_id_mut(&cid)
+            {
+                f(&mut comp.root);
+            } else if let Some(screen) = proj.screens.get_mut(idx) {
                 f(&mut screen.root);
             }
         })
@@ -272,19 +285,14 @@ impl CanvasState {
 
         // Collect IDs to delete (skip locked)
         let proj = self.project.get();
-        let idx = self.active_screen.get_untracked();
-        let Some(screen) = proj.screens.get(idx) else {
+        let Some(root) = self.active_root(&proj) else {
             return;
         };
         let ids_to_delete: Vec<String> = sel
             .iter()
             .filter(|id| {
-                screen.root.find_state_root_owner(id).is_none()
-                    && screen
-                        .root
-                        .find_node(id)
-                        .map(|n| !n.locked)
-                        .unwrap_or(false)
+                root.find_state_root_owner(id).is_none()
+                    && root.find_node(id).map(|n| !n.locked).unwrap_or(false)
             })
             .cloned()
             .collect();
@@ -292,7 +300,7 @@ impl CanvasState {
         if ids_to_delete.is_empty()
             && sel
                 .iter()
-                .any(|id| screen.root.find_state_root_owner(id).is_some())
+                .any(|id| root.find_state_root_owner(id).is_some())
         {
             self.toasts
                 .info("Remove a state variant from the Inspector's States section");
@@ -317,13 +325,12 @@ impl CanvasState {
             return;
         }
         let proj = self.project.get();
-        let idx = self.active_screen.get_untracked();
-        let Some(screen) = proj.screens.get(idx) else {
+        let Some(root) = self.active_root(&proj) else {
             return;
         };
         let nodes: Vec<WidgetNode> = sel
             .iter()
-            .filter_map(|id| screen.root.find_node(id).cloned())
+            .filter_map(|id| root.find_node(id).cloned())
             .collect();
         self.clipboard.set(BuilderClipboard { nodes });
     }
@@ -336,17 +343,21 @@ impl CanvasState {
         }
         let sel = self.selection.get_untracked();
         let target_id = sel.iter().next().cloned();
+        let target_accepts_children = target_id.as_ref().is_some_and(|tid| {
+            let proj = self.project.get_untracked();
+            self.active_root(&proj)
+                .and_then(|r| r.find_node(tid))
+                .is_some_and(|n| proj.node_accepts_children(n))
+        });
         let pasted_ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
         let pasted_ids_mut = pasted_ids.clone();
 
         let committed = self.edit_active_root(|root| {
             let cloned: Vec<WidgetNode> = cb.nodes.iter().map(|n| n.deep_clone()).collect();
             let new_ids: Vec<String> = cloned.iter().map(|n| n.id.0.clone()).collect();
-            // Try to paste into selected container
+            // Try to paste into selected container or slotted ComponentInstance
             if let Some(ref tid) = target_id {
-                if let Some(node) = root.find_node_mut(tid)
-                    && node.widget.is_container()
-                {
+                if target_accepts_children && let Some(node) = root.find_node_mut(tid) {
                     node.children.extend(cloned);
                     *pasted_ids_mut.borrow_mut() = new_ids;
                     return;
@@ -479,10 +490,8 @@ impl CanvasState {
     pub fn toggle_repeater(&self, node_id: &str) {
         let is_container = {
             let proj = self.project.get_untracked();
-            let idx = self.active_screen.get_untracked();
-            proj.screens
-                .get(idx)
-                .and_then(|s| s.root.find_node(node_id))
+            self.active_root(&proj)
+                .and_then(|r| r.find_node(node_id))
                 .is_some_and(|n| n.widget.is_container())
         };
         if !is_container {
@@ -511,10 +520,8 @@ impl CanvasState {
         // opens and cancels an inline rename without typing.
         let current = {
             let proj = self.project.get_untracked();
-            let screen_idx = self.active_screen.get_untracked();
-            proj.screens
-                .get(screen_idx)
-                .and_then(|s| s.root.find_node(&id))
+            self.active_root(&proj)
+                .and_then(|r| r.find_node(&id))
                 .and_then(|n| n.name.clone())
         };
         let next: Option<String> = if trimmed.is_empty() {
@@ -682,5 +689,200 @@ impl CanvasState {
                 }
             });
         }
+    }
+
+    // ── Reusable Component Operations ──────────────────────────────────
+
+    /// Extracts the selected non-root widget (or multi-selected siblings wrapped in
+    /// a `VStack`) into a new [`ComponentDef`] and replaces it in-place with a
+    /// [`Widget::ComponentInstance`].
+    pub fn create_component_from_selection(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.is_empty() {
+            return;
+        }
+        let comp_id = self.active_component.get_untracked();
+        let screen_idx = self.active_screen.get_untracked();
+
+        // Pre-check that at least one selected node has a parent (cannot extract artboard root).
+        let can_extract = {
+            let proj = self.project.get_untracked();
+            self.active_root(&proj)
+                .and_then(|root| sel.iter().next().and_then(|id| root.find_parent_of(id)))
+                .is_some()
+        };
+        if !can_extract {
+            self.toasts
+                .info("Select a widget inside the screen or component to create a component");
+            return;
+        }
+
+        let new_inst_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let new_comp_name: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let inst_id_mut = new_inst_id.clone();
+        let comp_name_mut = new_comp_name.clone();
+
+        let committed = self.edit(move |proj| {
+            let ids: Vec<String> = sel.iter().cloned().collect();
+            let Some(first_id) = ids.first() else {
+                return;
+            };
+            // Determine parent ID and candidate base name first before mutating.
+            let (parent_id, base_name) = {
+                let root = if let Some(ref cid) = comp_id {
+                    proj.component_by_id(cid).map(|c| &c.root)
+                } else {
+                    proj.screens.get(screen_idx).map(|s| &s.root)
+                };
+                let Some(root) = root else {
+                    return;
+                };
+                let Some((parent, _)) = root.find_parent_of(first_id) else {
+                    return;
+                };
+                let name = if ids.len() == 1 {
+                    root.find_node(first_id)
+                        .map(|n| n.display_name().to_string())
+                        .unwrap_or_else(|| "Component".to_string())
+                } else {
+                    "Component".to_string()
+                };
+                (parent.id.0.clone(), name)
+            };
+
+            let comp_name = proj.unique_component_name(&base_name);
+
+            let root = if let Some(ref cid) = comp_id {
+                proj.component_by_id_mut(cid).map(|c| &mut c.root)
+            } else {
+                proj.screens.get_mut(screen_idx).map(|s| &mut s.root)
+            };
+            let Some(root) = root else {
+                return;
+            };
+            let Some(parent_node) = root.find_node_mut(&parent_id) else {
+                return;
+            };
+
+            let mut indices: Vec<usize> = Vec::new();
+            for (i, child) in parent_node.children.iter().enumerate() {
+                if ids.contains(&child.id.0) {
+                    indices.push(i);
+                }
+            }
+            if indices.is_empty() {
+                return;
+            }
+            indices.sort();
+            let first_idx = indices[0];
+
+            let mut extracted: Vec<WidgetNode> = Vec::new();
+            for &i in indices.iter().rev() {
+                extracted.push(parent_node.children.remove(i));
+            }
+            extracted.reverse();
+
+            // Single selection keeps that node as master root; multi-selection wraps in VStack.
+            let (mut master_root, outer_style) = if extracted.len() == 1 {
+                let mut node = extracted.remove(0);
+                // Keep outer placement overrides on the instance so the master stays reusable.
+                let outer = NodeStyle {
+                    margin: node.style.margin.take(),
+                    flex_grow: node.style.flex_grow.take(),
+                    flex_shrink: node.style.flex_shrink.take(),
+                    flex_basis: node.style.flex_basis.take(),
+                    ..Default::default()
+                };
+                (node, outer)
+            } else {
+                let wrap =
+                    WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_children(extracted);
+                (wrap, NodeStyle::default())
+            };
+            master_root.locked = false;
+            master_root.hidden = false;
+
+            let comp_def = ComponentDef::from_root(comp_name.clone(), master_root);
+            let mut instance = comp_def.instantiate();
+            instance.style = outer_style;
+            *inst_id_mut.borrow_mut() = Some(instance.id.0.clone());
+            *comp_name_mut.borrow_mut() = Some(comp_name);
+
+            let insert_at = first_idx.min(parent_node.children.len());
+            parent_node.children.insert(insert_at, instance);
+            proj.components.push(comp_def);
+        });
+
+        if committed {
+            if let Some(id) = new_inst_id.borrow().clone() {
+                self.selection.update(|s| {
+                    s.clear();
+                    s.insert(id);
+                });
+            }
+            if let Some(name) = new_comp_name.borrow().clone() {
+                self.toasts
+                    .info(format!("Created component \u{201C}{name}\u{201D}"));
+            }
+        }
+    }
+
+    /// Replaces a [`Widget::ComponentInstance`] in-place with its resolved, detached
+    /// widget tree and selects the detached root.
+    pub fn detach_instance(&self, node_id: &str) {
+        let target_id = node_id.to_string();
+        let comp_id = self.active_component.get_untracked();
+        let screen_idx = self.active_screen.get_untracked();
+        let new_id_cell: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let new_id_mut = new_id_cell.clone();
+
+        let committed = self.edit(move |proj| {
+            let snapshot = proj.clone();
+            let root = if let Some(ref cid) = comp_id {
+                proj.component_by_id_mut(cid).map(|c| &mut c.root)
+            } else {
+                proj.screens.get_mut(screen_idx).map(|s| &mut s.root)
+            };
+            let Some(root) = root else {
+                return;
+            };
+            let Some(node) = root.find_node_mut(&target_id) else {
+                return;
+            };
+            let Some(materialized) = materialize_component_instance(&snapshot, node) else {
+                return;
+            };
+            *new_id_mut.borrow_mut() = Some(materialized.id.0.clone());
+            *node = materialized;
+        });
+
+        if committed && let Some(new_id) = new_id_cell.borrow().clone() {
+            self.selection.update(|s| {
+                s.clear();
+                s.insert(new_id);
+            });
+        }
+    }
+
+    /// Detaches any selected [`Widget::ComponentInstance`] nodes in-place.
+    pub fn detach_selected_instances(&self) {
+        let sel = self.selection.get_untracked();
+        if sel.len() == 1
+            && let Some(id) = sel.iter().next()
+        {
+            self.detach_instance(id);
+        }
+    }
+
+    /// Clears all prop overrides on a [`Widget::ComponentInstance`], restoring master defaults.
+    pub fn reset_instance_overrides(&self, node_id: &str) {
+        let id = node_id.to_string();
+        self.edit_active_root(move |root| {
+            if let Some(node) = root.find_node_mut(&id)
+                && let Widget::ComponentInstance { overrides, .. } = &mut node.widget
+            {
+                overrides.clear();
+            }
+        });
     }
 }

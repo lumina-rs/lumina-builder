@@ -56,6 +56,7 @@ impl CanvasState {
 
         let project_version = self.project.version();
         let screen_idx = self.active_screen.get_untracked();
+        let active_component_version = self.active_component.version();
         let active_states_version = self.active_states.version();
         let zoom = self.zoom.get_untracked().max(0.05);
         let pan_x = self.pan_x.get_untracked();
@@ -111,6 +112,7 @@ impl CanvasState {
         let design_sync_key = DesignBoundsSyncKey {
             project_version,
             screen_idx,
+            active_component_version,
             active_states_version,
             surface_build_epoch: self.surface_build_epoch.get(),
             surface_view_id: surface_id,
@@ -132,7 +134,7 @@ impl CanvasState {
             map.clear();
             design_map.clear();
             self.project.with_untracked(|proj| {
-                if let Some(root) = proj.screens.get(screen_idx).map(|s| &s.root) {
+                if let Some(root) = self.active_root(proj) {
                     let mut all_ids = vec![root.id.0.clone()];
                     self.active_states.with_untracked(|active_states| {
                         collect_selectable_ids(root, active_states, &mut all_ids);
@@ -217,21 +219,28 @@ impl CanvasState {
 
         let mut items = Vec::with_capacity(ids.len());
         self.project.with_untracked(|proj| {
-            let screen_root = proj.screens.get(screen_idx).map(|s| &s.root);
+            let active_root = self.active_root(proj);
             for id in &ids {
                 let key = canvas_node_key(id);
                 if let Some(view_id) = tree.find_view_by_key(&key)
                     && let Some(bounds) = tree.get_rendered_bounds(view_id)
                     && (bounds.width > 0.0 || bounds.height > 0.0)
                 {
-                    let node = screen_root.and_then(|r| r.find_node(id));
+                    let node = active_root.and_then(|r| r.find_node(id));
                     let is_state_root =
-                        screen_root.is_some_and(|r| r.find_state_root_owner(id).is_some());
+                        active_root.is_some_and(|r| r.find_state_root_owner(id).is_some());
+                    let is_component_instance = node.is_some_and(|n| {
+                        matches!(
+                            n.widget,
+                            crate::description::Widget::ComponentInstance { .. }
+                        )
+                    });
                     items.push(SelectionFrameItem {
                         rect: bounds,
                         has_tooltip: node.is_some_and(WidgetNode::has_tooltip),
                         has_validation: node.is_some_and(WidgetNode::has_validation),
                         has_states: is_state_root || node.is_some_and(WidgetNode::has_states),
+                        is_component_instance,
                         repeater_count: node
                             .and_then(|n| n.repeater.as_ref())
                             .map(RepeaterBinding::preview_len),
@@ -663,10 +672,22 @@ pub(super) fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameIte
         } else {
             format!("selection-frame-{i}")
         };
-        children.push(build_selection_frame(key, rx, ry, rect.width, rect.height));
+        children.push(build_selection_frame_colored(
+            key,
+            rx,
+            ry,
+            rect.width,
+            rect.height,
+            if item.is_component_instance {
+                crate::widget_render::COMPONENT_ACCENT
+            } else {
+                SELECTION_COLOR
+            },
+        ));
         if item.has_tooltip
             || item.has_validation
             || item.has_states
+            || item.is_component_instance
             || item.repeater_count.is_some()
         {
             children.push(build_selection_badges(
@@ -677,6 +698,7 @@ pub(super) fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameIte
                 item.has_tooltip,
                 item.has_validation,
                 item.has_states,
+                item.is_component_instance,
                 item.repeater_count,
             ));
         }
@@ -822,6 +844,17 @@ pub(super) fn build_lint_overlay(
 /// Selection rectangle expanded outward by `SELECTION_PADDING + SELECTION_BORDER_WIDTH`
 /// so the inward-drawn border leaves a uniform `SELECTION_PADDING` gap around the content.
 pub(super) fn build_selection_frame(key: String, x: f32, y: f32, width: f32, height: f32) -> View {
+    build_selection_frame_colored(key, x, y, width, height, SELECTION_COLOR)
+}
+
+fn build_selection_frame_colored(
+    key: String,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    color: Color,
+) -> View {
     let outset = SELECTION_PADDING + SELECTION_BORDER_WIDTH;
     View::new().key(key).style(
         Style::new()
@@ -830,14 +863,14 @@ pub(super) fn build_selection_frame(key: String, x: f32, y: f32, width: f32, hei
             .top(y - outset)
             .width(width + outset * 2.0)
             .height(height + outset * 2.0)
-            .border(SELECTION_BORDER_WIDTH, SELECTION_COLOR)
+            .border(SELECTION_BORDER_WIDTH, color)
             .pointer_events_none(),
     )
 }
 
 /// Compact indicator pills anchored just above the top-right corner of a
-/// selected widget's frame when it carries a repeater (§1.13), states (§1.16),
-/// a tooltip (§1.20), or validation rules (§1.21).
+/// selected widget's frame when it is a component instance or carries a
+/// repeater (§1.13), states (§1.16), a tooltip (§1.20), or validation rules (§1.21).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_selection_badges(
     frame_idx: usize,
@@ -847,25 +880,28 @@ pub(super) fn build_selection_badges(
     has_tooltip: bool,
     has_validation: bool,
     has_states: bool,
+    is_component_instance: bool,
     repeater_count: Option<usize>,
 ) -> View {
     const BADGE_SIZE: f32 = 18.0;
     const BADGE_GAP: f32 = 3.0;
     let outset = SELECTION_PADDING + SELECTION_BORDER_WIDTH;
-    let icon_count =
-        usize::from(has_states) + usize::from(has_tooltip) + usize::from(has_validation);
+    let icon_count = usize::from(is_component_instance)
+        + usize::from(has_states)
+        + usize::from(has_tooltip)
+        + usize::from(has_validation);
     let total_pills = icon_count + usize::from(repeater_count.is_some());
     let strip_left = x - outset;
     let strip_w = (width + outset * 2.0).max(BADGE_SIZE);
     let top = (y - outset - BADGE_SIZE - 4.0).max(2.0);
 
-    let pill = |key: String, source: widgets::IconSource| {
+    let pill_colored = |key: String, source: widgets::IconSource, bg: Color| {
         View::new()
             .key(key)
             .style(
                 Style::new()
                     .size(BADGE_SIZE, BADGE_SIZE)
-                    .background(SELECTION_COLOR)
+                    .background(bg)
                     .corner_radius(Radius::Px(4.0))
                     .row()
                     .align(lumina::AlignItems::Center)
@@ -874,8 +910,22 @@ pub(super) fn build_selection_badges(
             )
             .child(widgets::icon(source).size(11.0).color(Color::WHITE).build())
     };
+    let pill =
+        |key: String, source: widgets::IconSource| pill_colored(key, source, SELECTION_COLOR);
 
     let mut pills = Vec::with_capacity(total_pills);
+    if is_component_instance {
+        let key = if frame_idx == 0 {
+            "selection-badge-component".to_string()
+        } else {
+            format!("selection-badge-component-{frame_idx}")
+        };
+        pills.push(pill_colored(
+            key,
+            crate::icons::COMPONENT_ICON,
+            crate::widget_render::COMPONENT_ACCENT,
+        ));
+    }
     if let Some(count) = repeater_count {
         let key = if frame_idx == 0 {
             "selection-badge-repeater".to_string()

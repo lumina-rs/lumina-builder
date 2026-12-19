@@ -525,6 +525,7 @@ fn pick_search_hit_noop_for_stale_screen_index() {
     // search and pick without the palette being dismissed.
     let hit = crate::description::SearchHit {
         screen_idx: 99,
+        component_id: None,
         screen_name: "Ghost".into(),
         node_id: "phantom".into(),
         display_name: "Phantom".into(),
@@ -2013,4 +2014,215 @@ fn switch_mode_patches_workspace_mode_body_without_root_rebuild_and_preserves_la
             "{expected_inner_key} collapsed in {target_mode:?}: {inner_bounds:?}"
         );
     }
+}
+
+#[test]
+fn reusable_components_workspace_layout_and_project_integration() {
+    use crate::description::{
+        ButtonVariant, ComponentDef, ComponentEventDef, ComponentPropDef, ComponentPropValue,
+        EventAction, MaterialDef, MaterialRef, Screen, ScreenPresentation, Widget, WidgetNode,
+    };
+    use lumina::ViewTree;
+    use std::collections::{BTreeMap, HashSet};
+
+    let ws = test_workspace();
+
+    // Build a screen containing a Panel -> [Label, Button], then convert it into a component.
+    let mut panel = WidgetNode::new(Widget::Panel { glass: None })
+        .with_name("StatCard")
+        .with_child(WidgetNode::new(Widget::Label {
+            text: "Metric".into(),
+        }))
+        .with_child(WidgetNode::new(Widget::Button {
+            text: "Inspect".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        }));
+    let panel_id = panel.id.0.clone();
+    panel.style.width = Some(crate::description::Dimension::Px(240.0));
+    ws.project.update(|p| {
+        p.screens[0].root.children.push(panel);
+    });
+    ws.canvas.selection.set(HashSet::from([panel_id.clone()]));
+
+    // 1. Create component from selection replaces node with a ComponentInstance.
+    ws.canvas.create_component_from_selection();
+    let comp_id = ws
+        .project
+        .get_untracked()
+        .components
+        .first()
+        .expect("component must be created")
+        .id
+        .clone();
+    assert_eq!(ws.project.get_untracked().components.len(), 1);
+    assert_eq!(
+        ws.project
+            .get_untracked()
+            .component_instance_count(&comp_id),
+        1
+    );
+
+    // 2. Switch left sidebar top tab to Components & render full workspace layout (instance selected).
+    ws.left_top_tab.set(LeftTopTab::Components);
+    let mut tree = ViewTree::new(ws.build()).expect("workspace tree with instance selected");
+    tree.compute_layout(1440.0, 900.0)
+        .expect("workspace layout with instance selected");
+
+    let mut comp_list_bounds = None;
+    let mut saw_instance_edit_btn = false;
+    tree.for_each_view(|v| {
+        if v.a11y().label.as_deref() == Some("Component list") {
+            comp_list_bounds = tree.get_bounds(v.id());
+        }
+        if v.text_content().is_some_and(|t| t.text == "Edit Master") {
+            saw_instance_edit_btn = true;
+        }
+    });
+    let clb = comp_list_bounds.expect("Component list must render in left sidebar");
+    assert!(
+        clb.width > 80.0 && clb.height > 20.0,
+        "Component list must have non-zero bounds: {clb:?}"
+    );
+    assert!(
+        saw_instance_edit_btn,
+        "Component Instance Inspector must show Edit Master action"
+    );
+
+    // 3. Enter master editing mode and verify component-edit banner + master Inspector layout.
+    ws.canvas.edit_component(comp_id.clone());
+    let mut master_tree = ViewTree::new(ws.build()).expect("workspace tree in master edit mode");
+    master_tree
+        .compute_layout(1440.0, 900.0)
+        .expect("workspace layout in master edit mode");
+
+    let mut saw_banner_back = false;
+    let mut saw_master_header = false;
+    master_tree.for_each_view(|v| {
+        if let Some(tc) = v.text_content() {
+            if tc.text.starts_with("\u{2190} Back to") {
+                saw_banner_back = true;
+            }
+            if tc.text == "Component Master" {
+                saw_master_header = true;
+            }
+        }
+    });
+    assert!(
+        saw_banner_back,
+        "Canvas component-edit banner must render Back button"
+    );
+    assert!(
+        saw_master_header,
+        "Component master Inspector must render Component Master header when nothing is selected"
+    );
+
+    // 4. Exit master edit mode & detach instance, then undo.
+    ws.canvas.exit_component_edit();
+    assert!(ws.active_component.get_untracked().is_none());
+    let inst_id = ws.project.get_untracked().screens[0].root.children[0]
+        .id
+        .0
+        .clone();
+    ws.canvas.selection.set(HashSet::from([inst_id]));
+    ws.canvas.detach_selected_instances();
+    assert_eq!(
+        ws.project
+            .get_untracked()
+            .component_instance_count(&comp_id),
+        0
+    );
+
+    // 5. Project-wide integration: Focus Map, A11y Audit, Design Lint, Flow edges, Materials & Tokens.
+    let mut modal_hdr = ComponentDef::new("Modal Header");
+    modal_hdr.props = vec![ComponentPropDef::string("title", "Confirm")];
+    modal_hdr.events = vec![ComponentEventDef::new("on_help")];
+    let mut close_btn = WidgetNode::new(Widget::Button {
+        text: "Close".into(),
+        variant: ButtonVariant::Secondary,
+        icon: None,
+    });
+    close_btn
+        .events
+        .insert("on_click".into(), EventAction::DismissOverlay);
+    let mut nav_btn = WidgetNode::new(Widget::Button {
+        text: "Settings".into(),
+        variant: ButtonVariant::Ghost,
+        icon: None,
+    });
+    nav_btn
+        .events
+        .insert("on_click".into(), EventAction::navigate_to("Settings"));
+    let mut hdr_root = WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+        .with_child(
+            WidgetNode::new(Widget::Label {
+                text: "Confirm".into(),
+            })
+            .with_binding("text", "props.title"),
+        )
+        .with_child(close_btn)
+        .with_child(nav_btn);
+    hdr_root.style.material = Some(MaterialRef::Named("GlassCard".into()));
+    modal_hdr.root = hdr_root;
+    let hdr_id = modal_hdr.id.clone();
+
+    let mut proj = Project::new("Integration");
+    proj.materials
+        .insert("GlassCard".into(), MaterialDef::default());
+    proj.components.push(modal_hdr);
+
+    let mut modal_screen = Screen::new("Confirm Modal");
+    modal_screen.presentation = ScreenPresentation::modal();
+    modal_screen.dismiss_on_backdrop = Some(false);
+    modal_screen.root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(
+        WidgetNode::new(Widget::ComponentInstance {
+            component_id: hdr_id,
+            overrides: BTreeMap::from([(
+                "title".into(),
+                ComponentPropValue::String("Delete Item".into()),
+            )]),
+        }),
+    );
+    let settings = Screen::new("Settings");
+    proj.screens.push(modal_screen);
+    proj.screens.push(settings);
+
+    // Focus map discovers both buttons inside the ComponentInstance on Confirm Modal.
+    let focus_map = crate::focus_overlay::analyze_screen_focus(
+        &proj,
+        &proj.screens[1],
+        crate::description::ResponsiveSizeClass::Expanded,
+        &BTreeMap::new(),
+    );
+    assert!(
+        focus_map.stops.len() >= 2,
+        "FocusMap must discover interactive controls inside ComponentInstance, got {:?}",
+        focus_map.stops
+    );
+
+    // Overlay dismiss check recognizes DismissOverlay inside the reusable Modal Header component.
+    assert!(
+        proj.overlay_screens_without_dismiss().is_empty(),
+        "DismissOverlay inside a reusable component must satisfy overlay dismiss check"
+    );
+
+    // Flow nav_edges discovers fixed NavigateTo inside the instantiated component.
+    let edges = proj.nav_edges();
+    assert!(
+        edges
+            .iter()
+            .any(|e| e.source_screen_idx == 1 && e.target_screen_name == "Settings"),
+        "nav_edges must include NavigateTo inside instantiated component, got {edges:?}"
+    );
+
+    // Material rename updates component master too.
+    assert!(crate::materials::rename_material(
+        &mut proj,
+        "GlassCard",
+        "FrostedCard"
+    ));
+    assert_eq!(
+        proj.components[0].root.style.material,
+        Some(MaterialRef::Named("FrostedCard".into()))
+    );
 }

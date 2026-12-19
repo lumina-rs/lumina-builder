@@ -348,6 +348,23 @@ impl Workspace {
                         .action(clone!([self.canvas => canvas], move || canvas.unwrap_selected()))
                         .into(),
                     menu_separator(),
+                    menu_item("Create Component")
+                        .shortcut_opt(actions.shortcut(keybindings::CANVAS_CREATE_COMPONENT))
+                        .disabled(!has_selection)
+                        .action(clone!(
+                            [self.canvas => canvas],
+                            move || canvas.create_component_from_selection()
+                        ))
+                        .into(),
+                    menu_item("Detach Instance")
+                        .shortcut_opt(actions.shortcut(keybindings::CANVAS_DETACH_INSTANCE))
+                        .disabled(!has_selection)
+                        .action(clone!(
+                            [self.canvas => canvas],
+                            move || canvas.detach_selected_instances()
+                        ))
+                        .into(),
+                    menu_separator(),
                     menu_item("Find\u{2026}")
                         .shortcut_opt(actions.shortcut(keybindings::CANVAS_SEARCH))
                         .action(clone!([self => ws], move || ws.open_search()))

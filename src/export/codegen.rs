@@ -37,7 +37,8 @@ use super::idents::{
     item_arg_capture_names,
 };
 use super::tree::{
-    ExportAssetEntry, LoweredTree, Lowerer, UiField, ValidatedField, ValidatedInputKind,
+    ExportAssetEntry, LoweredComponent, LoweredTree, Lowerer, UiField, ValidatedField,
+    ValidatedInputKind,
 };
 
 /// The generated files that make up a standalone Cargo crate.
@@ -334,6 +335,14 @@ impl TransitionPlan {
                 &mut by_pair,
             );
         }
+        for comp in &project.components {
+            collect_visible_nav_transitions(
+                &comp.name,
+                &comp.root,
+                project.default_transition,
+                &mut by_pair,
+            );
+        }
 
         let mut pair_overrides = Vec::new();
         let mut per_call_pairs = HashSet::new();
@@ -413,6 +422,8 @@ fn collect_visible_nav_transitions(
 /// reactions among them claimed, any named project materials, and app shortcuts.
 struct ResolvedProject {
     screens: Vec<ResolvedScreen>,
+    components: Vec<LoweredComponent>,
+    referenced_components: HashSet<crate::description::ComponentId>,
     overlays: Vec<ResolvedOverlay>,
     node_states: Vec<NodeStateIdent>,
     node_state_fields: std::collections::HashMap<String, String>,
@@ -446,6 +457,9 @@ fn resolve_screens(
     let mut overlay_targets: BTreeMap<String, Vec<Option<ScreenPresentation>>> = BTreeMap::new();
     for screen in &project.screens {
         collect_visible_overlay_targets(&screen.root, &mut overlay_targets);
+    }
+    for comp in &project.components {
+        collect_visible_overlay_targets(&comp.root, &mut overlay_targets);
     }
 
     let mut lowerer = Lowerer::new(
@@ -510,6 +524,12 @@ fn resolve_screens(
             default_presentation,
             dismiss_override,
         });
+    }
+
+    // Lower reusable components in topological order (leaves first) so nested
+    // instances and screens can read each callee's finalized signature.
+    for comp in topo_sort_components(&project.components) {
+        lowerer.component(comp, &overlay_plan)?;
     }
 
     let mut screens = Vec::with_capacity(project.screens.len());
@@ -656,6 +676,15 @@ fn resolve_screens(
         });
     }
 
+    let mut referenced_components = HashSet::new();
+    for screen in &project.screens {
+        collect_visible_component_refs(&screen.root, &mut referenced_components);
+    }
+    for comp in &project.components {
+        collect_visible_component_refs(&comp.root, &mut referenced_components);
+    }
+
+    let components = lowerer.lowered_components().to_vec();
     let node_state_fields = lowerer.node_state_fields().clone();
     let ui_fields = lowerer.fields().to_vec();
     let validated_fields = lowerer.validated_fields().to_vec();
@@ -666,6 +695,8 @@ fn resolve_screens(
 
     Ok(ResolvedProject {
         screens,
+        components,
+        referenced_components,
         overlays: overlay_plan.overlays,
         node_states: idents.node_states().to_vec(),
         node_state_fields,
@@ -880,6 +911,12 @@ pub(super) fn lower_event(
             },
             block_body: false,
         }),
+        EventAction::ComponentEvent { name } => Ok(LoweredEvent {
+            bindings: Vec::new(),
+            pre_stmts: Vec::new(),
+            call: format!("{name}()"),
+            block_body: false,
+        }),
     }
 }
 
@@ -1039,6 +1076,7 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
     if resolved.needs_tint_helper {
         bodies.push_str(TINT_MATRIX_FN);
     }
+    bodies.push_str(&component_views(resolved));
     bodies.push_str(&screen_views(resolved));
     bodies.push_str(&validation_fns(resolved));
 
@@ -1080,6 +1118,12 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
     out.push_str("}\n\n");
 
     emit_node_state_enums(&mut out, &resolved.node_states);
+
+    emit_component_state_structs(
+        &mut out,
+        &resolved.components,
+        &resolved.referenced_components,
+    );
 
     emit_ui_state(&mut out, &resolved.ui_fields);
 
@@ -1766,6 +1810,190 @@ fn material_fns(resolved: &ResolvedProject) -> String {
     out
 }
 
+/// Emits companion state structs (`pub struct <Name>State`) for stateful reusable components.
+fn emit_component_state_structs(
+    out: &mut String,
+    components: &[LoweredComponent],
+    referenced: &HashSet<crate::description::ComponentId>,
+) {
+    for comp in components {
+        if comp.state_fields.is_empty() {
+            continue;
+        }
+        let is_used = referenced.contains(&comp.id);
+        let _ = writeln!(
+            out,
+            "/// Widget state owned by one instance of `{}`.",
+            escape_str(&comp.name)
+        );
+        if !is_used {
+            out.push_str("#[allow(dead_code)]\n");
+        }
+        out.push_str("#[derive(Clone)]\n");
+        let _ = writeln!(out, "pub struct {} {{", comp.state_struct);
+        for field in &comp.state_fields {
+            let _ = writeln!(out, "    pub {}: {},", field.name, field.ty);
+        }
+        out.push_str("}\n\n");
+
+        let _ = writeln!(out, "impl {} {{", comp.state_struct);
+        if !is_used {
+            out.push_str("    #[allow(dead_code)]\n");
+        }
+        out.push_str("    pub fn new() -> Self {\n");
+        out.push_str("        Self {\n");
+        for field in &comp.state_fields {
+            let _ = writeln!(out, "            {}: {},", field.name, field.init);
+        }
+        out.push_str("        }\n");
+        out.push_str("    }\n");
+        out.push_str("}\n\n");
+    }
+}
+
+/// Emits every reusable component function, separated by a blank line.
+fn component_views(resolved: &ResolvedProject) -> String {
+    let mut out = String::new();
+    for comp in &resolved.components {
+        out.push('\n');
+        emit_component_fn(
+            &mut out,
+            comp,
+            resolved.referenced_components.contains(&comp.id),
+        );
+    }
+    out
+}
+
+fn emit_component_fn(out: &mut String, comp: &LoweredComponent, is_used: bool) {
+    if !comp.description.trim().is_empty() {
+        for line in comp.description.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                out.push_str("///\n");
+            } else {
+                let _ = writeln!(out, "/// {}", escape_str(trimmed));
+            }
+        }
+    }
+
+    let mut params: Vec<String> = Vec::new();
+    if comp.uses_state {
+        params.push("state: &AppState".to_string());
+    }
+    if !comp.state_fields.is_empty() {
+        params.push(format!("comp_state: &{}", comp.state_struct));
+    }
+    for (_, param_ident, ty, used) in &comp.props {
+        let name = if *used {
+            param_ident.clone()
+        } else {
+            format!("_{param_ident}")
+        };
+        params.push(format!("{name}: {ty}"));
+    }
+    for (_, param_ident, _, used) in &comp.events {
+        let name = if *used {
+            param_ident.clone()
+        } else {
+            format!("_{param_ident}")
+        };
+        params.push(format!("{name}: impl Fn() + 'static"));
+    }
+    if let Some(ref slot_param) = comp.slot_param {
+        params.push(format!("{slot_param}: Vec<View>"));
+    }
+
+    if !is_used {
+        out.push_str("#[allow(dead_code)]\n");
+    }
+    if params.len() > 7 {
+        out.push_str("#[allow(clippy::too_many_arguments)]\n");
+    }
+
+    let single_line = format!("fn {}({}) -> View {{", comp.fn_name, params.join(", "));
+    if single_line.len() <= 100 {
+        let _ = writeln!(out, "{single_line}");
+    } else {
+        let _ = writeln!(out, "fn {}(", comp.fn_name);
+        for p in &params {
+            let _ = writeln!(out, "    {p},");
+        }
+        out.push_str(") -> View {\n");
+    }
+
+    if comp.needs_theme {
+        out.push_str("    let theme = ThemeContext::current_theme();\n");
+    }
+    for (_, param_ident, needs_rc, used) in &comp.events {
+        if *needs_rc && *used {
+            let _ = writeln!(
+                out,
+                "    let {param_ident} = std::rc::Rc::new({param_ident});"
+            );
+        }
+    }
+    const BODY_INDENT: usize = 4;
+    let _ = writeln!(out, "    {}", comp.view.render(BODY_INDENT));
+    out.push_str("}\n");
+}
+
+/// Returns components in topological order (dependencies before dependents).
+fn topo_sort_components<'a>(
+    components: &'a [crate::description::ComponentDef],
+) -> Vec<&'a crate::description::ComponentDef> {
+    let by_id: std::collections::HashMap<&str, &'a crate::description::ComponentDef> =
+        components.iter().map(|c| (c.id.0.as_str(), c)).collect();
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut visiting: HashSet<String> = HashSet::new();
+    let mut order: Vec<&'a crate::description::ComponentDef> = Vec::with_capacity(components.len());
+
+    fn visit<'a>(
+        comp: &'a crate::description::ComponentDef,
+        by_id: &std::collections::HashMap<&str, &'a crate::description::ComponentDef>,
+        visited: &mut HashSet<String>,
+        visiting: &mut HashSet<String>,
+        order: &mut Vec<&'a crate::description::ComponentDef>,
+    ) {
+        if visited.contains(&comp.id.0) || !visiting.insert(comp.id.0.clone()) {
+            return;
+        }
+        let mut deps = Vec::new();
+        crate::description::collect_component_refs(&comp.root, &mut deps);
+        for dep_id in deps {
+            if let Some(&dep) = by_id.get(dep_id.0.as_str()) {
+                visit(dep, by_id, visited, visiting, order);
+            }
+        }
+        visiting.remove(&comp.id.0);
+        visited.insert(comp.id.0.clone());
+        order.push(comp);
+    }
+
+    for comp in components {
+        visit(comp, &by_id, &mut visited, &mut visiting, &mut order);
+    }
+    order
+}
+
+fn collect_visible_component_refs(
+    node: &WidgetNode,
+    out: &mut HashSet<crate::description::ComponentId>,
+) {
+    if node.is_hidden_everywhere() {
+        return;
+    }
+    if let crate::description::Widget::ComponentInstance { component_id, .. } = &node.widget {
+        out.insert(component_id.clone());
+    }
+    for child in &node.children {
+        collect_visible_component_refs(child, out);
+    }
+    for variant in node.states.values() {
+        collect_visible_component_refs(variant, out);
+    }
+}
+
 /// Emits every `{name}_view` function, separated by a blank line and preceded
 /// by one, in the order the screens are declared.
 fn screen_views(resolved: &ResolvedProject) -> String {
@@ -1989,7 +2217,7 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     let needs_prelude = repeaters.iter().any(|r| {
         r.fields
             .iter()
-            .any(|f| f.ty == "TextFieldState" || f.ty == "NumberInputState")
+            .any(|f| f.ty == "TextFieldState" || f.ty == "NumberInputState" || f.ty == "Color")
     });
     let needs_signal = !repeaters.is_empty();
 

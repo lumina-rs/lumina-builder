@@ -847,6 +847,9 @@ pub fn rename_material(project: &mut Project, old_name: &str, new_name: &str) ->
     for screen in &mut project.screens {
         rewrite(&mut screen.root, old_name, new_name);
     }
+    for comp in &mut project.components {
+        rewrite(&mut comp.root, old_name, new_name);
+    }
     true
 }
 
@@ -873,11 +876,17 @@ pub fn delete_material(project: &mut Project, name: &str) -> usize {
         count
     }
 
-    project
+    let screen_count: usize = project
         .screens
         .iter_mut()
         .map(|s| clear_refs(&mut s.root, name))
-        .sum()
+        .sum();
+    let comp_count: usize = project
+        .components
+        .iter_mut()
+        .map(|c| clear_refs(&mut c.root, name))
+        .sum();
+    screen_count + comp_count
 }
 
 // =============================================================================

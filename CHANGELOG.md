@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Reusable Components (`ComponentDef` / `ComponentInstance`):** Define reusable, parameterized UI components with typed exposed props (`String`, `Bool`, `F32`, `Color`, `Icon`, `Image`, `Enum`), exposed events (`EventAction::ComponentEvent`), and a single `ComponentSlot` for caller-supplied children.
+  - Authoring UX: `Screens | Components` switcher in the top-left sidebar, violet-framed Edit-in-Canvas master editing (with floating back banner and double-click instance to open master), one-click `Create Component` (`Cmd+Alt+K`) / `Detach Instance` (`Cmd+Alt+B`) / `Reset Overrides` across Canvas, Layers, and Edit menus, dynamic `Components` category in the Widget Palette, and one-click `◇ Expose as Prop` bindings in the Inspector.
+  - Live Preview: Deterministic instance-scoped expansion isolates `StateStore` state across multiple instances and repeater rows, fires instance-wired exposed events, splices `ComponentSlot` children interactively, and integrates with form validation, visual states, and Screen Reader focus simulation.
+  - Standalone Rust Export: Emits idiomatic, `rustfmt`-clean reusable `fn <component>(...) -> View` functions in `src/ui.rs` (omitting `state: &AppState` when unused, emitting companion `pub struct <Name>State` structs only for stateful components, hoisting `Rc::new` only for multi-use/repeater callbacks, and splicing `children: Vec<View>` for slots) with topological ordering and full repeater/nested-component support.
+  - Validation & Project Integration: Acyclic DAG cycle detection, single-slot and identifier validation, expanded preview widget budgets, plus component-aware Design Lint, Accessibility Audit, Focus Map, Flow edges, overlay dismiss checks, and project-wide material/asset/token edits.
+
 ## [0.1.3] - 2026-12-18
 
 ### Added

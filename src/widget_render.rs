@@ -93,6 +93,10 @@ pub(crate) fn apply_outer_layout_to_style(
             s.min_width = Dimension::Px(0.0);
             s.min_height = Dimension::Px(120.0);
         }
+        Widget::ComponentSlot => {
+            s.min_width = Dimension::Px(48.0);
+            s.min_height = Dimension::Px(48.0);
+        }
         Widget::Divider { vertical, .. } => {
             if *vertical {
                 s.height = Dimension::Percent(100.0);
@@ -147,7 +151,8 @@ pub(crate) fn apply_outer_layout_to_style(
         | Widget::RichLabel { .. }
         | Widget::IconButton { .. }
         | Widget::Menu { .. }
-        | Widget::Custom { .. } => {}
+        | Widget::Custom { .. }
+        | Widget::ComponentInstance { .. } => {}
     }
 
     if let Some(w) = style.width {
@@ -312,6 +317,66 @@ pub(crate) fn render_route_outlet_placeholder(theme: &dyn Theme) -> View {
             .background(tc.primary.with_alpha(0.06))
             .border(1.5, tc.primary.with_alpha(0.45))
             .stroke_pattern(StrokePattern::dashed(6.0, 4.0))
+            .corner_radius(Radius::Md)
+    })
+}
+
+/// Violet accent used to visually distinguish reusable component chrome & slots.
+pub(crate) const COMPONENT_ACCENT: Color = Color::hex(0x8B5CF6);
+
+pub(crate) fn render_component_slot_placeholder(theme: &dyn Theme) -> View {
+    let tc = theme.colors();
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+    vstack(vec![
+        label("Component Slot")
+            .typography(body)
+            .weight(FontWeight::SemiBold)
+            .color(COMPONENT_ACCENT)
+            .build(),
+        label("Instance children mount here")
+            .typography(small)
+            .color(tc.text_secondary)
+            .build(),
+    ])
+    .gap(Space::Xs)
+    .build()
+    .with_style(move |s| {
+        s.width_percent(100.0)
+            .min_height(56.0)
+            .center()
+            .padding(Space::Md)
+            .background(COMPONENT_ACCENT.with_alpha(0.07))
+            .border(1.5, COMPONENT_ACCENT.with_alpha(0.5))
+            .stroke_pattern(StrokePattern::dashed(5.0, 4.0))
+            .corner_radius(Radius::Md)
+    })
+}
+
+pub(crate) fn render_missing_component_placeholder(theme: &dyn Theme, id: &str) -> View {
+    let tc = theme.colors();
+    let body = theme.text_style(TextTier::Body);
+    let small = theme.text_style(TextTier::Caption);
+    vstack(vec![
+        label("Missing Component")
+            .typography(body)
+            .weight(FontWeight::SemiBold)
+            .color(tc.error)
+            .build(),
+        label(format!("ID: {id}"))
+            .typography(small)
+            .color(tc.text_secondary)
+            .build(),
+    ])
+    .gap(Space::Xs)
+    .build()
+    .with_style(move |s| {
+        s.padding(Space::Md)
+            .min_height(44.0)
+            .center()
+            .background(tc.error.with_alpha(0.08))
+            .border(1.5, tc.error.with_alpha(0.5))
+            .stroke_pattern(StrokePattern::dashed(4.0, 3.0))
             .corner_radius(Radius::Md)
     })
 }

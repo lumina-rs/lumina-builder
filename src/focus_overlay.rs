@@ -200,7 +200,7 @@ pub fn analyze_screen_focus(
             ScreenPresentation::Replace => "",
         };
         let has_explicit_dismiss =
-            subtree_has_dismiss_overlay(&screen.root, size_class, active_states);
+            subtree_has_dismiss_overlay(project, &screen.root, size_class, active_states);
         let backdrop_dismiss = screen.dismiss_on_backdrop.unwrap_or(!matches!(
             screen.presentation,
             ScreenPresentation::Fullscreen
@@ -266,6 +266,28 @@ fn collect_focus_recursive(
         return;
     }
 
+    if matches!(active_node.widget, Widget::ComponentInstance { .. }) {
+        if let Some(expanded) = crate::description::expand_component_instance_scoped(
+            project,
+            active_node,
+            &active_node.id.0,
+            None,
+        ) {
+            collect_focus_recursive(
+                project,
+                &expanded,
+                size_class,
+                active_states,
+                ancestor_disabled,
+                in_repeater,
+                adjacent_label,
+                stops,
+                skipped_disabled,
+            );
+        }
+        return;
+    }
+
     let eff_widget = active_node.effective_widget(size_class);
     let eff_style = active_node.effective_style(size_class);
     let node_disabled = ancestor_disabled || matches!(eff_style.disabled, Some(true));
@@ -319,6 +341,7 @@ fn collect_focus_recursive(
 }
 
 fn subtree_has_dismiss_overlay(
+    project: &Project,
     node: &WidgetNode,
     size_class: ResponsiveSizeClass,
     active_states: &BTreeMap<String, String>,
@@ -330,6 +353,15 @@ fn subtree_has_dismiss_overlay(
         .get(&node.id.0)
         .and_then(|s| node.states.get(s))
         .unwrap_or(node);
+    if matches!(active.widget, Widget::ComponentInstance { .. }) {
+        return crate::description::expand_component_instance_scoped(
+            project,
+            active,
+            &active.id.0,
+            None,
+        )
+        .is_some_and(|exp| subtree_has_dismiss_overlay(project, &exp, size_class, active_states));
+    }
     if active
         .events
         .values()
@@ -340,7 +372,7 @@ fn subtree_has_dismiss_overlay(
     active
         .children
         .iter()
-        .any(|c| subtree_has_dismiss_overlay(c, size_class, active_states))
+        .any(|c| subtree_has_dismiss_overlay(project, c, size_class, active_states))
 }
 
 fn focus_display_label(node: &WidgetNode, widget: &Widget) -> String {

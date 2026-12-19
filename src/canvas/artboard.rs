@@ -29,13 +29,10 @@ use super::{
 };
 
 impl CanvasState {
-    /// Builds the canvas view for the active screen.
+    /// Builds the canvas view for the active screen or active reusable component master.
     pub fn build_active(&self) -> View {
         let proj = self.project.get();
-        let idx = self.active_screen.get();
-        let Some(screen) = proj.screens.get(idx) else {
-            return View::new();
-        };
+        let active_comp_id = self.active_component.get();
         let preview_dark = self.preview_pole.get() == crate::theme_editor::ThemePole::Dark;
         let sim = self.a11y_simulation.get();
         let app_theme = crate::a11y_audit::resolve_simulated_theme(&proj, preview_dark, &sim);
@@ -59,6 +56,51 @@ impl CanvasState {
             }
         } else {
             proj.active_color_scheme()
+        };
+
+        // Master component editing context: single artboard sized to `comp.width × comp.height`.
+        if let Some(ref cid) = active_comp_id
+            && let Some(comp) = proj.component_by_id(cid)
+        {
+            let artboard_bg = app_theme.colors().background;
+            let pasteboard = resolve_pasteboard_color(artboard_bg, &self.canvas_background.get());
+            let size_class = proj.breakpoints.classify(comp.width);
+            #[cfg(feature = "profiler")]
+            RENDER_NODE_COUNT.set(0);
+            #[cfg(feature = "profiler")]
+            let tree_start = Instant::now();
+
+            let content = self.render_subtree_for_artboard(
+                &comp.root,
+                &*app_theme,
+                true,
+                size_class,
+                0,
+                true,
+            );
+
+            #[cfg(feature = "profiler")]
+            lumina_ui::record_build_phase("canvas:render_tree", tree_start.elapsed());
+
+            let mut artboard = build_artboard(content, comp.width, comp.height, artboard_bg)
+                .with_style(|s| {
+                    s.outline(2.0, crate::widget_render::COMPONENT_ACCENT.with_alpha(0.6))
+                        .outline_offset(1.0)
+                });
+            if let Some(chain) = self.a11y_simulation.get().color_vision.to_filter_chain() {
+                artboard = artboard.with_style(move |s| s.filter(chain.clone()));
+            }
+            return self.compose_viewport_units(
+                vec![artboard],
+                comp.width,
+                comp.height,
+                pasteboard,
+            );
+        }
+
+        let idx = self.active_screen.get();
+        let Some(screen) = proj.screens.get(idx) else {
+            return View::new();
         };
 
         if screen.is_overlay() {
@@ -144,6 +186,8 @@ impl CanvasState {
                     tokens: &resolved_tokens,
                     theme_transition,
                     materials: &proj.materials,
+                    components: &proj.components,
+                    component_props: None,
                     keyboard_shortcuts: &proj.keyboard_shortcuts,
                     active_route_name: Some(screen.name.as_str()),
                     elevated_overlay_root: false,

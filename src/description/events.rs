@@ -498,6 +498,10 @@ pub enum EventAction {
     /// `lumina_ui::toggle_color_scheme()`. Only active when the project's
     /// [`AppearanceMode`] is [`AppearanceMode::Adaptive`].
     ToggleColorScheme,
+
+    /// Forwards an internal widget event inside a [`ComponentDef`](super::ComponentDef)
+    /// to an exposed callback parameter on every [`Widget::ComponentInstance`](super::Widget::ComponentInstance).
+    ComponentEvent { name: String },
 }
 
 impl EventAction {
@@ -584,6 +588,13 @@ impl EventAction {
     pub fn toggle_color_scheme() -> Self {
         Self::ToggleColorScheme
     }
+
+    /// Convenience constructor for forwarding an event to a component's exposed callback.
+    pub fn component_event(name: &str) -> Self {
+        Self::ComponentEvent {
+            name: name.to_string(),
+        }
+    }
 }
 
 impl std::fmt::Display for EventAction {
@@ -633,6 +644,7 @@ impl std::fmt::Display for EventAction {
             },
             EventAction::DismissOverlay => write!(f, "\u{2715} Dismiss Overlay"),
             EventAction::ToggleColorScheme => write!(f, "Toggle Light / Dark"),
+            EventAction::ComponentEvent { name } => write!(f, "\u{25C7} {name}"),
         }
     }
 }

@@ -25,7 +25,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::custom_widgets::CustomWidgetRegistry;
-use crate::description::{EventAction, Project, RepeaterBinding, Widget, WidgetNode};
+use crate::description::{
+    ComponentId, ComponentPropKind, EventAction, Project, RepeaterBinding, Widget, WidgetNode,
+};
 
 /// Rust keywords (2024 edition): strict, reserved, and the reserved-for-future
 /// set worth guarding against. A generated identifier equal to any of these is
@@ -135,9 +137,23 @@ pub struct SlotIdent {
     pub fn_name: String,
 }
 
+/// One reusable component's resolved Rust function and companion state struct identifiers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComponentIdent {
+    /// Stable component UUID.
+    pub id: ComponentId,
+    /// Display name from `ComponentDef::name`.
+    pub name: String,
+    /// Snake-case function name in `ui.rs` (e.g. `stat_card`).
+    pub fn_name: String,
+    /// PascalCase companion state struct name in `ui.rs` (e.g. `StatCardState`),
+    /// emitted only when the component contains stateful widgets or visual states.
+    pub state_struct: String,
+}
+
 /// The resolved identifier maps for a whole project: screens (route + view fn),
-/// event handlers, named materials, node state enums, and custom widget slots,
-/// plus name → ident lookups used during lowering.
+/// event handlers, named materials, node state enums, reusable components, and
+/// custom widget slots, plus name → ident lookups used during lowering.
 #[derive(Debug, Clone)]
 pub struct IdentMap {
     screens: Vec<ScreenIdent>,
@@ -151,6 +167,8 @@ pub struct IdentMap {
     repeater_scaffolds: Vec<RepeaterCollectionScaffold>,
     slots: Vec<SlotIdent>,
     slot_by_name: HashMap<String, usize>,
+    components: Vec<ComponentIdent>,
+    component_by_id: HashMap<ComponentId, usize>,
 }
 
 impl IdentMap {
@@ -175,6 +193,9 @@ impl IdentMap {
         let mut nav_targets: HashSet<String> = HashSet::new();
         for screen in &project.screens {
             collect_visible_nav_targets(&screen.root, &mut nav_targets);
+        }
+        for comp in &project.components {
+            collect_visible_nav_targets(&comp.root, &mut nav_targets);
         }
         let start_name = project.start_screen().map(|s| s.name.as_str());
 
@@ -210,6 +231,15 @@ impl IdentMap {
         for screen in &project.screens {
             collect_event_names(
                 &screen.root,
+                None,
+                &mut ordered_names,
+                &mut seen,
+                &mut handler_arg_specs,
+            );
+        }
+        for comp in &project.components {
+            collect_event_names(
+                &comp.root,
                 None,
                 &mut ordered_names,
                 &mut seen,
@@ -260,6 +290,7 @@ impl IdentMap {
         let mut wrapper_dedup = Deduper::new();
         wrapper_dedup.unique("view");
         wrapper_dedup.unique("screen_label");
+        wrapper_dedup.unique("tint_filter");
         for s in &screens {
             wrapper_dedup.unique(&s.view_fn);
         }
@@ -299,6 +330,34 @@ impl IdentMap {
                 &mut node_state_by_id,
             );
         }
+        for comp in &project.components {
+            collect_node_states(
+                &comp.root,
+                &mut state_enum_dedup,
+                &mut node_states,
+                &mut node_state_by_id,
+            );
+        }
+
+        let mut components = Vec::with_capacity(project.components.len());
+        let mut component_by_id = HashMap::new();
+        for comp in &project.components {
+            let fn_name = wrapper_dedup.unique(&sanitize_handler(&comp.name));
+            let state_base = sanitize_variant(&comp.name, "Component");
+            let state_stem = if state_base.ends_with("State") {
+                state_base
+            } else {
+                format!("{state_base}State")
+            };
+            let state_struct = state_enum_dedup.unique(&state_stem);
+            component_by_id.insert(comp.id.clone(), components.len());
+            components.push(ComponentIdent {
+                id: comp.id.clone(),
+                name: comp.name.clone(),
+                fn_name,
+                state_struct,
+            });
+        }
 
         let repeater_scaffolds = collect_repeater_scaffolds(project);
 
@@ -311,6 +370,9 @@ impl IdentMap {
                 &mut slot_names,
                 &mut seen_slots,
             );
+        }
+        for comp in &project.components {
+            collect_slot_names(&comp.root, custom_widgets, &mut slot_names, &mut seen_slots);
         }
         let mut slot_dedup = Deduper::new();
         let mut slots = Vec::with_capacity(slot_names.len());
@@ -333,7 +395,19 @@ impl IdentMap {
             repeater_scaffolds,
             slots,
             slot_by_name,
+            components,
+            component_by_id,
         }
+    }
+
+    /// The resolved reusable components, in project order.
+    pub fn components(&self) -> &[ComponentIdent] {
+        &self.components
+    }
+
+    /// The resolved identifiers for a component by its stable [`ComponentId`].
+    pub fn component(&self, id: &ComponentId) -> Option<&ComponentIdent> {
+        self.component_by_id.get(id).map(|&i| &self.components[i])
     }
 
     /// The resolved unmanifested custom widget slots (`src/slots.rs`, §1.12).
@@ -554,7 +628,10 @@ fn collect_repeater_scaffolds(project: &Project) -> Vec<RepeaterCollectionScaffo
     let mut fields_by_coll: HashMap<String, (String, BTreeMap<String, String>)> = HashMap::new();
 
     for screen in &project.screens {
-        collect_repeater_scaffolds_node(&screen.root, &mut order, &mut fields_by_coll);
+        collect_repeater_scaffolds_node(project, &screen.root, &mut order, &mut fields_by_coll);
+    }
+    for comp in &project.components {
+        collect_repeater_scaffolds_node(project, &comp.root, &mut order, &mut fields_by_coll);
     }
 
     let mut struct_dedup = Deduper::new();
@@ -594,6 +671,7 @@ fn collect_repeater_scaffolds(project: &Project) -> Vec<RepeaterCollectionScaffo
 }
 
 fn collect_repeater_scaffolds_node(
+    project: &Project,
     node: &WidgetNode,
     order: &mut Vec<String>,
     fields_by_coll: &mut HashMap<String, (String, BTreeMap<String, String>)>,
@@ -624,20 +702,21 @@ fn collect_repeater_scaffolds_node(
             }
             for child in &node.children {
                 if !child.hidden {
-                    collect_template_item_fields(child, rep, field_map);
+                    collect_template_item_fields(project, child, rep, field_map);
                 }
             }
         }
     }
     for child in &node.children {
-        collect_repeater_scaffolds_node(child, order, fields_by_coll);
+        collect_repeater_scaffolds_node(project, child, order, fields_by_coll);
     }
     for variant in node.states.values() {
-        collect_repeater_scaffolds_node(variant, order, fields_by_coll);
+        collect_repeater_scaffolds_node(project, variant, order, fields_by_coll);
     }
 }
 
 fn collect_template_item_fields(
+    project: &Project,
     node: &WidgetNode,
     rep: &RepeaterBinding,
     field_map: &mut BTreeMap<String, String>,
@@ -650,7 +729,7 @@ fn collect_template_item_fields(
         if let Some(field) = expr.trim().strip_prefix(&var_prefix)
             && is_simple_rust_ident(field)
         {
-            let ty = infer_bound_prop_rust_type(&node.widget, prop, expr, rep);
+            let ty = infer_bound_prop_rust_type(project, &node.widget, prop, expr, rep);
             field_map.entry(field.to_string()).or_insert(ty);
         }
     }
@@ -670,20 +749,35 @@ fn collect_template_item_fields(
     // Stop descending into a nested repeater's children (those belong to the inner item).
     if node.repeater.is_none() {
         for child in &node.children {
-            collect_template_item_fields(child, rep, field_map);
+            collect_template_item_fields(project, child, rep, field_map);
         }
     }
     for variant in node.states.values() {
-        collect_template_item_fields(variant, rep, field_map);
+        collect_template_item_fields(project, variant, rep, field_map);
     }
 }
 
 fn infer_bound_prop_rust_type(
+    project: &Project,
     widget: &Widget,
     prop: &str,
     expr: &str,
     rep: &RepeaterBinding,
 ) -> String {
+    if let Widget::ComponentInstance { component_id, .. } = widget
+        && let Some(def) = project.component_by_id(component_id)
+        && let Some(prop_def) = def.props.iter().find(|p| p.name == prop)
+    {
+        return match prop_def.kind {
+            ComponentPropKind::Bool { .. } => "bool".to_string(),
+            ComponentPropKind::F32 { .. } => "f32".to_string(),
+            ComponentPropKind::Color { .. } => "Color".to_string(),
+            ComponentPropKind::String { .. }
+            | ComponentPropKind::Icon { .. }
+            | ComponentPropKind::Image { .. }
+            | ComponentPropKind::Enum { .. } => "String".to_string(),
+        };
+    }
     match (widget, prop) {
         (Widget::Slider { .. }, "value") => "Signal<f32>".to_string(),
         (Widget::Toggle { .. }, "on") => "Signal<bool>".to_string(),

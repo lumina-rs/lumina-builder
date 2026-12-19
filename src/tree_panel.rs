@@ -55,6 +55,8 @@ struct NodeData {
     display_name: String,
     /// Widget type name (for icon lookup).
     type_name: &'static str,
+    /// Whether this node is a reusable `Widget::ComponentInstance`.
+    is_component_instance: bool,
     /// Whether this node is hidden.
     hidden: bool,
     /// Whether this node is locked.
@@ -148,11 +150,10 @@ impl TreePanelState {
     /// with the node's current display name so the user can edit in place.
     pub fn begin_rename(&self, node_id: &str) {
         let proj = self.canvas.project.get_untracked();
-        let idx = self.canvas.active_screen.get_untracked();
-        let name = proj
-            .screens
-            .get(idx)
-            .and_then(|s| s.root.find_node(node_id))
+        let name = self
+            .canvas
+            .active_root(&proj)
+            .and_then(|r| r.find_node(node_id))
             .map(|n| n.display_name().to_string())
             .unwrap_or_default();
         self.rename_buffer.set(&name);
@@ -243,8 +244,21 @@ impl TreePanelState {
         let small = theme.text_style(TextTier::Caption);
 
         let proj = self.canvas.project.get();
+        let active_comp_id = self.canvas.active_component.get();
         let idx = self.canvas.active_screen.get();
-        let Some(screen) = proj.screens.get(idx) else {
+        let (active_root, active_size_class) = if let Some(ref cid) = active_comp_id
+            && let Some(comp) = proj.component_by_id(cid)
+        {
+            (&comp.root, proj.breakpoints.classify(comp.width))
+        } else if let Some(screen) = proj.screens.get(idx) {
+            let active_ab_idx = self.canvas.active_artboard.get();
+            let abs = proj.effective_artboards(idx);
+            let cls = abs
+                .get(active_ab_idx.min(abs.len().saturating_sub(1)))
+                .map(|a| proj.breakpoints.classify(a.width))
+                .unwrap_or(ResponsiveSizeClass::Regular);
+            (&screen.root, cls)
+        } else {
             return panel()
                 .corner_radius(Radius::None)
                 .build(vec![label("No screen").caption().build()])
@@ -252,24 +266,19 @@ impl TreePanelState {
         };
 
         let active_states = self.canvas.active_states.get();
-        let active_ab_idx = self.canvas.active_artboard.get();
-        let abs = proj.effective_artboards(idx);
-        let active_size_class = abs
-            .get(active_ab_idx.min(abs.len().saturating_sub(1)))
-            .map(|a| proj.breakpoints.classify(a.width))
-            .unwrap_or(ResponsiveSizeClass::Regular);
 
         // Convert WidgetNode tree → TreeNode<NodeData> tree (resolving active states).
         let mut id_map: HashMap<u64, String> = HashMap::new();
         let tree_nodes = vec![convert_node(
-            &screen.root,
+            active_root,
             &active_states,
             active_size_class,
+            &proj.components,
             &mut id_map,
         )];
 
-        // Auto-expand each screen root once on first render so collapsing it sticks.
-        let effective_root = screen.root.resolve_active(&active_states);
+        // Auto-expand each screen/component root once on first render so collapsing it sticks.
+        let effective_root = active_root.resolve_active(&active_states);
         let root_hash = hash_id(&effective_root.id.0);
         if self.auto_expanded_roots.borrow_mut().insert(root_hash) {
             self.expanded.update(|set| {
@@ -285,7 +294,7 @@ impl TreePanelState {
         // (expand its ancestors + scroll it into view). Runs before the tree is
         // assembled below so any ancestor expansion is reflected this build.
         self.reveal_selection(
-            &screen.root,
+            active_root,
             &active_states,
             &canvas_sel,
             theme.list().item_height,
@@ -357,6 +366,11 @@ impl TreePanelState {
                         tc.text_tertiary
                     } else if is_selected {
                         selected_text
+                    } else if data.is_component_instance {
+                        crate::theme::accent_ink(
+                            crate::widget_render::COMPONENT_ACCENT,
+                            tc.surface,
+                        )
                     } else {
                         tc.text
                     };
@@ -669,21 +683,38 @@ impl TreePanelState {
 
         let items: Vec<MenuEntry> = if let Some(ref nid) = target {
             let proj = canvas.project.get_untracked();
+            let active_comp = canvas.active_component.get_untracked();
             let idx = canvas.active_screen.get_untracked();
-            let (is_container, has_children, is_repeater, is_locked, is_hidden) = proj
-                .screens
-                .get(idx)
-                .and_then(|s| s.root.find_node(nid))
+            let active_root = canvas.active_root(&proj);
+            let (
+                is_container,
+                has_children,
+                is_repeater,
+                is_locked,
+                is_hidden,
+                instance_comp_id,
+                has_overrides,
+            ) = active_root
+                .and_then(|r| r.find_node(nid))
                 .map(|n| {
+                    let (inst_cid, has_ov) = match &n.widget {
+                        Widget::ComponentInstance {
+                            component_id,
+                            overrides,
+                        } => (Some(component_id.clone()), !overrides.is_empty()),
+                        _ => (None, false),
+                    };
                     (
                         n.widget.is_container(),
                         !n.children.is_empty(),
                         n.repeater.is_some(),
                         n.locked,
                         n.hidden,
+                        inst_cid,
+                        has_ov,
                     )
                 })
-                .unwrap_or((false, false, false, false, false));
+                .unwrap_or((false, false, false, false, false, None, false));
             let repeater_label = if is_repeater {
                 "Disable Repeater"
             } else {
@@ -693,25 +724,24 @@ impl TreePanelState {
             let hide_label = if is_hidden { "Show" } else { "Hide" };
 
             // Move-to-Screen submenu: one entry per other screen, disabled
-            // if the target is the screen root (root can't be moved).
-            let is_root = proj
-                .screens
-                .get(idx)
-                .map(|s| s.root.id.0 == *nid)
-                .unwrap_or(false);
-            let screen_entries: Vec<MenuEntry> = proj
-                .screens
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| *i != idx)
-                .map(|(target_idx, screen)| {
-                    menu_item(&screen.name)
-                        .action(clone!([canvas => c, nid => id], move || {
-                            c.move_node_to_screen(&id, target_idx)
-                        }))
-                        .into()
-                })
-                .collect();
+            // if the target is the root or we are editing a component master.
+            let is_root = active_root.is_some_and(|r| r.id.0 == *nid);
+            let screen_entries: Vec<MenuEntry> = if active_comp.is_some() {
+                Vec::new()
+            } else {
+                proj.screens
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != idx)
+                    .map(|(target_idx, screen)| {
+                        menu_item(&screen.name)
+                            .action(clone!([canvas => c, nid => id], move || {
+                                c.move_node_to_screen(&id, target_idx)
+                            }))
+                            .into()
+                    })
+                    .collect()
+            };
             let has_other_screens = !screen_entries.is_empty();
 
             let _ = canvas.actions.revision().get();
@@ -748,6 +778,46 @@ impl TreePanelState {
                     }))
                     .into(),
             ];
+
+            if let Some(cid) = instance_comp_id {
+                entries.push(menu_separator());
+                entries.push(
+                    menu_item("Edit Master Component")
+                        .action(clone!([canvas => c, cid], move || c.edit_component(cid.clone())))
+                        .into(),
+                );
+                entries.push(
+                    menu_item("Detach Instance")
+                        .shortcut_opt(canvas.actions.shortcut(keybindings::CANVAS_DETACH_INSTANCE))
+                        .disabled(is_locked)
+                        .action(clone!([canvas => c, nid => id], move || {
+                            c.detach_instance(&id)
+                        }))
+                        .into(),
+                );
+                entries.push(
+                    menu_item("Reset Overrides")
+                        .disabled(!has_overrides || is_locked)
+                        .action(clone!([canvas => c, nid => id], move || {
+                            c.reset_instance_overrides(&id)
+                        }))
+                        .into(),
+                );
+            } else if !is_root {
+                entries.push(
+                    menu_item("Create Component")
+                        .shortcut_opt(
+                            canvas
+                                .actions
+                                .shortcut(keybindings::CANVAS_CREATE_COMPONENT),
+                        )
+                        .disabled(is_locked)
+                        .action(clone!([canvas => c], move || {
+                            c.create_component_from_selection()
+                        }))
+                        .into(),
+                );
+            }
 
             // Move to Screen submenu — only shown when there's somewhere to
             // move to and the target isn't the screen root.
@@ -865,6 +935,7 @@ fn convert_node(
     raw_node: &WidgetNode,
     active_states: &BTreeMap<String, String>,
     active_size_class: ResponsiveSizeClass,
+    components: &[crate::description::ComponentDef],
     id_map: &mut HashMap<u64, String>,
 ) -> TreeNode<NodeData> {
     let active_state_name = active_states
@@ -882,10 +953,25 @@ fn convert_node(
     let hash = hash_id(&node.id.0);
     id_map.insert(hash, node.id.0.clone());
 
+    let (display_name, is_component_instance) = match &node.widget {
+        Widget::ComponentInstance { component_id, .. } => {
+            let label = node.name.clone().unwrap_or_else(|| {
+                components
+                    .iter()
+                    .find(|c| &c.id == component_id)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_else(|| "Missing Component".to_string())
+            });
+            (label, true)
+        }
+        _ => (node.display_name().to_string(), false),
+    };
+
     let data = NodeData {
         node_id: node.id.0.clone(),
-        display_name: node.display_name().to_string(),
+        display_name,
         type_name: node.widget.type_name(),
+        is_component_instance,
         hidden: node.is_hidden_at(active_size_class),
         locked: node.locked,
         repeater_count: node.repeater.as_ref().map(|r| r.sample_count),
@@ -897,7 +983,7 @@ fn convert_node(
     let children: Vec<TreeNode<NodeData>> = node
         .children
         .iter()
-        .map(|child| convert_node(child, active_states, active_size_class, id_map))
+        .map(|child| convert_node(child, active_states, active_size_class, components, id_map))
         .collect();
 
     if children.is_empty() {
@@ -1050,6 +1136,7 @@ mod tests {
             &root,
             &active_states,
             ResponsiveSizeClass::Regular,
+            &[],
             &mut id_map,
         );
 

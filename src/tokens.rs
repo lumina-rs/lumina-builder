@@ -1805,6 +1805,9 @@ pub fn apply_batch_edit(
                     screens += 1;
                 }
             }
+            for comp in &mut project.components {
+                affected += walk_adjust_borders(&mut comp.root, delta_px);
+            }
             BatchEditSummary {
                 affected_count: affected,
                 screen_count: screens,
@@ -1921,6 +1924,9 @@ pub fn apply_batch_edit(
                     affected += n;
                     screens += 1;
                 }
+            }
+            for comp in &mut project.components {
+                affected += walk_tokenize(&mut comp.root, &resolved);
             }
             BatchEditSummary {
                 affected_count: affected,

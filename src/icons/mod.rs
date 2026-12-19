@@ -24,6 +24,7 @@ const DIVIDER_SVG: &[u8] = include_bytes!("divider.svg");
 const IMAGE_SVG: &[u8] = include_bytes!("image.svg");
 const NAV_SVG: &[u8] = include_bytes!("nav.svg");
 const CUSTOM_SVG: &[u8] = include_bytes!("custom.svg");
+const COMPONENT_SVG: &[u8] = include_bytes!("component.svg");
 
 // SVG bytes embedded at compile time — toolbar icons.
 const CURSOR_SVG: &[u8] = include_bytes!("cursor.svg");
@@ -57,6 +58,9 @@ pub const VALIDATION_BADGE_ICON: IconSource = IconSource::Svg(VALIDATION_BADGE_S
 
 /// Layered-squares badge icon shown on selected canvas widgets that have named states (§1.16).
 pub const STATES_BADGE_ICON: IconSource = IconSource::Svg(STATES_BADGE_SVG);
+
+/// Four-diamond badge icon for reusable component instances & definitions.
+pub const COMPONENT_ICON: IconSource = IconSource::Svg(COMPONENT_SVG);
 
 /// Rectangle with right partition — toggles the right inspector panel.
 pub const SIDEBAR_RIGHT_ICON: IconSource = IconSource::Svg(SIDEBAR_RIGHT_SVG);
@@ -96,7 +100,7 @@ impl TreeIcons {
             "HStack" => STACK_H_SVG,
             "ZStack" => STACK_Z_SVG,
 
-            "Panel" | "ScrollView" | "SplitView" | "RouteOutlet" => CONTAINER_SVG,
+            "Panel" | "ScrollView" | "SplitView" | "RouteOutlet" | "ComponentSlot" => CONTAINER_SVG,
 
             "Spacer" => SPACER_SVG,
             "Divider" => DIVIDER_SVG,
@@ -122,6 +126,7 @@ impl TreeIcons {
             "Menu" | "MenuBar" | "Toolbar" | "StatusBar" => NAV_SVG,
 
             "Custom" => CUSTOM_SVG,
+            "ComponentInstance" => COMPONENT_SVG,
 
             _ => CONTAINER_SVG,
         };

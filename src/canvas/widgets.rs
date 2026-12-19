@@ -332,6 +332,8 @@ fn render_widget_with_validation_inner(
         | Widget::Spacer { .. }
         | Widget::Divider { .. }
         | Widget::RouteOutlet
+        | Widget::ComponentSlot
+        | Widget::ComponentInstance { .. }
         | Widget::ScrollView
         | Widget::SplitView { .. }
         | Widget::Panel { .. }
@@ -451,6 +453,10 @@ fn render_layout_widget(
         Widget::ZStack => widget_render::render_zstack(children),
         Widget::Spacer { min_size } => widget_render::render_spacer(*min_size),
         Widget::RouteOutlet => widget_render::render_route_outlet_placeholder(theme),
+        Widget::ComponentSlot => widget_render::render_component_slot_placeholder(theme),
+        Widget::ComponentInstance { component_id, .. } => {
+            widget_render::render_missing_component_placeholder(theme, &component_id.0)
+        }
         Widget::Divider {
             vertical,
             thickness,

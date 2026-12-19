@@ -23,7 +23,21 @@ use super::{InspectorState, NodeEditorCtx};
 // Event Editors
 // =============================================================================
 
-/// Available event names per widget type.
+/// Available event names per widget type (including exposed events on `ComponentInstance`).
+pub(super) fn available_events_for_project(widget: &Widget, proj: &Project) -> Vec<String> {
+    if let Widget::ComponentInstance { component_id, .. } = widget {
+        return proj
+            .component_by_id(component_id)
+            .map(|c| c.all_exposed_event_names())
+            .unwrap_or_default();
+    }
+    available_events(widget)
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect()
+}
+
+/// Available event names per built-in widget type.
 pub(super) fn available_events(widget: &Widget) -> &'static [&'static str] {
     match widget {
         Widget::Button { .. } | Widget::Chip { .. } | Widget::IconButton { .. } => &["on_click"],
@@ -61,7 +75,8 @@ pub(super) fn build_event_editors(
     let default_transition = proj.default_transition;
     let tc = theme.colors();
     let mut items = Vec::new();
-    let avail = available_events(widget);
+    let avail = available_events_for_project(widget, proj);
+    let in_component = inspector.active_component.get_untracked().is_some();
 
     // Default navigation target when switching an event to NavigateTo:
     // prefer the first screen other than the active one, else screen 0.
@@ -117,7 +132,9 @@ pub(super) fn build_event_editors(
         .with_style(|s| s.width_percent(100.0).align(AlignItems::Center));
         card_children.push(header_row);
 
-        // Action kind selector: Handler / Navigate / Back / Present Overlay / Dismiss Overlay / Toggle Light / Dark
+        // Action kind selector: Handler / Navigate / Back / Present Overlay / Dismiss Overlay / Toggle Light / Dark / Component Event
+        let show_toggle_scheme = is_adaptive || matches!(action, EventAction::ToggleColorScheme);
+        let show_comp_event = in_component || matches!(action, EventAction::ComponentEvent { .. });
         let kind_idx = match action {
             EventAction::Handler { .. } => 0usize,
             EventAction::NavigateTo { .. } => 1,
@@ -125,6 +142,13 @@ pub(super) fn build_event_editors(
             EventAction::PresentOverlay { .. } => 3,
             EventAction::DismissOverlay => 4,
             EventAction::ToggleColorScheme => 5,
+            EventAction::ComponentEvent { .. } => {
+                if show_toggle_scheme {
+                    6
+                } else {
+                    5
+                }
+            }
         };
         let kind_state = ctx.select_state(&format!("__ev_kind_{event_name}__"), kind_idx);
         let mut kind_options = vec![
@@ -177,13 +201,34 @@ pub(super) fn build_event_editors(
                 }
             )),
         ];
-        if is_adaptive || matches!(action, EventAction::ToggleColorScheme) {
+        if show_toggle_scheme {
             kind_options.push(select_option("Toggle Light / Dark").on_select(clone!(
                 [handle, event_name => ev],
                 move || {
                     handle.update_node(clone!([ev], move |node| {
                         if !matches!(node.events.get(&ev), Some(EventAction::ToggleColorScheme)) {
                             node.events.insert(ev, EventAction::toggle_color_scheme());
+                        }
+                    }));
+                }
+            )));
+        }
+        if show_comp_event {
+            let default_comp_ev = inspector
+                .active_component
+                .get_untracked()
+                .and_then(|cid| proj.component_by_id(&cid))
+                .and_then(|c| c.events.first())
+                .map(|e| e.name.clone())
+                .unwrap_or_else(|| event_name.clone());
+            kind_options.push(select_option("Component Event").on_select(clone!(
+                [handle, event_name => ev, default_comp_ev],
+                move || {
+                    handle.update_node(clone!([ev, default_comp_ev => target], move |node| {
+                        if !matches!(node.events.get(&ev), Some(EventAction::ComponentEvent { .. }))
+                        {
+                            node.events
+                                .insert(ev, EventAction::component_event(&target));
                         }
                     }));
                 }
@@ -662,6 +707,21 @@ pub(super) fn build_event_editors(
                     );
                 }
             }
+            EventAction::ComponentEvent { name } => {
+                let ev_name_state = ctx.text_state(&format!("__ev_comp_{event_name}__"), name);
+                card_children.push(
+                    text_input(&ev_name_state)
+                        .placeholder("on_action")
+                        .on_change(clone!([handle, event_name => ev], move |new_text: &str| {
+                            let text = new_text.to_string();
+                            handle.update_node(clone!([ev], move |node| {
+                                node.events
+                                    .insert(ev, EventAction::component_event(&text));
+                            }));
+                        }))
+                        .build(),
+                );
+            }
         }
 
         let card = View::new()
@@ -680,19 +740,19 @@ pub(super) fn build_event_editors(
     }
 
     // Show available events that haven't been bound yet
-    for &ev_name in avail {
-        if events.contains_key(ev_name) {
+    for ev_name in &avail {
+        if events.contains_key(ev_name.as_str()) {
             continue;
         }
+        let ev_owned = ev_name.clone();
         items.push(
             widgets::button(format!("+ {ev_name}"))
                 .variant(widgets::ButtonVariant::Ghost)
                 .build()
-                .on_click_event(clone!([handle], move |_| {
-                    handle.update_node(move |node| {
-                        node.events
-                            .insert(ev_name.to_string(), EventAction::handler("Action"));
-                    });
+                .on_click_event(clone!([handle, ev_owned], move |_| {
+                    handle.update_node(clone!([ev_owned], move |node| {
+                        node.events.insert(ev_owned, EventAction::handler("Action"));
+                    }));
                     EventResult::Consume
                 })),
         );

@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{BadgeVariant, ButtonVariant, ColorValue, ImageFit, TextTier, is_false};
+use super::{
+    BadgeVariant, ButtonVariant, ColorValue, ComponentId, ComponentPropValue, ImageFit, TextTier,
+    is_false,
+};
 
 // =============================================================================
 // Widget Enum (27 types)
@@ -275,7 +278,7 @@ pub enum Widget {
     /// Bottom status bar container.
     StatusBar,
 
-    // ── Custom (1) ─────────────────────────────────────────────────
+    // ── Custom & Reusable Components ───────────────────────────────────
     /// A user-defined custom widget type.
     Custom {
         /// The custom widget's type name.
@@ -284,6 +287,17 @@ pub enum Widget {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         properties: BTreeMap<String, serde_json::Value>,
     },
+    /// An instance of a project-level reusable [`ComponentDef`](super::ComponentDef).
+    ComponentInstance {
+        /// Stable UUID referencing [`ComponentDef::id`](super::ComponentDef::id).
+        component_id: ComponentId,
+        /// Per-instance prop overrides keyed by [`ComponentPropDef::name`](super::ComponentPropDef::name).
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        overrides: BTreeMap<String, ComponentPropValue>,
+    },
+    /// Content slot inside a [`ComponentDef`](super::ComponentDef) where an
+    /// instance's child widgets mount (analogous to [`Widget::RouteOutlet`]).
+    ComponentSlot,
 }
 
 /// A column definition for the Table widget.
@@ -382,7 +396,9 @@ impl Widget {
             | Widget::RichLabel { .. }
             | Widget::IconButton { .. }
             | Widget::Menu { .. }
-            | Widget::Custom { .. } => false,
+            | Widget::Custom { .. }
+            | Widget::ComponentInstance { .. }
+            | Widget::ComponentSlot => false,
         }
     }
 
@@ -427,7 +443,9 @@ impl Widget {
             | Widget::Menu { .. }
             | Widget::Toolbar
             | Widget::StatusBar
-            | Widget::Custom { .. } => false,
+            | Widget::Custom { .. }
+            | Widget::ComponentInstance { .. }
+            | Widget::ComponentSlot => false,
         }
     }
 
@@ -471,7 +489,9 @@ impl Widget {
             | Widget::IconButton { .. }
             | Widget::Toolbar
             | Widget::StatusBar
-            | Widget::Custom { .. } => false,
+            | Widget::Custom { .. }
+            | Widget::ComponentInstance { .. }
+            | Widget::ComponentSlot => false,
         }
     }
 
@@ -515,7 +535,9 @@ impl Widget {
             | Widget::ProgressBar { .. }
             | Widget::Slider { .. }
             | Widget::Toolbar
-            | Widget::StatusBar => false,
+            | Widget::StatusBar
+            | Widget::ComponentInstance { .. }
+            | Widget::ComponentSlot => false,
         }
     }
 
@@ -560,7 +582,9 @@ impl Widget {
             | Widget::RichLabel { .. }
             | Widget::IconButton { .. }
             | Widget::Menu { .. }
-            | Widget::Custom { .. } => false,
+            | Widget::Custom { .. }
+            | Widget::ComponentInstance { .. }
+            | Widget::ComponentSlot => false,
         }
     }
 
@@ -605,7 +629,9 @@ impl Widget {
             | Widget::Menu { .. }
             | Widget::Toolbar
             | Widget::StatusBar
-            | Widget::Custom { .. } => false,
+            | Widget::Custom { .. }
+            | Widget::ComponentInstance { .. }
+            | Widget::ComponentSlot => false,
         }
     }
 
@@ -660,7 +686,9 @@ impl Widget {
             | Widget::ProgressBar { .. }
             | Widget::Badge { .. }
             | Widget::Spinner { .. }
-            | Widget::Custom { .. } => None,
+            | Widget::Custom { .. }
+            | Widget::ComponentInstance { .. }
+            | Widget::ComponentSlot => None,
         }
     }
 
@@ -704,6 +732,8 @@ impl Widget {
             Widget::Spacer { .. } => "spacer",
             Widget::RouteOutlet => "route outlet",
             Widget::Custom { .. } => "custom widget",
+            Widget::ComponentInstance { .. } => "component instance",
+            Widget::ComponentSlot => "component slot",
         }
     }
 
@@ -747,7 +777,9 @@ impl Widget {
             | Widget::Divider { .. }
             | Widget::Spacer { .. }
             | Widget::RouteOutlet
-            | Widget::Custom { .. } => false,
+            | Widget::Custom { .. }
+            | Widget::ComponentInstance { .. }
+            | Widget::ComponentSlot => false,
         }
     }
 
@@ -791,7 +823,9 @@ impl Widget {
             | Widget::Menu { .. }
             | Widget::Toolbar
             | Widget::StatusBar
-            | Widget::Custom { .. } => 34.0,
+            | Widget::Custom { .. }
+            | Widget::ComponentInstance { .. }
+            | Widget::ComponentSlot => 34.0,
         }
     }
 
@@ -838,7 +872,9 @@ impl Widget {
             | Widget::IconButton { .. }
             | Widget::Toolbar
             | Widget::StatusBar
-            | Widget::Custom { .. } => WidgetTextContrastModel::None,
+            | Widget::Custom { .. }
+            | Widget::ComponentInstance { .. }
+            | Widget::ComponentSlot => WidgetTextContrastModel::None,
         }
     }
 
@@ -855,6 +891,7 @@ impl Widget {
                 color: None,
             },
             "RouteOutlet" => Widget::RouteOutlet,
+            "ComponentSlot" => Widget::ComponentSlot,
             "ScrollView" => Widget::ScrollView,
             "SplitView" => Widget::SplitView {
                 ratio: 0.5,
@@ -1025,6 +1062,8 @@ impl Widget {
             Widget::Toolbar => "Toolbar",
             Widget::StatusBar => "StatusBar",
             Widget::Custom { .. } => "Custom",
+            Widget::ComponentInstance { .. } => "ComponentInstance",
+            Widget::ComponentSlot => "ComponentSlot",
         }
     }
 
@@ -1113,6 +1152,13 @@ impl Widget {
                 }
             }
             Widget::Custom { type_name, .. } => parts.push(type_name),
+            Widget::ComponentInstance { overrides, .. } => {
+                for val in overrides.values() {
+                    if let Some(s) = val.as_str() {
+                        parts.push(s);
+                    }
+                }
+            }
             // Structural widgets with no user-facing text.
             Widget::VStack { .. }
             | Widget::HStack { .. }
@@ -1120,6 +1166,7 @@ impl Widget {
             | Widget::Spacer { .. }
             | Widget::Divider { .. }
             | Widget::RouteOutlet
+            | Widget::ComponentSlot
             | Widget::ScrollView
             | Widget::SplitView { .. }
             | Widget::Panel { .. }

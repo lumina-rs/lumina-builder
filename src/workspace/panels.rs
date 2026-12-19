@@ -8,15 +8,15 @@ use lumina::{
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, label, vstack};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration, Tooltip};
-use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
+use lumina_ui::theme::{Space, ThemeContext};
 use lumina_ui::widgets::{
     self, MenuEntry, drop_zone, menu, menu_item, menu_separator, panel, scroll_view, text_input,
 };
 
-use crate::description::Screen;
+use crate::description::{ComponentDef, ComponentId, Screen};
 use crate::materials_view::WorkspaceMode;
 
-use super::{ScreenDragPayload, Workspace};
+use super::{LeftTopTab, ScreenDragPayload, Workspace};
 
 impl Workspace {
     /// Builds the screen list panel — header, draggable rows with inline
@@ -32,28 +32,97 @@ impl Workspace {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
         let proj = self.project.get();
+        let top_tab = self.left_top_tab.get();
+        let active_comp = self.active_component.get();
         let active_idx = self.active_screen.get();
         let screen_count = proj.screens.len();
         let rename_target = self.screen_rename_target.get();
 
-        let header = label("Screens")
-            .typography(theme.text_style(TextTier::Subheading))
-            .color(tc.text)
-            .build()
-            .with_style(|s| {
-                s.flex_shrink(0.0).padding_edges(
-                    Space::Md,
-                    Space::Px(12.0),
-                    Space::Sm,
-                    Space::Px(12.0),
+        let comp_tab_label = if proj.components.is_empty() {
+            "Components".to_string()
+        } else {
+            format!("Components ({})", proj.components.len())
+        };
+        let make_top_tab = |tab: LeftTopTab, text: String, key: &'static str| -> View {
+            let is_active = top_tab == tab;
+            let bg = if is_active {
+                crate::theme::accent_pill(tc.primary, tc.surface, 0.14).0
+            } else {
+                lumina::Color::TRANSPARENT
+            };
+            let fg = if is_active {
+                tc.text
+            } else {
+                tc.text_secondary
+            };
+            View::new()
+                .key(key)
+                .role(Role::Tab)
+                .label(&text)
+                .style(
+                    Style::new()
+                        .flex_grow(1.0)
+                        .min_width(0.0)
+                        .padding_vh(Space::Px(4.0), Space::Px(6.0))
+                        .background(bg)
+                        .corner_radius(Radius::Sm)
+                        .justify(lumina::JustifyContent::Center)
+                        .align(lumina::AlignItems::Center)
+                        .cursor(CursorStyle::Pointer),
                 )
-            })
-            .role(Role::Heading { level: 2 });
+                .hover_style(StyleOverride::new().background(if is_active {
+                    bg
+                } else {
+                    tc.hover_overlay
+                }))
+                .child(
+                    label(&text)
+                        .caption()
+                        .color(fg)
+                        .truncate()
+                        .build()
+                        .with_style(|s| s.pointer_events(false)),
+                )
+                .on_click(clone!([self.left_top_tab => tab_sig], move || {
+                    tab_sig.set(tab);
+                }))
+        };
+        let header = lumina_ui::layout::hstack(vec![
+            make_top_tab(
+                LeftTopTab::Screens,
+                "Screens".to_string(),
+                "left-top-tab-screens",
+            ),
+            make_top_tab(
+                LeftTopTab::Components,
+                comp_tab_label,
+                "left-top-tab-components",
+            ),
+        ])
+        .gap(Space::Px(4.0))
+        .build()
+        .with_style(|s| {
+            s.width_percent(100.0).flex_shrink(0.0).padding_edges(
+                Space::Sm,
+                Space::Sm,
+                Space::Xs,
+                Space::Sm,
+            )
+        });
+
+        if top_tab == LeftTopTab::Components {
+            return self.build_component_list_pane(header, &proj, active_comp.as_ref());
+        }
 
         let mut items: Vec<View> = Vec::new();
 
         for (i, screen) in proj.screens.iter().enumerate() {
-            items.push(self.build_screen_row(i, screen, active_idx == i, rename_target == Some(i)));
+            items.push(self.build_screen_row(
+                i,
+                screen,
+                active_comp.is_none() && active_idx == i,
+                rename_target == Some(i),
+            ));
         }
 
         // Add screen & overlay screen buttons
@@ -317,8 +386,13 @@ impl Workspace {
         // captures its own clicks).
         if !is_renaming {
             row = row.on_click_event(clone!(
-                [self.active_screen => active, self.canvas.selection => selection],
+                [
+                    self.active_screen => active,
+                    self.active_component => active_comp,
+                    self.canvas.selection => selection
+                ],
                 move |_| {
+                    active_comp.set(None);
                     active.set(i);
                     selection.update(|s| s.clear());
                     EventResult::Consume
@@ -333,10 +407,12 @@ impl Workspace {
                     self.screen_ctx_position => ctx_pos,
                     self.screen_ctx_target => ctx_target,
                     self.active_screen => active,
+                    self.active_component => active_comp,
                     self.canvas.selection => selection,
                 ],
                 move |e| {
                     // Mirror Finder/VS Code: right-click selects the row.
+                    active_comp.set(None);
                     active.set(i);
                     selection.update(|s| s.clear());
                     ctx_target.set(Some(i));
@@ -495,6 +571,270 @@ impl Workspace {
         self.screen_rename_target.set(None);
     }
 
+    // ── Components list pane (top-left Components tab) ─────────────────────
+
+    fn build_component_list_pane(
+        &self,
+        header: View,
+        proj: &crate::description::Project,
+        active_comp: Option<&ComponentId>,
+    ) -> View {
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors();
+        let rename_target = self.component_rename_target.get();
+
+        let mut items: Vec<View> = Vec::new();
+        if proj.components.is_empty() {
+            items.push(
+                label("No reusable components yet. Right-click any widget and choose Create Component, or add one below.")
+                    .caption()
+                    .color(tc.text_secondary)
+                    .wrap()
+                    .build()
+                    .with_style(|s| s.padding_vh(Space::Xs, Space::Xs)),
+            );
+        } else {
+            for comp in &proj.components {
+                let inst_count = proj.component_instance_count(&comp.id);
+                let is_active = active_comp == Some(&comp.id);
+                let is_renaming = rename_target.as_ref() == Some(&comp.id);
+                items.push(self.build_component_row(comp, inst_count, is_active, is_renaming));
+            }
+        }
+
+        items.push(
+            Tooltip::new("Create a new blank reusable component")
+                .key("add-component-btn")
+                .trigger(
+                    widgets::button("+ Component")
+                        .variant(widgets::ButtonVariant::Ghost)
+                        .size(widgets::ControlSize::Small)
+                        .build()
+                        .key("add-component-btn")
+                        .on_click_event(clone!([self => ws], move |_| {
+                            ws.add_component();
+                            EventResult::Consume
+                        })),
+                )
+                .build()
+                .fill_width(),
+        );
+
+        let content = vstack(items)
+            .gap(Space::Xs)
+            .build()
+            .with_style(|s| {
+                s.width_percent(100.0).padding_edges(
+                    Space::Xs,
+                    Space::Sm,
+                    Space::Md,
+                    Space::Px(12.0),
+                )
+            })
+            .role(Role::List)
+            .label("Components");
+        let scrollable = scroll_view(content)
+            .controller(&self.screen_list_scroll)
+            .build()
+            .fill_pane();
+
+        let ctx_reg = self.build_component_context_menu_registration();
+        panel()
+            .corner_radius(Radius::None)
+            .flush()
+            .build(vec![header, scrollable])
+            .with_style(|s| {
+                s.width_percent(100.0)
+                    .height_percent(100.0)
+                    .flex_grow(1.0)
+                    .min_height(0.0)
+                    .overflow(lumina::Overflow::Hidden)
+            })
+            .user_data(ctx_reg)
+            .role(Role::Navigation)
+            .label("Component list")
+    }
+
+    fn build_component_row(
+        &self,
+        comp: &ComponentDef,
+        inst_count: usize,
+        is_active: bool,
+        is_renaming: bool,
+    ) -> View {
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors().clone();
+        let accent = crate::widget_render::COMPONENT_ACCENT;
+        let (sel_bg, sel_fg, _) = crate::theme::selected_row_colors(&*theme);
+        let text_color = if is_active { sel_fg } else { tc.text };
+        let bg = if is_active {
+            sel_bg
+        } else {
+            lumina::Color::TRANSPARENT
+        };
+        let hover_bg = if is_active {
+            sel_bg
+        } else {
+            theme.list().hover_background.unwrap_or(tc.hover_overlay)
+        };
+        let comp_id = comp.id.clone();
+
+        let content: View = if is_renaming {
+            text_input(&self.component_rename_buffer)
+                .request_focus()
+                .on_submit(clone!([self => ws], move |_| ws.commit_component_rename()))
+                .on_blur(clone!([self => ws], move || ws.commit_component_rename()))
+                .build()
+                .with_style(|s| s.width_percent(100.0).flex_grow(1.0))
+        } else {
+            let count_lbl = label(format!("{inst_count}\u{00D7}"))
+                .caption()
+                .color(tc.text_secondary)
+                .build()
+                .no_shrink();
+            View::new()
+                .style(
+                    Style::new()
+                        .row()
+                        .gap(Space::Px(6.0))
+                        .align(lumina::AlignItems::Center)
+                        .width_percent(100.0),
+                )
+                .children(vec![
+                    widgets::icon(crate::icons::COMPONENT_ICON)
+                        .size(13.0)
+                        .color(if is_active { sel_fg } else { accent })
+                        .build()
+                        .with_style(|s| s.flex_shrink(0.0)),
+                    label(&comp.name)
+                        .body()
+                        .color(text_color)
+                        .truncate()
+                        .build()
+                        .flex_fill(),
+                    count_lbl,
+                ])
+        };
+
+        let mut row_style = Style::new()
+            .row()
+            .align(lumina::AlignItems::Center)
+            .padding_vh(Space::Px(4.0), Space::Px(8.0))
+            .width_percent(100.0)
+            .background(bg)
+            .corner_radius(Radius::Px(4.0))
+            .cursor(CursorStyle::Pointer);
+        if is_active {
+            row_style = row_style.border_left(2.0, accent);
+        }
+        let mut row = View::new()
+            .style(row_style)
+            .child(content)
+            .role(Role::ListItem)
+            .label(&comp.name);
+        if !is_renaming {
+            row = row
+                .hover_style(StyleOverride::new().background(hover_bg))
+                .on_click_event(clone!([self.canvas => canvas, comp_id], move |_| {
+                    canvas.edit_component(comp_id.clone());
+                    EventResult::Consume
+                }))
+                .on_context_menu(clone!(
+                    [
+                        self.component_ctx_visible => ctx_vis,
+                        self.component_ctx_position => ctx_pos,
+                        self.component_ctx_target => ctx_target,
+                        comp_id
+                    ],
+                    move |e| {
+                        ctx_target.set(Some(comp_id.clone()));
+                        ctx_pos.set((e.x, e.y));
+                        ctx_vis.set(true);
+                        EventResult::Consume
+                    }
+                ));
+        } else {
+            row = row.on_key_down(clone!([self => ws], move |e: &KeyEvent| {
+                if matches!(e, KeyEvent::Down { key: Key::Escape, .. }) {
+                    ws.cancel_component_rename();
+                    return EventResult::Consume;
+                }
+                EventResult::Propagate
+            }));
+        }
+        row
+    }
+
+    fn build_component_context_menu_registration(&self) -> OverlayRegistration {
+        let content: Rc<dyn Fn() -> View> = Rc::new(clone!([self => ws], move || {
+            let target = ws.component_ctx_target.get_untracked();
+            let close_signal = ws.component_ctx_visible.clone();
+            let items: Vec<MenuEntry> = if let Some(cid) = target {
+                let inst_count = ws.project.get_untracked().component_instance_count(&cid);
+                let mut entries = vec![
+                    menu_item("Edit Master")
+                        .action(clone!([ws, cid], move || ws.canvas.edit_component(cid.clone())))
+                        .into(),
+                    menu_item("Rename\u{2026}")
+                        .action(clone!([ws, cid], move || ws.begin_component_rename(&cid)))
+                        .into(),
+                    menu_item("Duplicate")
+                        .action(clone!([ws, cid], move || ws.duplicate_component(&cid)))
+                        .into(),
+                    menu_separator(),
+                ];
+                if inst_count > 0 {
+                    entries.push(
+                        menu_item(format!("Delete & Detach ({inst_count})"))
+                            .action(clone!([ws, cid], move || ws.delete_component(&cid, true)))
+                            .into(),
+                    );
+                }
+                entries.push(
+                    menu_item("Delete Component")
+                        .action(clone!([ws, cid], move || ws.delete_component(&cid, false)))
+                        .into(),
+                );
+                entries
+            } else {
+                vec![
+                    menu_item("New Component")
+                        .action(clone!([ws], move || ws.add_component()))
+                        .into(),
+                ]
+            };
+            menu(items).close_signal(&close_signal).build()
+        }));
+        OverlayRegistration::ContextMenu(ContextMenuRegistration::new(
+            self.component_ctx_visible.clone(),
+            self.component_ctx_position.clone(),
+            content,
+        ))
+    }
+
+    pub fn begin_component_rename(&self, id: &ComponentId) {
+        let name = self
+            .project
+            .get_untracked()
+            .component_by_id(id)
+            .map(|c| c.name.clone())
+            .unwrap_or_default();
+        self.component_rename_buffer.set(&name);
+        self.component_rename_target.set(Some(id.clone()));
+    }
+
+    pub fn commit_component_rename(&self) {
+        if let Some(cid) = self.component_rename_target.get_untracked() {
+            let value = self.component_rename_buffer.get();
+            self.rename_component(&cid, &value);
+            self.component_rename_target.set(None);
+        }
+    }
+
+    pub fn cancel_component_rename(&self) {
+        self.component_rename_target.set(None);
+    }
+
     // ── Project search (Cmd+F) ─────────────────────────────────────────────
 
     /// Toggles the search palette. When opening, the query is cleared so
@@ -522,14 +862,31 @@ impl Workspace {
         self.search_visible.set(false);
     }
 
-    /// Jumps to a search hit: activates its screen, selects the node,
+    /// Jumps to a search hit: activates its screen or component, selects the node,
     /// zooms-to-selection so it lands in view, and closes the palette.
     pub(super) fn pick_search_hit(&self, hit: &crate::description::SearchHit) {
         let proj = self.project.get_untracked();
+        if let Some(ref cid) = hit.component_id {
+            if proj.component_by_id(cid).is_none() {
+                return;
+            }
+            self.left_top_tab.set(LeftTopTab::Components);
+            self.active_component.set(Some(cid.clone()));
+            if self.mode.get_untracked() != WorkspaceMode::Screens {
+                self.mode.set(WorkspaceMode::Screens);
+            }
+            let mut sel = std::collections::HashSet::new();
+            sel.insert(hit.node_id.clone());
+            self.canvas.selection.set(sel);
+            self.canvas.zoom_to_selection();
+            self.close_search();
+            return;
+        }
         let Some(screen) = proj.screens.get(hit.screen_idx) else {
             // Result stale — refuse rather than panic.
             return;
         };
+        self.active_component.set(None);
         self.active_screen.set_unchecked(hit.screen_idx);
         if self.mode.get_untracked() != WorkspaceMode::Screens {
             self.mode.set(WorkspaceMode::Screens);

@@ -530,6 +530,7 @@ fn screen_start_screen_falls_back_to_first() {
             app_version: "0.1.0".to_string(),
         },
         screens: vec![Screen::new("Only")],
+        components: Vec::new(),
         app_theme: AppTheme::default(),
         appearance_mode: AppearanceMode::Single,
         dark_app_theme: None,

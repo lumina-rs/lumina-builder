@@ -16,7 +16,9 @@ use lumina_ui::theme::Theme;
 use lumina_ui::widgets::drop_zone;
 
 use crate::description::{
-    KeyboardShortcut, MaterialDef, NodeStyle, Project, ResponsiveSizeClass, Widget, WidgetNode,
+    ComponentDef, ComponentPropValue, KeyboardShortcut, MAX_COMPONENT_NESTING_DEPTH, MaterialDef,
+    NodeStyle, Project, ResponsiveSizeClass, Widget, WidgetNode, apply_prop_bindings,
+    resolve_instance_props,
 };
 use crate::edit;
 
@@ -100,12 +102,21 @@ impl CanvasState {
             .screens
             .get(active_screen_idx)
             .is_some_and(|s| s.presentation.uses_elevated_panel());
+        let active_comp_props: Option<BTreeMap<String, ComponentPropValue>> =
+            self.active_component_def(&project_snapshot).map(|comp| {
+                comp.props
+                    .iter()
+                    .map(|p| (p.name.clone(), p.kind.default_value()))
+                    .collect()
+            });
         let ctx = RenderContext {
             artboard_idx,
             theme: app_theme,
             tokens: &resolved_tokens,
             theme_transition,
             materials: &project_snapshot.materials,
+            components: &project_snapshot.components,
+            component_props: active_comp_props.as_ref(),
             keyboard_shortcuts: &project_snapshot.keyboard_shortcuts,
             active_route_name,
             elevated_overlay_root,
@@ -250,6 +261,8 @@ impl CanvasState {
             tokens: &resolved_tokens,
             theme_transition: lumina::Transition::INSTANT,
             materials: &project_snapshot.materials,
+            components: &project_snapshot.components,
+            component_props: None,
             keyboard_shortcuts: &project_snapshot.keyboard_shortcuts,
             active_route_name: None,
             elevated_overlay_root: false,
@@ -297,12 +310,22 @@ impl CanvasState {
             widget_view = widget_view.key(format!("cvw-{artboard_idx}-{}", node.id.0));
         }
         widget_view = widget_view.style_transition(ctx.theme_transition);
+        let accepts_children = node.widget.is_container()
+            || matches!(
+                &node.widget,
+                Widget::ComponentInstance { component_id, .. }
+                    if ctx
+                        .components
+                        .iter()
+                        .any(|c| &c.id == component_id && c.has_slot())
+            );
         self.wrap_node_view_for_artboard(
             node,
             widget_view,
             ctx.tokens,
             ctx.size_class,
             is_root,
+            accepts_children,
             artboard_idx,
             is_active_artboard,
             is_token_highlighted,
@@ -318,6 +341,7 @@ impl CanvasState {
         tokens: &crate::tokens::ResolvedTokens,
         size_class: ResponsiveSizeClass,
         is_root: bool,
+        accepts_children: bool,
         artboard_idx: usize,
         is_active_artboard: bool,
         is_token_highlighted: bool,
@@ -325,8 +349,11 @@ impl CanvasState {
         let id = node.id.0.clone();
         let eff_widget = node.effective_widget(size_class);
         let eff_style = node.effective_style(size_class);
-        let is_container = eff_widget.is_container();
         let is_locked = node.locked;
+        let instance_comp_id = match eff_widget.as_ref() {
+            Widget::ComponentInstance { component_id, .. } => Some(component_id.clone()),
+            _ => None,
+        };
 
         let mut wrapper_style = wrapper_layout_style(&eff_widget, &eff_style, is_root, tokens);
         if is_token_highlighted {
@@ -360,14 +387,47 @@ impl CanvasState {
             format!("canvas-ab-{artboard_idx}-node-{id}")
         };
 
+        let hover_outline = if instance_comp_id.is_some() {
+            crate::widget_render::COMPONENT_ACCENT.with_alpha(0.55)
+        } else {
+            SELECTION_COLOR.with_alpha(0.45)
+        };
         let mut wrapper = View::new()
             .key(node_key)
             .style(wrapper_style)
             .child(widget_view)
             .on_pointer_down(clone!(
-                [self.selection => selection, self.active_artboard => active_artboard, id],
+                [
+                    self => canvas,
+                    self.selection => selection,
+                    self.active_artboard => active_artboard,
+                    self.last_instance_click => last_click,
+                    id,
+                    instance_comp_id
+                ],
                 move |event| {
                     active_artboard.set(artboard_idx);
+                    if !event.modifiers.shift
+                        && let Some(ref cid) = instance_comp_id
+                    {
+                        let now = web_time::Instant::now();
+                        let is_double = {
+                            let mut prev = last_click.borrow_mut();
+                            let hit = prev.as_ref().is_some_and(|(prev_id, prev_t)| {
+                                prev_id == &id && now.duration_since(*prev_t).as_millis() <= 400
+                            });
+                            if hit {
+                                *prev = None;
+                            } else {
+                                *prev = Some((id.clone(), now));
+                            }
+                            hit
+                        };
+                        if is_double {
+                            canvas.edit_component(cid.clone());
+                            return EventResult::Consume;
+                        }
+                    }
                     selection.update(|s| {
                         if event.modifiers.shift {
                             if s.contains(&id) {
@@ -384,11 +444,10 @@ impl CanvasState {
                 }
             ));
         if !is_root {
-            wrapper = wrapper
-                .hover_style(StyleOverride::new().outline(1.0, SELECTION_COLOR.with_alpha(0.45)));
+            wrapper = wrapper.hover_style(StyleOverride::new().outline(1.0, hover_outline));
         }
 
-        if is_container {
+        if accepts_children {
             wrapper = self.attach_drop_zone(wrapper, id.clone());
         } else if crate::assets::widget_accepts_icon_slot(&eff_widget) {
             wrapper = self.attach_icon_slot_drop_zone(wrapper, id.clone());
@@ -430,28 +489,32 @@ impl CanvasState {
                     if dragged_id == *container_id {
                         return EventResult::Propagate;
                     }
+                    let comp_id = canvas.active_component.get_untracked();
                     let idx = canvas.active_screen.get_untracked();
                     let moved = edit::commit(
                         &canvas.project,
                         &canvas.undo,
                         &canvas.toasts,
                         clone!([dragged_id, container_id => target_id], move |proj| {
-                            let Some(screen) = proj.screens.get_mut(idx) else {
+                            let root = if let Some(ref cid) = comp_id {
+                                proj.component_by_id_mut(cid).map(|c| &mut c.root)
+                            } else {
+                                proj.screens.get_mut(idx).map(|s| &mut s.root)
+                            };
+                            let Some(root) = root else {
                                 return;
                             };
                             // State isolation: forbid dragging a state variant root out
                             // of its owner or dragging widgets across state boundaries.
-                            if screen.root.find_state_root_owner(&dragged_id).is_some() {
+                            if root.find_state_root_owner(&dragged_id).is_some() {
                                 return;
                             }
-                            let dragged_scope: Vec<(String, String)> = screen
-                                .root
+                            let dragged_scope: Vec<(String, String)> = root
                                 .state_ancestry(&dragged_id)
                                 .into_iter()
                                 .map(|(o, s)| (o.id.0.clone(), s.to_string()))
                                 .collect();
-                            let target_scope: Vec<(String, String)> = screen
-                                .root
+                            let target_scope: Vec<(String, String)> = root
                                 .state_ancestry(&target_id)
                                 .into_iter()
                                 .map(|(o, s)| (o.id.0.clone(), s.to_string()))
@@ -459,17 +522,16 @@ impl CanvasState {
                             if dragged_scope != target_scope {
                                 return;
                             }
-                            if screen
-                                .root
+                            if root
                                 .find_node(&dragged_id)
                                 .is_some_and(|d| d.is_ancestor_of(&target_id))
                             {
                                 return;
                             };
-                            let Some(removed) = screen.root.remove_node(&dragged_id) else {
+                            let Some(removed) = root.remove_node(&dragged_id) else {
                                 return;
                             };
-                            if let Some(target) = screen.root.find_node_mut(&target_id) {
+                            if let Some(target) = root.find_node_mut(&target_id) {
                                 target.children.push(removed);
                             }
                         }),
@@ -483,14 +545,20 @@ impl CanvasState {
                 } else if let Some(payload) = data.get::<PaletteDragPayload>() {
                     let new_node = payload.to_node();
                     let new_id = new_node.id.0.clone();
+                    let comp_id = canvas.active_component.get_untracked();
                     let idx = canvas.active_screen.get_untracked();
                     if edit::commit(
                         &canvas.project,
                         &canvas.undo,
                         &canvas.toasts,
                         clone!([container_id => target_id], move |proj| {
-                            if let Some(screen) = proj.screens.get_mut(idx)
-                                && let Some(target) = screen.root.find_node_mut(&target_id)
+                            let root = if let Some(ref cid) = comp_id {
+                                proj.component_by_id_mut(cid).map(|c| &mut c.root)
+                            } else {
+                                proj.screens.get_mut(idx).map(|s| &mut s.root)
+                            };
+                            if let Some(root) = root
+                                && let Some(target) = root.find_node_mut(&target_id)
                             {
                                 target.children.push(new_node);
                             }
@@ -508,14 +576,20 @@ impl CanvasState {
                         color: None,
                     });
                     let new_id = new_node.id.0.clone();
+                    let comp_id = canvas.active_component.get_untracked();
                     let idx = canvas.active_screen.get_untracked();
                     if edit::commit(
                         &canvas.project,
                         &canvas.undo,
                         &canvas.toasts,
                         clone!([container_id => target_id], move |proj| {
-                            if let Some(screen) = proj.screens.get_mut(idx)
-                                && let Some(target) = screen.root.find_node_mut(&target_id)
+                            let root = if let Some(ref cid) = comp_id {
+                                proj.component_by_id_mut(cid).map(|c| &mut c.root)
+                            } else {
+                                proj.screens.get_mut(idx).map(|s| &mut s.root)
+                            };
+                            if let Some(root) = root
+                                && let Some(target) = root.find_node_mut(&target_id)
                             {
                                 target.children.push(new_node);
                             }
@@ -536,6 +610,7 @@ impl CanvasState {
                         .next()
                         .unwrap_or("Image")
                         .to_string();
+                    let comp_id = canvas.active_component.get_untracked();
                     let idx = canvas.active_screen.get_untracked();
                     let max_extent = canvas
                         .project
@@ -583,8 +658,13 @@ impl CanvasState {
                         &canvas.undo,
                         &canvas.toasts,
                         clone!([container_id => target_id], move |proj| {
-                            if let Some(screen) = proj.screens.get_mut(idx)
-                                && let Some(target) = screen.root.find_node_mut(&target_id)
+                            let root = if let Some(ref cid) = comp_id {
+                                proj.component_by_id_mut(cid).map(|c| &mut c.root)
+                            } else {
+                                proj.screens.get_mut(idx).map(|s| &mut s.root)
+                            };
+                            if let Some(root) = root
+                                && let Some(target) = root.find_node_mut(&target_id)
                             {
                                 target.children.push(new_node);
                             }
@@ -614,14 +694,20 @@ impl CanvasState {
                 let Some(payload) = data.get::<crate::assets::IconDragPayload>() else {
                     return EventResult::Propagate;
                 };
+                let comp_id = canvas.active_component.get_untracked();
                 let idx = canvas.active_screen.get_untracked();
                 let assigned = edit::commit(
                     &canvas.project,
                     &canvas.undo,
                     &canvas.toasts,
                     clone!([payload.icon_name => icon_name, id => tid], move |proj| {
-                        if let Some(screen) = proj.screens.get_mut(idx)
-                            && let Some(node) = screen.root.find_node_mut(&tid)
+                        let root = if let Some(ref cid) = comp_id {
+                            proj.component_by_id_mut(cid).map(|c| &mut c.root)
+                        } else {
+                            proj.screens.get_mut(idx).map(|s| &mut s.root)
+                        };
+                        if let Some(root) = root
+                            && let Some(node) = root.find_node_mut(&tid)
                         {
                             crate::assets::assign_icon_to_widget(&mut node.widget, &icon_name);
                         }
@@ -654,14 +740,20 @@ impl CanvasState {
                 let Some(payload) = data.get::<crate::assets::ImageDragPayload>() else {
                     return EventResult::Propagate;
                 };
+                let comp_id = canvas.active_component.get_untracked();
                 let idx = canvas.active_screen.get_untracked();
                 let updated = edit::commit(
                     &canvas.project,
                     &canvas.undo,
                     &canvas.toasts,
                     clone!([payload.source => new_source, id => tid], move |proj| {
-                        if let Some(screen) = proj.screens.get_mut(idx)
-                            && let Some(node) = screen.root.find_node_mut(&tid)
+                        let root = if let Some(ref cid) = comp_id {
+                            proj.component_by_id_mut(cid).map(|c| &mut c.root)
+                        } else {
+                            proj.screens.get_mut(idx).map(|s| &mut s.root)
+                        };
+                        if let Some(root) = root
+                            && let Some(node) = root.find_node_mut(&tid)
                             && let Widget::Image { source, .. } = &mut node.widget
                         {
                             *source = new_source;
@@ -711,6 +803,8 @@ pub(super) struct RenderContext<'a> {
     pub(super) tokens: &'a crate::tokens::ResolvedTokens,
     pub(super) theme_transition: lumina::Transition,
     pub(super) materials: &'a BTreeMap<String, MaterialDef>,
+    pub(super) components: &'a [ComponentDef],
+    pub(super) component_props: Option<&'a BTreeMap<String, ComponentPropValue>>,
     pub(super) keyboard_shortcuts: &'a [KeyboardShortcut],
     pub(super) active_route_name: Option<&'a str>,
     pub(super) elevated_overlay_root: bool,
@@ -780,6 +874,8 @@ pub(super) fn render_screen_with_theme_at_class(
         tokens: &resolved_tokens,
         theme_transition: lumina::Transition::INSTANT,
         materials: &project.materials,
+        components: &project.components,
+        component_props: None,
         keyboard_shortcuts: &project.keyboard_shortcuts,
         active_route_name: screen.map(|s| s.name.as_str()),
         elevated_overlay_root: false,
@@ -876,16 +972,60 @@ pub(super) fn build_node_widget(
         None
     };
 
+    // Resolve component prop bindings when rendering inside a component master or instance.
+    let (prop_visible, prop_widget, prop_style) = match ctx.component_props {
+        Some(props) => apply_prop_bindings(node, props),
+        None => (true, None, None),
+    };
+    if !prop_visible {
+        return hidden_node_view();
+    }
+
     let resp_widget = node.effective_widget(ctx.size_class);
     let bound_widget = repeater_ctx.and_then(|rctx| {
         crate::description::resolve_bound_widget(node, rctx.item_var, rctx.sample, rctx.copy_index)
     });
-    let eff_widget: &Widget = bound_widget.as_ref().unwrap_or(resp_widget.as_ref());
-    let mut eff_style = node.effective_style(ctx.size_class);
+    let eff_widget: &Widget = prop_widget
+        .as_ref()
+        .or(bound_widget.as_ref())
+        .unwrap_or(resp_widget.as_ref());
+    let mut eff_style = match prop_style {
+        Some(s) => std::borrow::Cow::Owned(s),
+        None => node.effective_style(ctx.size_class),
+    };
     if (ctx.font_scale - 1.0).abs() > 0.001
         && let Some(sz) = eff_style.font_size
     {
         eff_style.to_mut().font_size = Some(sz * ctx.font_scale);
+    }
+
+    // Live rendering of reusable ComponentInstance nodes on canvas / preview subtrees.
+    if let Widget::ComponentInstance { component_id, .. } = eff_widget
+        && let Some(def) = ctx.components.iter().find(|c| &c.id == component_id)
+    {
+        let rctx_tuple = repeater_ctx.map(|r| (r.item_var, r.sample, r.copy_index));
+        let resolved_props = resolve_instance_props(def, node, ctx.component_props, rctx_tuple);
+        let mut slot_views = Some(child_views);
+        let mut visited = vec![component_id.clone()];
+        let rendered = render_component_master_node(
+            &def.root,
+            &resolved_props,
+            &mut slot_views,
+            ctx,
+            &mut visited,
+            0,
+        );
+        let resolved_mat = eff_style
+            .material
+            .as_ref()
+            .and_then(|r| r.resolve(ctx.materials, ctx.scheme));
+        return super::widgets::apply_node_style(
+            rendered,
+            &eff_style,
+            resolved_mat,
+            true,
+            ctx.tokens,
+        );
     }
 
     let inline_shortcut = if node.show_shortcut_hint {
@@ -989,5 +1129,141 @@ pub(super) fn append_repeater_previews(
         if dur.as_micros() > 5 {
             lumina_ui::record_build_phase("canvas:repeater_expand", dur);
         }
+    }
+}
+
+/// Recursively renders a [`ComponentDef`] master subtree inside a canvas [`Widget::ComponentInstance`],
+/// resolving `props.*` bindings, splicing live `slot_views` into any [`Widget::ComponentSlot`],
+/// and guarding against cyclic or overly deep component nesting.
+fn render_component_master_node(
+    node: &WidgetNode,
+    props: &BTreeMap<String, ComponentPropValue>,
+    slot_views: &mut Option<Vec<View>>,
+    ctx: &RenderContext<'_>,
+    visited: &mut Vec<crate::description::ComponentId>,
+    depth: usize,
+) -> View {
+    if depth >= MAX_COMPONENT_NESTING_DEPTH || node.is_hidden_at(ctx.size_class) {
+        return hidden_node_view();
+    }
+
+    let (prop_visible, prop_widget, prop_style) = apply_prop_bindings(node, props);
+    if !prop_visible {
+        return hidden_node_view();
+    }
+
+    let resp_widget = node.effective_widget(ctx.size_class);
+    let eff_widget: &Widget = prop_widget.as_ref().unwrap_or(resp_widget.as_ref());
+    let eff_style = match prop_style {
+        Some(s) => std::borrow::Cow::Owned(s),
+        None => node.effective_style(ctx.size_class),
+    };
+
+    // Nested component instance inside a component master.
+    if let Widget::ComponentInstance { component_id, .. } = eff_widget {
+        if visited.iter().any(|id| id == component_id) {
+            return crate::widget_render::render_missing_component_placeholder(ctx.theme, "cycle");
+        }
+        let Some(def) = ctx.components.iter().find(|c| &c.id == component_id) else {
+            return crate::widget_render::render_missing_component_placeholder(
+                ctx.theme,
+                &component_id.0,
+            );
+        };
+        let nested_props = resolve_instance_props(def, node, Some(props), None);
+        let mut nested_slot_views: Vec<View> = Vec::with_capacity(node.children.len());
+        for child in &node.children {
+            if matches!(child.widget, Widget::ComponentSlot) {
+                if let Some(sv) = slot_views.take() {
+                    nested_slot_views.extend(sv);
+                }
+            } else {
+                nested_slot_views.push(render_component_master_node(
+                    child,
+                    props,
+                    slot_views,
+                    ctx,
+                    visited,
+                    depth + 1,
+                ));
+            }
+        }
+        let mut nested_slot_holder = Some(nested_slot_views);
+        visited.push(component_id.clone());
+        let inner = render_component_master_node(
+            &def.root,
+            &nested_props,
+            &mut nested_slot_holder,
+            ctx,
+            visited,
+            depth + 1,
+        );
+        visited.pop();
+        let resolved_mat = eff_style
+            .material
+            .as_ref()
+            .and_then(|r| r.resolve(ctx.materials, ctx.scheme));
+        let styled =
+            super::widgets::apply_node_style(inner, &eff_style, resolved_mat, true, ctx.tokens);
+        let wrapper_style = wrapper_layout_style(eff_widget, &eff_style, false, ctx.tokens);
+        return View::new().style(wrapper_style).child(styled);
+    }
+
+    // If the master root itself is a ComponentSlot, render slot children in a VStack.
+    if matches!(eff_widget, Widget::ComponentSlot) {
+        let kids = slot_views.take().unwrap_or_default();
+        if kids.is_empty() {
+            return crate::widget_render::render_component_slot_placeholder(ctx.theme);
+        }
+        return lumina_ui::layout::vstack(kids)
+            .gap(lumina_ui::theme::Space::Xs)
+            .build();
+    }
+
+    let mut rendered_children: Vec<View> = Vec::with_capacity(node.children.len());
+    for child in &node.children {
+        if matches!(child.widget, Widget::ComponentSlot) {
+            let kids = slot_views.take().unwrap_or_default();
+            if kids.is_empty() {
+                rendered_children.push(crate::widget_render::render_component_slot_placeholder(
+                    ctx.theme,
+                ));
+            } else {
+                rendered_children.extend(kids);
+            }
+        } else {
+            rendered_children.push(render_component_master_node(
+                child,
+                props,
+                slot_views,
+                ctx,
+                visited,
+                depth + 1,
+            ));
+        }
+    }
+
+    let inner_ctx = RenderContext {
+        component_props: Some(props),
+        ..*ctx
+    };
+
+    let widget_view = render_widget_with_validation(
+        eff_widget,
+        &eff_style,
+        rendered_children,
+        &inner_ctx,
+        None,
+        None,
+        false,
+        false,
+        None,
+    );
+
+    if depth == 0 {
+        widget_view
+    } else {
+        let wrapper_style = wrapper_layout_style(eff_widget, &eff_style, false, ctx.tokens);
+        View::new().style(wrapper_style).child(widget_view)
     }
 }

@@ -11,7 +11,10 @@ use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{self, ButtonVariant as UiButtonVariant, button, text_input};
 use lumina_ui::{Radius, Tooltip};
 
-use crate::description::{BadgeVariant, ButtonVariant, ImageFit, RepeaterBinding, Widget};
+use crate::description::{
+    BadgeVariant, ButtonVariant, ComponentDef, ComponentPropDef, ImageFit, RepeaterBinding, Widget,
+    format_prop_binding, parse_prop_binding, sanitize_component_ident,
+};
 use crate::validation::{
     FONT_SIZE, NON_NEGATIVE, NUMBER, PRECISION, TABLE_ROWS, TEXT_AREA_ROWS, UNIT,
 };
@@ -28,16 +31,18 @@ use super::helpers::{
 // Property Editors per Widget Type
 // =============================================================================
 
-/// Enclosing repeater context and current node's bound properties (§1.13).
+/// Enclosing repeater or component master context and current node's bound properties.
 pub(super) struct BindingCtx<'a> {
     pub(super) repeater: Option<&'a RepeaterBinding>,
+    pub(super) component: Option<&'a ComponentDef>,
     pub(super) bindings: &'a BTreeMap<String, String>,
 }
 
-/// Wraps a property editor with a chain-link bind toggle when the node lives
-/// inside a repeater template (or already has a binding on `prop_key`).
+/// Wraps a property editor with a bind / expose-as-prop toggle when the node lives
+/// inside a repeater template or a reusable [`ComponentDef`] master (or already
+/// has a binding on `prop_key`).
 ///
-/// Outside repeaters (and with no binding), returns `static_editor()` untouched.
+/// Outside repeaters and components (with no binding), returns `static_editor()` untouched.
 fn bindable_prop(
     ctx: NodeEditorCtx<'_>,
     prop_key: &str,
@@ -46,7 +51,7 @@ fn bindable_prop(
     static_editor: impl FnOnce() -> View,
 ) -> View {
     let bound_expr = bctx.bindings.get(prop_key);
-    if bctx.repeater.is_none() && bound_expr.is_none() {
+    if bctx.repeater.is_none() && bctx.component.is_none() && bound_expr.is_none() {
         return static_editor();
     }
     let tc = ctx.theme.colors();
@@ -59,35 +64,49 @@ fn bindable_prop(
     let handle = ctx.handle();
     let key = prop_key.to_string();
     if let Some(expr) = bound_expr {
+        let is_prop_bind = parse_prop_binding(expr).is_some();
+        let bind_accent = if is_prop_bind {
+            crate::widget_render::COMPONENT_ACCENT
+        } else {
+            tc.primary
+        };
         let state = ctx.text_state(&format!("__bind_{prop_key}__"), expr);
-        let (bound_bg, bound_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.12);
-        let unbind_btn = lumina_ui::overlay::Tooltip::new(
-            "Bound to repeater item data \u{2014} click to unbind and edit a static value",
-        )
-        .trigger(
-            button("\u{1F517} Bound")
-                .variant(UiButtonVariant::Ghost)
-                .theme(ctx.theme)
-                .build()
-                .with_style(move |s| {
-                    s.background(bound_bg)
-                        .border(1.0, bound_fg)
-                        .corner_radius(Radius::Px(4.0))
-                        .flex_shrink(0.0)
-                })
-                .on_click(clone!([handle, key], move || {
-                    handle.update_node(clone!([key], move |node| {
-                        node.bindings.remove(&key);
-                    }));
-                })),
-        )
-        .build()
-        .no_shrink();
+        let (bound_bg, bound_fg) = crate::theme::accent_pill(bind_accent, tc.surface, 0.12);
+        let tip = if is_prop_bind {
+            "Bound to component prop \u{2014} click to unbind and edit a static value"
+        } else {
+            "Bound to repeater item data \u{2014} click to unbind and edit a static value"
+        };
+        let badge_text = if is_prop_bind {
+            "\u{25C7} Prop"
+        } else {
+            "\u{1F517} Bound"
+        };
+        let unbind_btn = lumina_ui::overlay::Tooltip::new(tip)
+            .trigger(
+                button(badge_text)
+                    .variant(UiButtonVariant::Ghost)
+                    .theme(ctx.theme)
+                    .build()
+                    .with_style(move |s| {
+                        s.background(bound_bg)
+                            .border(1.0, bound_fg)
+                            .corner_radius(Radius::Px(4.0))
+                            .flex_shrink(0.0)
+                    })
+                    .on_click(clone!([handle, key], move || {
+                        handle.update_node(clone!([key], move |node| {
+                            node.bindings.remove(&key);
+                        }));
+                    })),
+            )
+            .build()
+            .no_shrink();
 
         let header = hstack(vec![
             label(label_text)
                 .body()
-                .color(crate::theme::accent_ink(tc.primary, tc.surface))
+                .color(crate::theme::accent_ink(bind_accent, tc.surface))
                 .weight(FontWeight::SemiBold)
                 .build(),
             spacer().into(),
@@ -97,8 +116,13 @@ fn bindable_prop(
         .build()
         .fill_width();
 
+        let placeholder = if bctx.component.is_some() && bctx.repeater.is_none() {
+            format!("props.{prop_key}")
+        } else {
+            format!("{item_var}.{prop_key}")
+        };
         let path_input = text_input(&state)
-            .placeholder(format!("{item_var}.{prop_key}"))
+            .placeholder(placeholder)
             .on_change(clone!([handle, key], move |new_text: &str| {
                 let val = new_text.to_string();
                 handle.update_node(clone!([key], move |node| {
@@ -108,6 +132,43 @@ fn bindable_prop(
             .build();
 
         let mut col = vec![header, path_input];
+
+        // Quick-pick chips for existing component props
+        if let Some(comp) = bctx.component
+            && !comp.props.is_empty()
+        {
+            let chips: Vec<View> = comp
+                .props
+                .iter()
+                .take(6)
+                .map(|p| {
+                    let target_expr = format_prop_binding(&p.name);
+                    View::new()
+                        .style(
+                            Style::new()
+                                .padding_vh(Space::Px(2.0), Space::Px(6.0))
+                                .background(tc.surface)
+                                .border(1.0, tc.border)
+                                .corner_radius(Radius::Px(4.0))
+                                .cursor(CursorStyle::Pointer),
+                        )
+                        .role(Role::Button)
+                        .label(format!("Bind to {target_expr}"))
+                        .child(label(&p.name).caption().build())
+                        .on_click(clone!([handle, key], move || {
+                            handle.update_node(clone!([key, target_expr], move |node| {
+                                node.bindings.insert(key, target_expr);
+                            }));
+                        }))
+                })
+                .collect();
+            col.push(
+                hstack(chips)
+                    .gap(Space::Xs)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0).overflow(Overflow::Hidden)),
+            );
+        }
 
         if let Some(rep) = bctx.repeater {
             let fields = rep.sample_field_names();
@@ -145,31 +206,93 @@ fn bindable_prop(
             }
         }
 
-        return vstack(col).gap(Space::Xs).build().with_style(|s| {
+        return vstack(col).gap(Space::Xs).build().with_style(move |s| {
             s.width_percent(100.0)
                 .padding(Space::Xs)
-                .background(tc.primary.with_alpha(0.12))
-                .border(1.0, tc.primary)
+                .background(bind_accent.with_alpha(0.12))
+                .border(1.0, bind_accent)
                 .corner_radius(Radius::Px(6.0))
         });
     }
 
-    let default_expr = format!("{item_var}.{prop_key}");
-    let bind_btn = button("\u{1F517}")
-        .variant(UiButtonVariant::Ghost)
-        .theme(ctx.theme)
-        .build()
-        .no_shrink()
-        .on_click(move || {
-            handle.update_node(clone!([key, default_expr => expr], move |node| {
-                node.bindings.insert(key, expr);
-            }));
-        });
-    let bind_tip = Tooltip::new(format!("Bind {label_text} to {item_var} field"))
-        .trigger(bind_btn)
-        .build();
+    let mut trailing: Vec<View> = Vec::new();
 
-    hstack(vec![static_editor().flex_fill(), bind_tip])
+    // One-click "Expose as Prop" when editing inside a ComponentDef master.
+    if let Some(comp) = bctx.component {
+        let comp_id = comp.id.clone();
+        let nid = ctx.node_id.to_string();
+        let doc = ctx.doc.clone();
+        let prop_key_owned = key.clone();
+        let expose_btn = button("\u{25C7}")
+            .variant(UiButtonVariant::Ghost)
+            .theme(ctx.theme)
+            .build()
+            .no_shrink()
+            .on_click(move || {
+                let cid = comp_id.clone();
+                let nid = nid.clone();
+                let pkey = prop_key_owned.clone();
+                doc.update_project(move |proj| {
+                    let Some(comp) = proj.component_by_id_mut(&cid) else {
+                        return;
+                    };
+                    let Some(node) = comp.root.find_node(&nid) else {
+                        return;
+                    };
+                    let kind = super::components::infer_prop_kind_for_widget_field(node, &pkey);
+                    let raw_base = match node.name.as_deref().map(str::trim) {
+                        Some(n) if !n.is_empty() => n.to_string(),
+                        _ => pkey.clone(),
+                    };
+                    let base = sanitize_component_ident(&raw_base, &pkey);
+                    let mut prop_name = base.clone();
+                    let mut n = 2_usize;
+                    while comp.props.iter().any(|p| p.name == prop_name) {
+                        prop_name = format!("{base}_{n}");
+                        n += 1;
+                    }
+                    comp.props.push(ComponentPropDef {
+                        name: prop_name.clone(),
+                        kind,
+                    });
+                    if let Some(node_mut) = comp.root.find_node_mut(&nid) {
+                        node_mut
+                            .bindings
+                            .insert(pkey, format_prop_binding(&prop_name));
+                    }
+                });
+            });
+        trailing.push(
+            Tooltip::new(format!("Expose {label_text} as a component prop"))
+                .trigger(expose_btn)
+                .build()
+                .no_shrink(),
+        );
+    }
+
+    if bctx.repeater.is_some() {
+        let default_expr = format!("{item_var}.{prop_key}");
+        let bind_btn = button("\u{1F517}")
+            .variant(UiButtonVariant::Ghost)
+            .theme(ctx.theme)
+            .build()
+            .no_shrink()
+            .on_click(move || {
+                handle.update_node(clone!([key, default_expr => expr], move |node| {
+                    node.bindings.insert(key, expr);
+                }));
+            });
+        trailing.push(
+            Tooltip::new(format!("Bind {label_text} to {item_var} field"))
+                .trigger(bind_btn)
+                .build()
+                .no_shrink(),
+        );
+    }
+
+    let mut row = vec![static_editor().flex_fill()];
+    row.extend(trailing);
+    hstack(row)
         .align(LuminaAlignItems::Start)
         .gap(Space::Xs)
         .build()
@@ -222,6 +345,16 @@ pub(super) fn build_property_editors(
                     .build(),
             ]
         }
+        Widget::ComponentSlot => {
+            vec![
+                label("Child content slot inside a reusable Component. Children dropped onto an instance of this component mount here.")
+                    .typography(theme.text_style(TextTier::Caption))
+                    .color(theme.colors().text_secondary)
+                    .wrap()
+                    .build(),
+            ]
+        }
+        Widget::ComponentInstance { .. } => Vec::new(),
         Widget::Divider {
             vertical,
             thickness,

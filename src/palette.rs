@@ -22,7 +22,9 @@ use lumina_ui::widgets::{
 use lumina_ui::{Radius, ScrollController};
 
 use crate::canvas::PaletteDragPayload;
-use crate::description::{Dimension, NodeStyle, Project, RepeaterBinding, Widget, WidgetNode};
+use crate::description::{
+    ComponentDef, ComponentId, Dimension, NodeStyle, Project, RepeaterBinding, Widget, WidgetNode,
+};
 use crate::edit;
 use crate::icons::TreeIcons;
 use crate::undo::UndoStack;
@@ -68,6 +70,10 @@ const CATEGORIES: &[WidgetCategory] = &[
             WidgetEntry {
                 name: "RouteOutlet",
                 description: "Content slot inside a Shell screen where routed pages mount",
+            },
+            WidgetEntry {
+                name: "ComponentSlot",
+                description: "Content slot inside a reusable Component where instance children mount",
             },
         ],
     },
@@ -336,6 +342,7 @@ fn custom_drag_payload(
 pub struct PaletteState {
     project: Signal<Project>,
     active_screen: Signal<usize>,
+    active_component: Signal<Option<ComponentId>>,
     selection: Signal<HashSet<String>>,
     undo: Rc<RefCell<UndoStack>>,
     toasts: ToastHost,
@@ -357,10 +364,12 @@ impl PaletteState {
         toasts: ToastHost,
     ) -> Self {
         let mut all_expanded: HashSet<&'static str> = CATEGORIES.iter().map(|c| c.name).collect();
+        all_expanded.insert("Components");
         all_expanded.insert("Custom");
         Self {
             project,
             active_screen,
+            active_component: Signal::new(None),
             selection,
             undo,
             toasts,
@@ -372,6 +381,12 @@ impl PaletteState {
             )),
             custom_widgets_revision: Signal::new(0),
         }
+    }
+
+    /// Connects the palette to the workspace's shared active-component signal.
+    pub fn with_active_component(mut self, active_component: Signal<Option<ComponentId>>) -> Self {
+        self.active_component = active_component;
+        self
     }
 
     /// Connects the palette to the workspace's shared custom widget registry (§1.12).
@@ -399,22 +414,33 @@ impl PaletteState {
         let filter = search_text.trim().to_lowercase();
         let is_searching = !filter.is_empty();
 
-        // Compute the first matching widget (built-in, Slot, or custom manifest)
+        // Compute the first matching widget (reusable component, built-in, Slot, or custom manifest)
         // so Enter in search inserts it directly.
+        let project_components: Vec<ComponentDef> = self.project.get().components;
         enum TopPaletteMatch {
+            Component(ComponentId),
             Builtin(&'static str),
             CustomSlot,
             CustomManifest(crate::custom_widgets::CustomWidgetManifest),
         }
         let top_match: Option<TopPaletteMatch> = if is_searching {
-            CATEGORIES
+            project_components
                 .iter()
-                .flat_map(|c| c.widgets.iter())
-                .find(|w| {
-                    w.name.to_lowercase().contains(&filter)
-                        || w.description.to_lowercase().contains(&filter)
+                .find(|c| {
+                    c.name.to_lowercase().contains(&filter)
+                        || c.description.to_lowercase().contains(&filter)
                 })
-                .map(|w| TopPaletteMatch::Builtin(w.name))
+                .map(|c| TopPaletteMatch::Component(c.id.clone()))
+                .or_else(|| {
+                    CATEGORIES
+                        .iter()
+                        .flat_map(|c| c.widgets.iter())
+                        .find(|w| {
+                            w.name.to_lowercase().contains(&filter)
+                                || w.description.to_lowercase().contains(&filter)
+                        })
+                        .map(|w| TopPaletteMatch::Builtin(w.name))
+                })
                 .or_else(|| {
                     if "slot".contains(&filter) || "custom".contains(&filter) {
                         Some(TopPaletteMatch::CustomSlot)
@@ -439,10 +465,27 @@ impl PaletteState {
             .placeholder("Search widgets\u{2026}")
             .on_submit(clone!([self => pal], move |_| {
                 match &top_match {
+                    Some(TopPaletteMatch::Component(cid)) => {
+                        let node = WidgetNode::new(Widget::ComponentInstance {
+                            component_id: cid.clone(),
+                            overrides: std::collections::BTreeMap::new(),
+                        });
+                        insert_palette_node(
+                            &pal.project,
+                            &pal.active_screen,
+                            &pal.active_component,
+                            &pal.selection,
+                            &pal.undo,
+                            &pal.toasts,
+                            node,
+                        );
+                        pal.search.set("");
+                    }
                     Some(TopPaletteMatch::Builtin(name)) => {
                         add_widget_to_project(
                             &pal.project,
                             &pal.active_screen,
+                            &pal.active_component,
                             &pal.selection,
                             &pal.undo,
                             &pal.toasts,
@@ -455,6 +498,7 @@ impl PaletteState {
                         insert_palette_node(
                             &pal.project,
                             &pal.active_screen,
+                            &pal.active_component,
                             &pal.selection,
                             &pal.undo,
                             &pal.toasts,
@@ -467,6 +511,7 @@ impl PaletteState {
                         insert_palette_node(
                             &pal.project,
                             &pal.active_screen,
+                            &pal.active_component,
                             &pal.selection,
                             &pal.undo,
                             &pal.toasts,
@@ -527,6 +572,46 @@ impl PaletteState {
         let _ = self.custom_widgets_revision.get();
 
         let mut items: Vec<View> = Vec::new();
+
+        // Reusable Components category at top whenever the project defines any.
+        if !project_components.is_empty() {
+            let matching_comps: Vec<&ComponentDef> = project_components
+                .iter()
+                .filter(|c| {
+                    filter.is_empty()
+                        || c.name.to_lowercase().contains(&filter)
+                        || c.description.to_lowercase().contains(&filter)
+                })
+                .collect();
+            if !matching_comps.is_empty() {
+                let is_expanded = is_searching || expanded.contains("Components");
+                let rows: Vec<View> = matching_comps
+                    .into_iter()
+                    .map(|comp| {
+                        self.build_component_palette_item(comp, body, tc.text, tc.hover_overlay)
+                    })
+                    .collect();
+                let body_view = vstack(rows).gap(Space::Px(2.0)).build();
+                items.push(
+                    disclosure_group_controlled(
+                        "Components",
+                        is_expanded,
+                        clone!([self.expanded => expanded_sig], move || {
+                            expanded_sig.update(|set| {
+                                if set.contains("Components") {
+                                    set.remove("Components");
+                                } else {
+                                    set.insert("Components");
+                                }
+                            });
+                        }),
+                        move || body_view,
+                    )
+                    .theme(&*theme)
+                    .build(),
+                );
+            }
+        }
 
         for category in CATEGORIES {
             let matching: Vec<&WidgetEntry> = category
@@ -720,6 +805,7 @@ impl PaletteState {
                 add_widget_to_project(
                     &pal.project,
                     &pal.active_screen,
+                    &pal.active_component,
                     &pal.selection,
                     &pal.undo,
                     &pal.toasts,
@@ -790,6 +876,7 @@ impl PaletteState {
                 insert_palette_node(
                     &pal.project,
                     &pal.active_screen,
+                    &pal.active_component,
                     &pal.selection,
                     &pal.undo,
                     &pal.toasts,
@@ -806,33 +893,135 @@ impl PaletteState {
         let drag_data = DragData::new(custom_drag_payload(manifest));
         draggable(with_tooltip, drag_data).build().fill_width()
     }
+
+    /// Builds a draggable/clickable row for a project-level reusable [`ComponentDef`].
+    fn build_component_palette_item(
+        &self,
+        comp: &ComponentDef,
+        style: TextMetrics,
+        text_color: lumina::Color,
+        hover_bg: lumina::Color,
+    ) -> View {
+        let comp_id = comp.id.clone();
+        let display_name = comp.name.clone();
+        let tooltip = if comp.description.trim().is_empty() {
+            format!(
+                "Reusable component \u{201C}{}\u{201D} ({} prop{})",
+                comp.name,
+                comp.props.len(),
+                if comp.props.len() == 1 { "" } else { "s" }
+            )
+        } else {
+            comp.description.clone()
+        };
+
+        let row_children = vec![
+            icon(crate::icons::COMPONENT_ICON)
+                .size(14.0)
+                .color(crate::widget_render::COMPONENT_ACCENT)
+                .build()
+                .with_style(|s| s.flex_shrink(0.0).pointer_events(false)),
+            label(&display_name)
+                .typography(style)
+                .color(text_color)
+                .truncate()
+                .build()
+                .flex_fill(),
+        ];
+
+        let item_row = View::new()
+            .style(
+                Style::new()
+                    .row()
+                    .align(AlignItems::Center)
+                    .gap(Space::Sm)
+                    .padding_edges(Space::Px(4.0), Space::Sm, Space::Px(4.0), Space::Px(12.0))
+                    .corner_radius(Radius::Sm)
+                    .width_fill()
+                    .cursor(CursorStyle::Pointer),
+            )
+            .hover_style(StyleOverride::new().background(hover_bg))
+            .children(row_children)
+            .role(Role::ListItem)
+            .label(&display_name)
+            .on_click(clone!([self => pal, comp_id], move || {
+                let node = WidgetNode::new(Widget::ComponentInstance {
+                    component_id: comp_id.clone(),
+                    overrides: std::collections::BTreeMap::new(),
+                });
+                insert_palette_node(
+                    &pal.project,
+                    &pal.active_screen,
+                    &pal.active_component,
+                    &pal.selection,
+                    &pal.undo,
+                    &pal.toasts,
+                    node,
+                );
+            }));
+
+        let with_tooltip = Tooltip::new(tooltip)
+            .trigger(item_row)
+            .delay_group("palette")
+            .build()
+            .fill_width();
+
+        let drag_data = DragData::new(PaletteDragPayload {
+            widget: Widget::ComponentInstance {
+                component_id: comp.id.clone(),
+                overrides: std::collections::BTreeMap::new(),
+            },
+            name: None,
+            repeater: None,
+        });
+        draggable(with_tooltip, drag_data).build().fill_width()
+    }
 }
 
-/// Inserts an already-constructed `WidgetNode` into the active screen using
-/// the same container-targeting rules as built-in palette items.
+/// Inserts an already-constructed `WidgetNode` into the active screen or component
+/// using the same container-targeting rules as built-in palette items.
 fn insert_palette_node(
     project: &Signal<Project>,
     active_screen: &Signal<usize>,
+    active_component: &Signal<Option<ComponentId>>,
     sel: &Signal<HashSet<String>>,
     undo: &Rc<RefCell<UndoStack>>,
     toasts: &ToastHost,
     node: WidgetNode,
 ) {
     let sel_ids = sel.get_untracked();
+    let comp_id = active_component.get_untracked();
     let idx = active_screen.get_untracked();
     let new_id = node.id.0.clone();
 
     let ok = edit::commit(project, undo, toasts, |proj| {
-        let Some(screen) = proj.screens.get_mut(idx) else {
+        let accepts_selected = if sel_ids.len() == 1
+            && let Some(id) = sel_ids.iter().next()
+        {
+            let root_ref = if let Some(ref cid) = comp_id {
+                proj.component_by_id(cid).map(|c| &c.root)
+            } else {
+                proj.screens.get(idx).map(|s| &s.root)
+            };
+            root_ref
+                .and_then(|r| r.find_node(id))
+                .is_some_and(|n| proj.node_accepts_children(n))
+        } else {
+            false
+        };
+
+        let root = if let Some(ref cid) = comp_id {
+            proj.component_by_id_mut(cid).map(|c| &mut c.root)
+        } else {
+            proj.screens.get_mut(idx).map(|s| &mut s.root)
+        };
+        let Some(root) = root else {
             return;
         };
-        let root = &mut screen.root;
         if sel_ids.len() == 1
             && let Some(id) = sel_ids.iter().next()
         {
-            if let Some(parent) = root.find_node_mut(id)
-                && parent.widget.is_container()
-            {
+            if accepts_selected && let Some(parent) = root.find_node_mut(id) {
                 parent.children.push(node.clone());
                 return;
             }
@@ -863,14 +1052,15 @@ fn insert_palette_node(
 // Add Widget
 // =============================================================================
 
-/// Adds a new widget to the project's active screen.
+/// Adds a new widget to the project's active screen or active component.
 ///
-/// When exactly one selected node is a container, inserts into it.
-/// Otherwise (no selection, multi-selection, or no containers) inserts at root.
+/// When exactly one selected node accepts children, inserts into it.
+/// Otherwise (no selection, multi-selection, or leaf selection) inserts at root.
 /// Selects the newly added widget so the user sees where it landed.
 fn add_widget_to_project(
     project: &Signal<Project>,
     active_screen: &Signal<usize>,
+    active_component: &Signal<Option<ComponentId>>,
     sel: &Signal<HashSet<String>>,
     undo: &Rc<RefCell<UndoStack>>,
     toasts: &ToastHost,
@@ -878,29 +1068,47 @@ fn add_widget_to_project(
 ) {
     let type_name = type_name.to_string();
     let sel_ids = sel.get_untracked();
+    let comp_id = active_component.get_untracked();
     let idx = active_screen.get_untracked();
 
     let new_id: std::cell::Cell<Option<String>> = std::cell::Cell::new(None);
 
     edit::commit(project, undo, toasts, |proj| {
-        let Some(screen) = proj.screens.get_mut(idx) else {
+        let accepts_selected = if sel_ids.len() == 1
+            && let Some(id) = sel_ids.iter().next()
+        {
+            let root_ref = if let Some(ref cid) = comp_id {
+                proj.component_by_id(cid).map(|c| &c.root)
+            } else {
+                proj.screens.get(idx).map(|s| &s.root)
+            };
+            root_ref
+                .and_then(|r| r.find_node(id))
+                .is_some_and(|n| proj.node_accepts_children(n))
+        } else {
+            false
+        };
+
+        let root = if let Some(ref cid) = comp_id {
+            proj.component_by_id_mut(cid).map(|c| &mut c.root)
+        } else {
+            proj.screens.get_mut(idx).map(|s| &mut s.root)
+        };
+        let Some(root) = root else {
             return;
         };
-        let root = &mut screen.root;
         let Some(node) = build_palette_node(&type_name) else {
             return;
         };
         new_id.set(Some(node.id.0.clone()));
 
-        // Insert into the sole selected container, if unambiguous
+        // Insert into the sole selected container or slotted component instance, if unambiguous
         if sel_ids.len() == 1 {
             let Some(id) = sel_ids.iter().next() else {
                 root.children.push(node);
                 return;
             };
-            if let Some(parent) = root.find_node_mut(id)
-                && parent.widget.is_container()
-            {
+            if accepts_selected && let Some(parent) = root.find_node_mut(id) {
                 parent.children.push(node);
                 return;
             }
@@ -1080,9 +1288,11 @@ mod tests {
         let undo = Rc::new(RefCell::new(UndoStack::new()));
         let toasts = ToastHost::new();
 
+        let active_component = Signal::new(None);
         add_widget_to_project(
             &project,
             &active_screen,
+            &active_component,
             &selection,
             &undo,
             &toasts,
