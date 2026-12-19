@@ -1,10 +1,18 @@
-//! Live Connect (§5): inspect running Lumina applications over WebSocket.
+//! Live Connect (§5): inspect and live-edit running desktop or browser Lumina apps over WebSocket.
 //!
-//! Connects to a running Lumina app's `lumina-devtools` WebSocket server (e.g.
-//! `ws://localhost:9229`), streams `WidgetSnapshot` frames, renders a 3-pane
-//! inspection view (Live Tree | Live Layout Wireframe | Live Inspector), and
-//! syncs element highlights and selection bidirectionally (`Highlight`,
-//! `Select`, `ClearSelection` ↔ `SelectionChanged`).
+//! Supports two connection directions sharing the same JSON [`ProtocolMessage`] loop:
+//! - **Connect (`ConnectMode::Connect`):** dials out to a desktop Lumina app's
+//!   `lumina-devtools` WebSocket server (e.g. `ws://localhost:9229`).
+//! - **Listen (`ConnectMode::Listen`):** binds a local WebSocket listener (e.g.
+//!   `127.0.0.1:9229`) so browser-hosted (`wasm32`) Lumina apps built with
+//!   `--features devtools` can dial in via `WasmDevToolsClient`, staying bound
+//!   across browser page reloads to re-attach automatically.
+//!
+//! Once connected, streams `WidgetSnapshot` frames, renders a 3-pane inspection
+//! view (Live Tree | Live Layout Wireframe | Live Inspector), live-edits styles
+//! and leaf text (`RequestNodeStyle`, `SetProperty`, `ClearProperty`,
+//! `ClearAllProperties`), and syncs element highlights and F12 picking
+//! bidirectionally (`Highlight`, `Select`, `ClearSelection` ↔ `SelectionChanged`).
 
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};

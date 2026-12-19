@@ -22,7 +22,7 @@ Every `.lumina` project file feeds five specialized workspaces:
 - **Materials** — Author reusable optical surfaces (backdrop blur, vibrancy, refractive displacement, specular lighting, bevels, shadows) across 17 presets on a live GPU stage, bind them by name, or copy standalone Rust code.
 - **Distribute** — Run host preflight checks, compile release builds, and bundle native installers (`.app`/`.dmg`, `.deb`/AppImage/pacman, Portable `.exe`/NSIS) or Web/PWA packages via integrated [cargo-ship](https://github.com/lumina-rs/cargo-ship) (WiX `.msi` remains available via the `cargo-ship` CLI).
 
-Press `Cmd+P` (`Ctrl+P`) from any workspace for an artboard-framed **Live Preview** with working navigation transitions, overlays, validation, toast reactions, confirmation guards, and state cycling (`Alt+S`). On desktop, click **Connect** in the toolbar to attach **Live Connect** to any running `lumina-ui` app (`--features devtools`) over WebSocket for a 3-pane runtime widget tree, scaled layout wireframe map, live style/text editing with **Copy Rust**, and bidirectional `F12` element picking.
+Press `Cmd+P` (`Ctrl+P`) from any workspace for an artboard-framed **Live Preview** with working navigation transitions, overlays, validation, toast reactions, confirmation guards, and state cycling (`Alt+S`). On desktop, click **Connect** in the toolbar to attach **Live Connect** to any running desktop or browser (`wasm32`) `lumina-ui` app (`--features devtools`) over WebSocket — either dialing a desktop app (**Connect to App**) or binding a local listener for browser apps (**Listen for Browser**) — for a 3-pane runtime widget tree, scaled layout wireframe map, live style/text editing with **Copy Rust**, and bidirectional `F12` element picking.
 
 ## Documentation
 
@@ -67,7 +67,7 @@ The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose wi
 | `tokens` + `token_inspector` | Design token palette, custom tokens, and token bindings |
 | `materials` + `materials_view` | Optical material presets, live GPU stage (`WorkspaceMode::Materials`), and Copy Rust |
 | `ship` | Integrated `cargo-ship` packaging workspace (`WorkspaceMode::Distribute`) |
-| `live_connect` | 3-pane runtime inspector, layout wireframe map, live style/text editing, and WebSocket client (desktop only) |
+| `live_connect` | 3-pane runtime inspector, layout wireframe map, live style/text editing, desktop WebSocket client, and browser (WASM) listener (desktop only) |
 | `a11y_audit` + `a11y_report_dialog` + `focus_overlay` | WCAG contrast/a11y auditing, focus-order overlay, and CLI `audit` subcommand |
 | `design_lint` + `lint_panel` | Live Design Lint engine (30 rules), canvas badges, collapsible panel, and Export lint gate |
 | `preview` | Artboard-framed interactive Live Preview (`Cmd+P`) |
