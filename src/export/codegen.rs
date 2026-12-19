@@ -1319,6 +1319,42 @@ fn emit_node_state_enums(out: &mut String, node_states: &[NodeStateIdent]) {
 /// adding a control grows this struct rather than the user's `app.rs`, which
 /// holds it as one stable `ui` field. A design with no stateful widget emits
 /// nothing at all.
+fn emit_state_init_field(out: &mut String, name: &str, init: &str) {
+    let single = format!("            {name}: {init},");
+    if single.len() <= 100 {
+        let _ = writeln!(out, "{single}");
+        return;
+    }
+    if let Some((callee, rest)) = init.split_once('(')
+        && let Some(inner) = rest.strip_suffix(')')
+        && callee.ends_with("CalendarState::range")
+    {
+        let mut depth = 0usize;
+        let mut split_at = None;
+        for (idx, ch) in inner.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    split_at = Some(idx);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if let Some(idx) = split_at {
+            let a = inner[..idx].trim();
+            let b = inner[idx + 1..].trim();
+            let _ = writeln!(out, "            {name}: {callee}(");
+            let _ = writeln!(out, "                {a},");
+            let _ = writeln!(out, "                {b},");
+            let _ = writeln!(out, "            ),");
+            return;
+        }
+    }
+    let _ = writeln!(out, "{single}");
+}
+
 fn emit_ui_state(out: &mut String, fields: &[UiField]) {
     if fields.is_empty() {
         return;
@@ -1339,7 +1375,7 @@ fn emit_ui_state(out: &mut String, fields: &[UiField]) {
     out.push_str("    pub fn new() -> Self {\n");
     out.push_str("        Self {\n");
     for field in fields {
-        let _ = writeln!(out, "            {}: {},", field.name, field.init);
+        emit_state_init_field(out, &field.name, &field.init);
     }
     out.push_str("        }\n");
     out.push_str("    }\n");
@@ -1843,7 +1879,7 @@ fn emit_component_state_structs(
         out.push_str("    pub fn new() -> Self {\n");
         out.push_str("        Self {\n");
         for field in &comp.state_fields {
-            let _ = writeln!(out, "            {}: {},", field.name, field.init);
+            emit_state_init_field(out, &field.name, &field.init);
         }
         out.push_str("        }\n");
         out.push_str("    }\n");
@@ -2105,6 +2141,10 @@ fn validation_fns(resolved: &ResolvedProject) -> String {
         if f.trigger != crate::description::ValidationTrigger::OnSubmit {
             let (param_ty, val_arg) = match f.kind {
                 ValidatedInputKind::Number { .. } => ("f32", "&value.to_string()"),
+                ValidatedInputKind::Date { .. } => (
+                    "Option<CivilDate>",
+                    "&value.map(CivilDate::format_iso).unwrap_or_default()",
+                ),
                 ValidatedInputKind::Text { .. } | ValidatedInputKind::Select { .. } => {
                     ("&str", "value")
                 }
@@ -2182,6 +2222,19 @@ fn emit_read_value_stmt(out: &mut String, f: &ValidatedField, var: &str) -> Stri
             );
             format!("&{var}")
         }
+        ValidatedInputKind::Date { field_path } => {
+            let _ = writeln!(out, "    let {var}_date = {field_path}.get_untracked();");
+            let rhs = format!("{var}_date.map(CivilDate::format_iso).unwrap_or_default()");
+            let single = format!("    let {var} = {rhs};");
+            if rhs.len() <= 60 && single.len() <= 100 {
+                let _ = writeln!(out, "{single}");
+            } else {
+                let _ = writeln!(out, "    let {var} = {var}_date");
+                let _ = writeln!(out, "        .map(CivilDate::format_iso)");
+                let _ = writeln!(out, "        .unwrap_or_default();");
+            }
+            format!("&{var}")
+        }
         ValidatedInputKind::Select {
             field_path,
             options,
@@ -2215,9 +2268,13 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     let start_variant = idents.start().map(|s| s.variant.as_str()).unwrap_or("");
     let repeaters = idents.repeater_scaffolds();
     let needs_prelude = repeaters.iter().any(|r| {
-        r.fields
-            .iter()
-            .any(|f| f.ty == "TextFieldState" || f.ty == "NumberInputState" || f.ty == "Color")
+        r.fields.iter().any(|f| {
+            f.ty == "TextFieldState"
+                || f.ty == "NumberInputState"
+                || f.ty == "DatePickerState"
+                || f.ty == "CalendarState"
+                || f.ty == "Color"
+        })
     });
     let needs_signal = !repeaters.is_empty();
 
@@ -2249,7 +2306,11 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
         // Derive `PartialEq` whenever all fields are plain values so handlers can
         // call `state.<collection>.update(...)` and `.set(...)` directly.
         let derives_partial_eq = !rep.fields.iter().any(|f| {
-            f.ty.starts_with("Signal<") || f.ty == "TextFieldState" || f.ty == "NumberInputState"
+            f.ty.starts_with("Signal<")
+                || f.ty == "TextFieldState"
+                || f.ty == "NumberInputState"
+                || f.ty == "DatePickerState"
+                || f.ty == "CalendarState"
         });
         if derives_partial_eq {
             out.push_str("#[derive(Clone, PartialEq)]\n");
@@ -2771,6 +2832,7 @@ fn required_ui_features(
         "toolbar(",
         "sidebar_layout(",
         "color_swatch(",
+        "date_picker(",
         "tooltip(",
         ".modal(",
         ".drawer(",

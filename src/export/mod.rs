@@ -987,12 +987,18 @@ fn insert_missing_repeater_collection(
     rep: &idents::RepeaterCollectionScaffold,
 ) -> bool {
     let derives_partial_eq = !rep.fields.iter().any(|f| {
-        f.ty.starts_with("Signal<") || f.ty == "TextFieldState" || f.ty == "NumberInputState"
+        f.ty.starts_with("Signal<")
+            || f.ty == "TextFieldState"
+            || f.ty == "NumberInputState"
+            || f.ty == "DatePickerState"
+            || f.ty == "CalendarState"
     });
-    let needs_prelude = rep
-        .fields
-        .iter()
-        .any(|f| f.ty == "TextFieldState" || f.ty == "NumberInputState");
+    let needs_prelude = rep.fields.iter().any(|f| {
+        f.ty == "TextFieldState"
+            || f.ty == "NumberInputState"
+            || f.ty == "DatePickerState"
+            || f.ty == "CalendarState"
+    });
     let eol = if source.contains("\r\n") {
         "\r\n"
     } else {
@@ -5299,5 +5305,119 @@ mod tests {
             "exported reusable-components crate failed `cargo check -D warnings`:\n--- ui.rs ---\n{}\n--- app.rs ---\n{}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}",
             generated.ui_rs, generated.app_rs,
         );
+    }
+
+    #[test]
+    fn date_picker_and_calendar_export_codegen_and_feature_selection() {
+        let mut dp_proj = Project::new("DateApp");
+        dp_proj.screens[0].root.children.push(wired(
+            named(
+                "Due Date",
+                Widget::DatePicker {
+                    value: Some("2026-12-19".into()),
+                    placeholder: "Pick a date".into(),
+                    editable: false,
+                    clearable: true,
+                    show_today: false,
+                    monday_first: true,
+                    min_date: Some("2026-01-01".into()),
+                    max_date: Some("2026-12-31".into()),
+                },
+            )
+            .with_validation(vec![crate::description::ValidationRule::new(
+                crate::description::ValidationType::Required,
+                "Choose a due date",
+            )]),
+            "on_change",
+            EventAction::handler("DueChanged"),
+        ));
+        let dp_gen = generate(&dp_proj).expect("date picker export succeeds");
+        assert!(
+            dp_gen
+                .ui_rs
+                .contains("DatePickerState::new(CivilDate::new(2026, 12, 19))"),
+            "ui.rs:\n{}",
+            dp_gen.ui_rs
+        );
+        assert!(
+            dp_gen
+                .ui_rs
+                .contains("date_picker(&state.ui.main_due_date)"),
+            "ui.rs:\n{}",
+            dp_gen.ui_rs
+        );
+        assert!(dp_gen.ui_rs.contains(".editable(false)"));
+        assert!(dp_gen.ui_rs.contains(".clearable(true)"));
+        assert!(dp_gen.ui_rs.contains(".show_today(false)"));
+        assert!(dp_gen.ui_rs.contains(".week_start(Weekday::Monday)"));
+        assert!(
+            dp_gen
+                .ui_rs
+                .contains(".min_date(CivilDate::new(2026, 1, 1)")
+        );
+        assert!(
+            dp_gen
+                .ui_rs
+                .contains(".max_date(CivilDate::new(2026, 12, 31)")
+        );
+        assert!(dp_gen.ui_rs.contains("validate_main_due_date_change"));
+        assert!(
+            dp_gen.cargo_toml.contains("\"overlays\""),
+            "DatePicker must enable lumina-ui overlays feature:\n{}",
+            dp_gen.cargo_toml
+        );
+        if let Some(formatted) = rustfmt(&dp_gen.ui_rs) {
+            assert_eq!(
+                dp_gen.ui_rs, formatted,
+                "DatePicker ui.rs must be rustfmt-clean"
+            );
+        }
+
+        let mut cal_proj = Project::new("CalendarOnlyApp");
+        cal_proj.screens[0].root.children.push(wired(
+            named(
+                "Trip Dates",
+                Widget::Calendar {
+                    value: Some("2026-06-10".into()),
+                    range_mode: true,
+                    range_end: Some("2026-06-18".into()),
+                    show_today: true,
+                    show_clear: true,
+                    monday_first: true,
+                    min_date: Some("2026-06-01".into()),
+                    max_date: Some("2026-06-30".into()),
+                },
+            ),
+            "on_range_change",
+            EventAction::handler("RangePicked"),
+        ));
+        let cal_gen = generate(&cal_proj).expect("calendar export succeeds");
+        assert!(
+            cal_gen.ui_rs.contains("CalendarState::range(")
+                && cal_gen.ui_rs.contains("CivilDate::new(2026, 6, 10)")
+                && cal_gen.ui_rs.contains("CivilDate::new(2026, 6, 18)"),
+            "ui.rs:\n{}",
+            cal_gen.ui_rs
+        );
+        assert!(
+            cal_gen
+                .ui_rs
+                .contains("calendar(&state.ui.main_trip_dates)")
+        );
+        assert!(cal_gen.ui_rs.contains(".show_today(true)"));
+        assert!(cal_gen.ui_rs.contains(".show_clear(true)"));
+        assert!(cal_gen.ui_rs.contains(".week_start(Weekday::Monday)"));
+        assert!(cal_gen.ui_rs.contains(".on_range_change("));
+        assert!(
+            !cal_gen.cargo_toml.contains("\"overlays\""),
+            "Standalone Calendar should NOT force the overlays feature:\n{}",
+            cal_gen.cargo_toml
+        );
+        if let Some(formatted) = rustfmt(&cal_gen.ui_rs) {
+            assert_eq!(
+                cal_gen.ui_rs, formatted,
+                "Calendar ui.rs must be rustfmt-clean"
+            );
+        }
     }
 }

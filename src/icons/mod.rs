@@ -108,6 +108,7 @@ impl TreeIcons {
             "Label" | "RichLabel" => TEXT_SVG,
 
             "TextInput" | "TextArea" | "NumberInput" | "ColorPicker" => INPUT_SVG,
+            "DatePicker" | "Calendar" => lumina_ui::icons::CALENDAR_SVG,
 
             "Button" | "IconButton" => BUTTON_SVG,
 

@@ -259,6 +259,90 @@ fn widget_split_view_defaults() {
 }
 
 #[test]
+fn widget_date_picker_defaults_and_roundtrip() {
+    let min_json = r#"{"type":"DatePicker"}"#;
+    let w: Widget = serde_json::from_str(min_json).unwrap();
+    if let Widget::DatePicker {
+        value,
+        placeholder,
+        editable,
+        clearable,
+        show_today,
+        monday_first,
+        min_date,
+        max_date,
+    } = w
+    {
+        assert_eq!(value, None);
+        assert_eq!(placeholder, "");
+        assert!(editable);
+        assert!(!clearable);
+        assert!(show_today);
+        assert!(!monday_first);
+        assert_eq!(min_date, None);
+        assert_eq!(max_date, None);
+    } else {
+        panic!("Expected DatePicker");
+    }
+
+    let full = Widget::DatePicker {
+        value: Some("2026-12-25".into()),
+        placeholder: "Pick a date".into(),
+        editable: false,
+        clearable: true,
+        show_today: false,
+        monday_first: true,
+        min_date: Some("2026-01-01".into()),
+        max_date: Some("2026-12-31".into()),
+    };
+    let json = serde_json::to_string(&full).unwrap();
+    let restored: Widget = serde_json::from_str(&json).unwrap();
+    assert_eq!(full, restored);
+}
+
+#[test]
+fn widget_calendar_defaults_and_roundtrip() {
+    let min_json = r#"{"type":"Calendar"}"#;
+    let w: Widget = serde_json::from_str(min_json).unwrap();
+    if let Widget::Calendar {
+        value,
+        range_mode,
+        range_end,
+        show_today,
+        show_clear,
+        monday_first,
+        min_date,
+        max_date,
+    } = w
+    {
+        assert_eq!(value, None);
+        assert!(!range_mode);
+        assert_eq!(range_end, None);
+        assert!(!show_today);
+        assert!(!show_clear);
+        assert!(!monday_first);
+        assert_eq!(min_date, None);
+        assert_eq!(max_date, None);
+    } else {
+        panic!("Expected Calendar");
+    }
+
+    let full = Widget::Calendar {
+        value: Some("2026-06-10".into()),
+        range_mode: true,
+        range_end: Some("2026-06-18".into()),
+        show_today: true,
+        show_clear: true,
+        monday_first: true,
+        min_date: Some("2026-06-01".into()),
+        max_date: Some("2026-06-30".into()),
+    };
+    let json = serde_json::to_string(&full).unwrap();
+    let restored: Widget = serde_json::from_str(&json).unwrap();
+    assert_eq!(full, restored);
+}
+
+#[test]
 fn all_27_type_names_unique() {
     let widgets: Vec<Widget> = vec![
         Widget::VStack { gap: None },
@@ -889,6 +973,8 @@ fn default_for_type_all_27() {
         "TextArea",
         "NumberInput",
         "ColorPicker",
+        "DatePicker",
+        "Calendar",
         "Select",
         "Label",
         "Image",

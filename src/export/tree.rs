@@ -61,6 +61,9 @@ pub(super) enum ValidatedInputKind {
     Number {
         field_path: String,
     },
+    Date {
+        field_path: String,
+    },
     Select {
         field_path: String,
         options: Vec<String>,
@@ -641,6 +644,7 @@ impl<'a> Lowerer<'a> {
             "status_bar",
             "color_picker",
             "date_picker",
+            "calendar",
             "file_picker",
             "confirm_dialog",
             "alert_dialog",
@@ -2114,6 +2118,177 @@ impl<'a> Lowerer<'a> {
                     "Signal::new(Hsv::new(0.0, 0.0, 1.0))",
                 );
                 Expr::call("color_picker", vec![Expr::atom(format!("&{field}"))]).method0("build")
+            }
+            Widget::DatePicker {
+                value,
+                placeholder,
+                editable,
+                clearable,
+                show_today,
+                monday_first,
+                min_date,
+                max_date,
+            } => {
+                let field = if let Some((p, _)) = resolve_prop_param(node, "value", ctx) {
+                    format!("DatePickerState::new(CivilDate::parse_flexible(&{p}))")
+                } else if let Some(expr) = bound_expr(node, "value") {
+                    expr.to_string()
+                } else {
+                    let seed = match crate::widget_render::parse_optional_date(value.as_deref()) {
+                        Some(d) => format!(
+                            "DatePickerState::new(CivilDate::new({}, {}, {}))",
+                            d.year(),
+                            d.month(),
+                            d.day()
+                        ),
+                        None => "DatePickerState::new(None)".to_string(),
+                    };
+                    self.claim(node, ctx, "DatePickerState", &seed)
+                };
+                let mut e = Expr::call("date_picker", vec![Expr::atom(format!("&{field}"))]);
+                if let Some(ph) = bound_opt_str_ctx(
+                    node,
+                    "placeholder",
+                    (!placeholder.is_empty()).then_some(placeholder.as_str()),
+                    ctx,
+                ) {
+                    e = e.method("placeholder", vec![ph]);
+                }
+                if !*editable {
+                    e = e.method("editable", vec![Expr::atom("false")]);
+                }
+                if *clearable {
+                    e = e.method("clearable", vec![Expr::atom("true")]);
+                }
+                if !*show_today {
+                    e = e.method("show_today", vec![Expr::atom("false")]);
+                }
+                if *monday_first {
+                    e = e.method("week_start", vec![Expr::atom("Weekday::Monday")]);
+                }
+                if let Some(d) = crate::widget_render::parse_optional_date(min_date.as_deref()) {
+                    e = e.method(
+                        "min_date",
+                        vec![Expr::atom(format!(
+                            "CivilDate::new({}, {}, {}).expect(\"valid date\")",
+                            d.year(),
+                            d.month(),
+                            d.day()
+                        ))],
+                    );
+                }
+                if let Some(d) = crate::widget_render::parse_optional_date(max_date.as_deref()) {
+                    e = e.method(
+                        "max_date",
+                        vec![Expr::atom(format!(
+                            "CivilDate::new({}, {}, {}).expect(\"valid date\")",
+                            d.year(),
+                            d.month(),
+                            d.day()
+                        ))],
+                    );
+                }
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                let on_change = wired.take("on_change");
+                if node.has_validation() {
+                    e = self.attach_validation(
+                        e,
+                        node,
+                        ctx,
+                        &field,
+                        ValidatedInputKind::Date {
+                            field_path: field.clone(),
+                        },
+                        on_change,
+                        "move |v|",
+                    );
+                } else if let Some(event) = on_change {
+                    e = e.method("on_change", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
+            Widget::Calendar {
+                value,
+                range_mode,
+                range_end,
+                show_today,
+                show_clear,
+                monday_first,
+                min_date,
+                max_date,
+            } => {
+                let field = if let Some((p, _)) = resolve_prop_param(node, "value", ctx) {
+                    if *range_mode {
+                        format!("CalendarState::range(CivilDate::parse_flexible(&{p}), None)")
+                    } else {
+                        format!("CalendarState::new(CivilDate::parse_flexible(&{p}))")
+                    }
+                } else if let Some(expr) = bound_expr(node, "value") {
+                    expr.to_string()
+                } else {
+                    let fmt_opt_date = |raw: Option<&str>| -> String {
+                        match crate::widget_render::parse_optional_date(raw) {
+                            Some(d) => {
+                                format!("CivilDate::new({}, {}, {})", d.year(), d.month(), d.day())
+                            }
+                            None => "None".to_string(),
+                        }
+                    };
+                    let seed = if *range_mode {
+                        format!(
+                            "CalendarState::range({}, {})",
+                            fmt_opt_date(value.as_deref()),
+                            fmt_opt_date(range_end.as_deref())
+                        )
+                    } else {
+                        format!("CalendarState::new({})", fmt_opt_date(value.as_deref()))
+                    };
+                    self.claim(node, ctx, "CalendarState", &seed)
+                };
+                let mut e = Expr::call("calendar", vec![Expr::atom(format!("&{field}"))]);
+                if *show_today {
+                    e = e.method("show_today", vec![Expr::atom("true")]);
+                }
+                if *show_clear {
+                    e = e.method("show_clear", vec![Expr::atom("true")]);
+                }
+                if *monday_first {
+                    e = e.method("week_start", vec![Expr::atom("Weekday::Monday")]);
+                }
+                if let Some(d) = crate::widget_render::parse_optional_date(min_date.as_deref()) {
+                    e = e.method(
+                        "min_date",
+                        vec![Expr::atom(format!(
+                            "CivilDate::new({}, {}, {}).expect(\"valid date\")",
+                            d.year(),
+                            d.month(),
+                            d.day()
+                        ))],
+                    );
+                }
+                if let Some(d) = crate::widget_render::parse_optional_date(max_date.as_deref()) {
+                    e = e.method(
+                        "max_date",
+                        vec![Expr::atom(format!(
+                            "CivilDate::new({}, {}, {}).expect(\"valid date\")",
+                            d.year(),
+                            d.month(),
+                            d.day()
+                        ))],
+                    );
+                }
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                if let Some(event) = wired.take("on_change") {
+                    e = e.method("on_change", vec![handler(&event, "move |_|")]);
+                }
+                if let Some(event) = wired.take("on_range_change") {
+                    e = e.method("on_range_change", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
             }
             Widget::Select {
                 options,
@@ -3889,6 +4064,8 @@ fn takes_disabled(widget: &Widget) -> bool {
             | Widget::TextInput { .. }
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
+            | Widget::DatePicker { .. }
+            | Widget::Calendar { .. }
             | Widget::Select { .. }
             | Widget::Tabs { .. }
     )

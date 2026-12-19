@@ -2616,6 +2616,14 @@ impl PreviewState {
                 .number_draft(id, *value)
                 .get_untracked()
                 .to_string(),
+            Widget::DatePicker { value, .. } => {
+                let initial = widget_render::parse_optional_date(value.as_deref());
+                self.widget_state
+                    .date_picker_draft(id, initial)
+                    .get_untracked()
+                    .map(widgets::CivilDate::format_iso)
+                    .unwrap_or_default()
+            }
             Widget::Select {
                 options, selected, ..
             } => {
@@ -3528,6 +3536,117 @@ impl PreviewState {
                 let sig = self.widget_state.hsv(id, widgets::Hsv::new(0.0, 0.0, 1.0));
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
                 widget_render::render_color_picker(Some(&sig), cb, theme)
+            }
+            Widget::DatePicker {
+                value,
+                placeholder,
+                editable,
+                clearable,
+                show_today,
+                monday_first,
+                min_date,
+                max_date,
+            } => {
+                let initial = widget_render::parse_optional_date(value.as_deref());
+                let state = self.widget_state.date_picker_draft(id, initial);
+                let cb = self.make_event_callback(node, "on_change", item_ctx);
+                let has_val = node.has_validation();
+                let rules: Rc<Vec<FieldRule>> = Rc::new(
+                    node.validation
+                        .iter()
+                        .map(ValidationRule::to_field_rule)
+                        .collect(),
+                );
+                let trigger = node.validation_trigger.to_ui();
+                let mut dp = widgets::date_picker(&state)
+                    .key(format!("preview-dp-{id}"))
+                    .editable(*editable)
+                    .clearable(*clearable)
+                    .show_today(*show_today)
+                    .theme(theme);
+                if !placeholder.is_empty() {
+                    dp = dp.placeholder(placeholder);
+                }
+                if *monday_first {
+                    dp = dp.week_start(widgets::Weekday::Monday);
+                }
+                if let Some(min) = widget_render::parse_optional_date(min_date.as_deref()) {
+                    dp = dp.min_date(min);
+                }
+                if let Some(max) = widget_render::parse_optional_date(max_date.as_deref()) {
+                    dp = dp.max_date(max);
+                }
+                if has_val {
+                    dp = dp.validation(self.validation.result(id)).on_blur(clone!(
+                        [self.validation => val_state, id => fid, rules, state => dp_blur],
+                        move || {
+                            let current = dp_blur
+                                .get_untracked()
+                                .map(widgets::CivilDate::format_iso)
+                                .unwrap_or_default();
+                            val_state.on_blur(&fid, trigger, &current, &rules);
+                        }
+                    ));
+                }
+                if has_val || cb.is_some() {
+                    dp = dp.on_change(clone!(
+                        [cb, self.validation => val_state, id => fid, rules],
+                        move |picked| {
+                            if has_val {
+                                let text = picked
+                                    .map(widgets::CivilDate::format_iso)
+                                    .unwrap_or_default();
+                                val_state.on_change(&fid, trigger, &text, &rules);
+                            }
+                            if let Some(ref f) = cb {
+                                f();
+                            }
+                        }
+                    ));
+                }
+                dp.build()
+            }
+            Widget::Calendar {
+                value,
+                range_mode,
+                range_end,
+                show_today,
+                show_clear,
+                monday_first,
+                min_date,
+                max_date,
+            } => {
+                let start = widget_render::parse_optional_date(value.as_deref());
+                let end = widget_render::parse_optional_date(range_end.as_deref());
+                let state = if *range_mode {
+                    self.widget_state
+                        .calendar_range_draft(&format!("{id}:range"), start, end)
+                } else {
+                    self.widget_state.calendar_draft(id, start)
+                };
+                let cb_change = self.make_event_callback(node, "on_change", item_ctx);
+                let cb_range = self.make_event_callback(node, "on_range_change", item_ctx);
+                let mut cal = widgets::calendar(&state)
+                    .key(format!("preview-cal-{id}"))
+                    .show_today(*show_today)
+                    .show_clear(*show_clear)
+                    .theme(theme);
+                if *monday_first {
+                    cal = cal.week_start(widgets::Weekday::Monday);
+                }
+                if let Some(min) = widget_render::parse_optional_date(min_date.as_deref()) {
+                    cal = cal.min_date(min);
+                }
+                if let Some(max) = widget_render::parse_optional_date(max_date.as_deref()) {
+                    cal = cal.max_date(max);
+                }
+                if let Some(f) = cb_change {
+                    cal = cal.on_change(move |_| f());
+                }
+                if let Some(f) = cb_range {
+                    cal = cal.on_range_change(move |_| f());
+                }
+                cal.build()
             }
             Widget::Menu { items, item_icons } => {
                 let cb = self.make_event_callback(node, "on_select", item_ctx);
@@ -5114,6 +5233,73 @@ mod tests {
         assert!(
             picker_child_count >= 2,
             "real ColorPicker should have multiple interactive child controls, got {picker_child_count}"
+        );
+    }
+
+    #[test]
+    fn preview_date_picker_and_calendar_are_live_and_validated() {
+        use lumina::ViewTree;
+
+        let mut project = Project::new("DatePreview");
+        let dp_node = WidgetNode::new(Widget::DatePicker {
+            value: Some("2026-12-19".into()),
+            placeholder: "Pick a date".into(),
+            editable: true,
+            clearable: true,
+            show_today: true,
+            monday_first: false,
+            min_date: Some("2026-12-01".into()),
+            max_date: Some("2026-12-31".into()),
+        })
+        .with_validation(vec![crate::description::ValidationRule::new(
+            crate::description::ValidationType::Required,
+            "Date required",
+        )]);
+        let dp_id = dp_node.id.0.clone();
+        let cal_node = WidgetNode::new(Widget::Calendar {
+            value: Some("2026-12-10".into()),
+            range_mode: true,
+            range_end: Some("2026-12-18".into()),
+            show_today: true,
+            show_clear: true,
+            monday_first: true,
+            min_date: None,
+            max_date: None,
+        });
+        let cal_id = cal_node.id.0.clone();
+        project.screens[0].root.children.push(dp_node);
+        project.screens[0].root.children.push(cal_node);
+
+        let preview = PreviewState::new(Signal::new(project));
+        preview.open_at(Some(0));
+
+        let mut tree = ViewTree::new(preview.build()).expect("preview tree");
+        tree.compute_layout(1280.0, 900.0).expect("layout");
+
+        assert!(
+            tree.find_view_by_key(&format!("preview-dp-{dp_id}"))
+                .is_some(),
+            "expected live DatePicker in preview tree"
+        );
+        assert!(
+            tree.find_view_by_key(&format!("preview-cal-{cal_id}"))
+                .is_some(),
+            "expected live Calendar in preview tree"
+        );
+
+        let mut saw_month = false;
+        tree.for_each_view(|v| {
+            if v.text_content().is_some_and(|t| t.text == "December 2026") {
+                saw_month = true;
+            }
+        });
+        assert!(saw_month, "expected December 2026 header in live Calendar");
+
+        let dp_node_ref = preview.project.get_untracked().screens[0].root.children[0].clone();
+        assert_eq!(
+            preview.current_input_value(&dp_node_ref, &dp_id),
+            "2026-12-19",
+            "current_input_value must read live DatePicker ISO value for validation"
         );
     }
 

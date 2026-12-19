@@ -302,6 +302,39 @@ pub(super) fn optional_text_editor(
     vstack(vec![lbl, input]).gap(Space::Xs).build()
 }
 
+/// Optional ISO date (`YYYY-MM-DD`) property editor backed by `lumina_ui::widgets::date_picker`.
+pub(super) fn optional_date_editor(
+    ctx: NodeEditorCtx<'_>,
+    label_text: &str,
+    value: Option<&str>,
+    placeholder: &str,
+    updater: fn(&mut Widget, Option<String>),
+) -> View {
+    let parsed = crate::widget_render::parse_optional_date(value);
+    let key = format!("__opt_date_{label_text}__");
+    let state = ctx.cache.date_picker(&key, parsed);
+
+    let lbl = label(label_text).body().secondary().build();
+    let picker = widgets::date_picker(&state)
+        .key(format!("insp-{}-{label_text}", ctx.node_id))
+        .placeholder(placeholder)
+        .clearable(true)
+        .placement(lumina_ui::Alignment::BottomEnd)
+        .on_change({
+            let handle = ctx.handle();
+            move |picked| {
+                let opt = picked.map(widgets::CivilDate::format_iso);
+                handle.update_node(move |node| {
+                    updater(&mut node.widget, opt);
+                });
+            }
+        })
+        .build()
+        .with_style(|s| s.width_percent(100.0));
+
+    vstack(vec![lbl, picker]).gap(Space::Xs).build()
+}
+
 /// Optional color property editor for widget-specific color fields (e.g., Divider, Icon).
 pub(super) fn widget_color_editor(
     ctx: NodeEditorCtx<'_>,

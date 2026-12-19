@@ -140,6 +140,53 @@ pub enum Widget {
     },
     /// Color selection widget.
     ColorPicker,
+    /// Compact date picker combining direct text entry (or button trigger) with
+    /// an anchored calendar popover.
+    DatePicker {
+        /// Optional initial ISO date (`YYYY-MM-DD`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+        #[serde(default)]
+        placeholder: String,
+        #[serde(default = "default_true")]
+        editable: bool,
+        #[serde(default)]
+        clearable: bool,
+        #[serde(default = "default_true")]
+        show_today: bool,
+        #[serde(default)]
+        monday_first: bool,
+        /// Optional earliest selectable ISO date (`YYYY-MM-DD`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_date: Option<String>,
+        /// Optional latest selectable ISO date (`YYYY-MM-DD`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_date: Option<String>,
+    },
+    /// Inline calendar grid supporting single-date and date-range selection.
+    Calendar {
+        /// Optional initial ISO date (`YYYY-MM-DD`), or range start in range mode.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+        /// Enables start–end date-range selection mode.
+        #[serde(default)]
+        range_mode: bool,
+        /// Optional initial range-end ISO date (`YYYY-MM-DD`) in range mode.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range_end: Option<String>,
+        #[serde(default)]
+        show_today: bool,
+        #[serde(default)]
+        show_clear: bool,
+        #[serde(default)]
+        monday_first: bool,
+        /// Optional earliest selectable ISO date (`YYYY-MM-DD`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_date: Option<String>,
+        /// Optional latest selectable ISO date (`YYYY-MM-DD`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_date: Option<String>,
+    },
     /// Dropdown selector.
     Select {
         options: Vec<String>,
@@ -333,6 +380,10 @@ fn default_slider_max() -> f32 {
     100.0
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Natural keyboard focus interaction model of a [`Widget`] in `lumina-ui`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WidgetFocusKind {
@@ -379,6 +430,8 @@ impl Widget {
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
             | Widget::ColorPicker
+            | Widget::DatePicker { .. }
+            | Widget::Calendar { .. }
             | Widget::Select { .. }
             | Widget::Label { .. }
             | Widget::Image { .. }
@@ -403,12 +456,13 @@ impl Widget {
     }
 
     /// Returns true if this widget is a form input that supports validation
-    /// rules (§1.21): `TextInput`, `TextArea`, `NumberInput`, or `Select`.
+    /// rules (§1.21): `TextInput`, `TextArea`, `NumberInput`, `DatePicker`, or `Select`.
     pub fn supports_validation(&self) -> bool {
         match self {
             Widget::TextInput { .. }
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
+            | Widget::DatePicker { .. }
             | Widget::Select { .. } => true,
             Widget::VStack { .. }
             | Widget::HStack { .. }
@@ -425,6 +479,7 @@ impl Widget {
             | Widget::RadioGroup { .. }
             | Widget::Slider { .. }
             | Widget::ColorPicker
+            | Widget::Calendar { .. }
             | Widget::Label { .. }
             | Widget::Image { .. }
             | Widget::Icon { .. }
@@ -471,6 +526,8 @@ impl Widget {
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
             | Widget::ColorPicker
+            | Widget::DatePicker { .. }
+            | Widget::Calendar { .. }
             | Widget::Select { .. }
             | Widget::Label { .. }
             | Widget::Image { .. }
@@ -505,6 +562,8 @@ impl Widget {
             | Widget::TextInput { .. }
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
+            | Widget::DatePicker { .. }
+            | Widget::Calendar { .. }
             | Widget::Select { .. }
             | Widget::Label { .. }
             | Widget::Tabs { .. }
@@ -567,6 +626,8 @@ impl Widget {
             | Widget::TextInput { .. }
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
+            | Widget::DatePicker { .. }
+            | Widget::Calendar { .. }
             | Widget::Select { .. }
             | Widget::Label { .. }
             | Widget::Image { .. }
@@ -602,6 +663,8 @@ impl Widget {
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
             | Widget::ColorPicker
+            | Widget::DatePicker { .. }
+            | Widget::Calendar { .. }
             | Widget::Select { .. }
             | Widget::Chip { .. } => true,
             Widget::VStack { .. }
@@ -646,9 +709,12 @@ impl Widget {
             | Widget::TextInput { .. }
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
+            | Widget::DatePicker { .. }
             | Widget::Select { .. }
             | Widget::Chip { .. }
             | Widget::ColorPicker => Some(WidgetFocusKind::Control),
+
+            Widget::Calendar { .. } => Some(WidgetFocusKind::CompositeHorizontal),
 
             Widget::Tabs { labels, .. } | Widget::MenuBar { labels } => {
                 (!labels.is_empty()).then_some(WidgetFocusKind::CompositeHorizontal)
@@ -705,6 +771,8 @@ impl Widget {
             Widget::NumberInput { .. } => "spin button",
             Widget::Select { .. } => "combo box",
             Widget::ColorPicker => "color well",
+            Widget::DatePicker { .. } => "date picker",
+            Widget::Calendar { .. } => "calendar",
             Widget::Label { .. } | Widget::RichLabel { .. } => match text_tier {
                 Some(TextTier::Title) => "heading level 1",
                 Some(TextTier::Heading) => "heading level 2",
@@ -750,9 +818,11 @@ impl Widget {
             | Widget::NumberInput { .. }
             | Widget::Select { .. }
             | Widget::ColorPicker
+            | Widget::DatePicker { .. }
             | Widget::Image { .. }
             | Widget::Chip { .. } => true,
             Widget::RadioGroup { .. }
+            | Widget::Calendar { .. }
             | Widget::Label { .. }
             | Widget::RichLabel { .. }
             | Widget::Icon { .. }
@@ -789,6 +859,7 @@ impl Widget {
             Widget::TextArea { rows, .. } => (rows.unwrap_or(3) as f32) * 20.0 + 16.0,
             Widget::TextInput { .. }
             | Widget::NumberInput { .. }
+            | Widget::DatePicker { .. }
             | Widget::Select { .. }
             | Widget::VStack { .. }
             | Widget::HStack { .. }
@@ -805,6 +876,7 @@ impl Widget {
             | Widget::RadioGroup { .. }
             | Widget::Slider { .. }
             | Widget::ColorPicker
+            | Widget::Calendar { .. }
             | Widget::Label { .. }
             | Widget::Image { .. }
             | Widget::Icon { .. }
@@ -841,8 +913,10 @@ impl Widget {
             Widget::TextInput { .. }
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
+            | Widget::DatePicker { .. }
             | Widget::Select { .. } => WidgetTextContrastModel::InputWell,
             Widget::Label { .. }
+            | Widget::Calendar { .. }
             | Widget::RichLabel { .. }
             | Widget::Checkbox { .. }
             | Widget::Toggle { .. }
@@ -938,6 +1012,26 @@ impl Widget {
                 precision: None,
             },
             "ColorPicker" => Widget::ColorPicker,
+            "DatePicker" => Widget::DatePicker {
+                value: None,
+                placeholder: "YYYY-MM-DD".into(),
+                editable: true,
+                clearable: false,
+                show_today: true,
+                monday_first: false,
+                min_date: None,
+                max_date: None,
+            },
+            "Calendar" => Widget::Calendar {
+                value: None,
+                range_mode: false,
+                range_end: None,
+                show_today: true,
+                show_clear: false,
+                monday_first: false,
+                min_date: None,
+                max_date: None,
+            },
             "Select" => Widget::Select {
                 options: vec!["Option 1".into(), "Option 2".into()],
                 selected: None,
@@ -1042,6 +1136,8 @@ impl Widget {
             Widget::TextArea { .. } => "TextArea",
             Widget::NumberInput { .. } => "NumberInput",
             Widget::ColorPicker => "ColorPicker",
+            Widget::DatePicker { .. } => "DatePicker",
+            Widget::Calendar { .. } => "Calendar",
             Widget::Select { .. } => "Select",
             Widget::Label { .. } => "Label",
             Widget::Image { .. } => "Image",
@@ -1095,6 +1191,24 @@ impl Widget {
             } => {
                 parts.push(placeholder);
                 parts.push(value);
+            }
+            Widget::DatePicker {
+                placeholder, value, ..
+            } => {
+                parts.push(placeholder);
+                if let Some(v) = value {
+                    parts.push(v);
+                }
+            }
+            Widget::Calendar {
+                value, range_end, ..
+            } => {
+                if let Some(v) = value {
+                    parts.push(v);
+                }
+                if let Some(e) = range_end {
+                    parts.push(e);
+                }
             }
             Widget::Select {
                 options,

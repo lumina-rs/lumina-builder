@@ -48,7 +48,15 @@ pub(super) fn available_events(widget: &Widget) -> &'static [&'static str] {
         // Only the single-line field has a submit: a text area's Return inserts
         // a newline, and a number input commits through `on_change`.
         Widget::TextInput { .. } => &["on_submit", "on_change"],
-        Widget::TextArea { .. } | Widget::NumberInput { .. } => &["on_change"],
+        Widget::TextArea { .. } | Widget::NumberInput { .. } | Widget::DatePicker { .. } => {
+            &["on_change"]
+        }
+        Widget::Calendar {
+            range_mode: true, ..
+        } => &["on_range_change", "on_change"],
+        Widget::Calendar {
+            range_mode: false, ..
+        } => &["on_change"],
         Widget::Tabs { .. } => &["on_change"],
         Widget::Slider { .. } => &["on_change"],
         Widget::Breadcrumb { .. } => &["on_navigate"],

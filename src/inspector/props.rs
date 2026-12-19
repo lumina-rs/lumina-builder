@@ -22,9 +22,9 @@ use crate::validation::{
 use super::NodeEditorCtx;
 use super::helpers::{
     bool_editor, enum_editor, icon_preview_row, integer_editor, item_icons_editor, number_editor,
-    number_editor_with_precision, option_index_editor, optional_number_editor,
-    optional_text_editor, set_indexed_icon, string_list_editor, table_columns_editor, text_editor,
-    widget_color_editor,
+    number_editor_with_precision, option_index_editor, optional_date_editor,
+    optional_number_editor, optional_text_editor, set_indexed_icon, string_list_editor,
+    table_columns_editor, text_editor, widget_color_editor,
 };
 
 // =============================================================================
@@ -700,6 +700,165 @@ pub(super) fn build_property_editors(
                     },
                 ),
             ]
+        }
+        Widget::DatePicker {
+            value,
+            placeholder,
+            editable,
+            clearable,
+            show_today,
+            monday_first,
+            min_date,
+            max_date,
+        } => {
+            vec![
+                bindable_prop(ctx, "value", "Initial Date", bctx, || {
+                    optional_date_editor(
+                        ctx,
+                        "Initial Date",
+                        value.as_deref(),
+                        "YYYY-MM-DD",
+                        |w, val| {
+                            if let Widget::DatePicker { value, .. } = w {
+                                *value = val;
+                            }
+                        },
+                    )
+                }),
+                bindable_prop(ctx, "placeholder", "Placeholder", bctx, || {
+                    text_editor(ctx, "Placeholder", placeholder, |w, val| {
+                        if let Widget::DatePicker { placeholder, .. } = w {
+                            *placeholder = val;
+                        }
+                    })
+                }),
+                bool_editor(ctx, "Editable (Text Entry)", *editable, |w, val| {
+                    if let Widget::DatePicker { editable, .. } = w {
+                        *editable = val;
+                    }
+                }),
+                bool_editor(ctx, "Clearable", *clearable, |w, val| {
+                    if let Widget::DatePicker { clearable, .. } = w {
+                        *clearable = val;
+                    }
+                }),
+                bool_editor(ctx, "Show Today Button", *show_today, |w, val| {
+                    if let Widget::DatePicker { show_today, .. } = w {
+                        *show_today = val;
+                    }
+                }),
+                bool_editor(ctx, "Monday First", *monday_first, |w, val| {
+                    if let Widget::DatePicker { monday_first, .. } = w {
+                        *monday_first = val;
+                    }
+                }),
+                optional_date_editor(
+                    ctx,
+                    "Min Date",
+                    min_date.as_deref(),
+                    "YYYY-MM-DD",
+                    |w, val| {
+                        if let Widget::DatePicker { min_date, .. } = w {
+                            *min_date = val;
+                        }
+                    },
+                ),
+                optional_date_editor(
+                    ctx,
+                    "Max Date",
+                    max_date.as_deref(),
+                    "YYYY-MM-DD",
+                    |w, val| {
+                        if let Widget::DatePicker { max_date, .. } = w {
+                            *max_date = val;
+                        }
+                    },
+                ),
+            ]
+        }
+        Widget::Calendar {
+            value,
+            range_mode,
+            range_end,
+            show_today,
+            show_clear,
+            monday_first,
+            min_date,
+            max_date,
+        } => {
+            let mut rows = vec![
+                bindable_prop(ctx, "value", "Initial Date", bctx, || {
+                    optional_date_editor(
+                        ctx,
+                        "Initial Date",
+                        value.as_deref(),
+                        "YYYY-MM-DD",
+                        |w, val| {
+                            if let Widget::Calendar { value, .. } = w {
+                                *value = val;
+                            }
+                        },
+                    )
+                }),
+                bool_editor(ctx, "Range Mode", *range_mode, |w, val| {
+                    if let Widget::Calendar { range_mode, .. } = w {
+                        *range_mode = val;
+                    }
+                }),
+            ];
+            if *range_mode {
+                rows.push(optional_date_editor(
+                    ctx,
+                    "Range End",
+                    range_end.as_deref(),
+                    "YYYY-MM-DD",
+                    |w, val| {
+                        if let Widget::Calendar { range_end, .. } = w {
+                            *range_end = val;
+                        }
+                    },
+                ));
+            }
+            rows.extend([
+                bool_editor(ctx, "Show Today Button", *show_today, |w, val| {
+                    if let Widget::Calendar { show_today, .. } = w {
+                        *show_today = val;
+                    }
+                }),
+                bool_editor(ctx, "Show Clear Button", *show_clear, |w, val| {
+                    if let Widget::Calendar { show_clear, .. } = w {
+                        *show_clear = val;
+                    }
+                }),
+                bool_editor(ctx, "Monday First", *monday_first, |w, val| {
+                    if let Widget::Calendar { monday_first, .. } = w {
+                        *monday_first = val;
+                    }
+                }),
+                optional_date_editor(
+                    ctx,
+                    "Min Date",
+                    min_date.as_deref(),
+                    "YYYY-MM-DD",
+                    |w, val| {
+                        if let Widget::Calendar { min_date, .. } = w {
+                            *min_date = val;
+                        }
+                    },
+                ),
+                optional_date_editor(
+                    ctx,
+                    "Max Date",
+                    max_date.as_deref(),
+                    "YYYY-MM-DD",
+                    |w, val| {
+                        if let Widget::Calendar { max_date, .. } = w {
+                            *max_date = val;
+                        }
+                    },
+                ),
+            ]);
+            rows
         }
         Widget::Select {
             options,

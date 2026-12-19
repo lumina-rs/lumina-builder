@@ -721,6 +721,22 @@ impl Checker<'_> {
         }
     }
 
+    fn optional_date(&mut self, field: &str, value: Option<&str>) -> Option<lumina_ui::CivilDate> {
+        let raw = value?.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        match lumina_ui::CivilDate::parse_flexible(raw) {
+            Some(date) => Some(date),
+            None => {
+                self.report(format!(
+                    "{field} is {raw:?}; expected a valid YYYY-MM-DD date"
+                ));
+                None
+            }
+        }
+    }
+
     fn count(&mut self, field: &str, value: usize, bounds: Bounds) {
         if !bounds.holds_count(value) {
             self.report(format!(
@@ -1159,6 +1175,46 @@ impl Checker<'_> {
             Widget::Spinner { size, .. } => self.optional("size", *size, NUMBER),
             // An icon button draws its icon as a glyph of this size.
             Widget::IconButton { size, .. } => self.optional("size", *size, FONT_SIZE),
+            Widget::DatePicker {
+                value,
+                min_date,
+                max_date,
+                ..
+            } => {
+                let parsed_min = self.optional_date("min_date", min_date.as_deref());
+                let parsed_max = self.optional_date("max_date", max_date.as_deref());
+                let _ = self.optional_date("value", value.as_deref());
+                if let (Some(min), Some(max)) = (parsed_min, parsed_max)
+                    && min > max
+                {
+                    self.report(format!(
+                        "min_date is {} and max_date is {}; min_date must not be after max_date",
+                        min.format_iso(),
+                        max.format_iso()
+                    ));
+                }
+            }
+            Widget::Calendar {
+                value,
+                range_end,
+                min_date,
+                max_date,
+                ..
+            } => {
+                let _ = self.optional_date("value", value.as_deref());
+                let _ = self.optional_date("range_end", range_end.as_deref());
+                let parsed_min = self.optional_date("min_date", min_date.as_deref());
+                let parsed_max = self.optional_date("max_date", max_date.as_deref());
+                if let (Some(min), Some(max)) = (parsed_min, parsed_max)
+                    && min > max
+                {
+                    self.report(format!(
+                        "min_date is {} and max_date is {}; min_date must not be after max_date",
+                        min.format_iso(),
+                        max.format_iso()
+                    ));
+                }
+            }
             Widget::ZStack
             | Widget::ScrollView
             | Widget::Button { .. }
@@ -1703,6 +1759,78 @@ mod tests {
         proj.materials.insert("TooHigh".into(), bad_def);
         let msg = validate(&proj).unwrap_err().to_string();
         assert!(msg.contains("displacement_ior"), "got: {msg}");
+    }
+
+    #[test]
+    fn date_picker_and_calendar_date_validation() {
+        let mut ok_proj = Project::new("DateValid");
+        ok_proj.screens[0]
+            .root
+            .children
+            .push(WidgetNode::new(Widget::DatePicker {
+                value: Some("2026-06-15".into()),
+                placeholder: "YYYY-MM-DD".into(),
+                editable: true,
+                clearable: true,
+                show_today: true,
+                monday_first: false,
+                min_date: Some("2026-01-01".into()),
+                max_date: Some("2026-12-31".into()),
+            }));
+        ok_proj.screens[0]
+            .root
+            .children
+            .push(WidgetNode::new(Widget::Calendar {
+                value: Some("2026-06-10".into()),
+                range_mode: true,
+                range_end: Some("2026-06-20".into()),
+                show_today: true,
+                show_clear: true,
+                monday_first: true,
+                min_date: Some("2026-06-01".into()),
+                max_date: Some("2026-06-30".into()),
+            }));
+        assert!(validate(&ok_proj).is_ok());
+
+        let mut bad_date = Project::new("BadDate");
+        bad_date.screens[0]
+            .root
+            .children
+            .push(WidgetNode::new(Widget::DatePicker {
+                value: Some("2026-02-30".into()),
+                placeholder: String::new(),
+                editable: true,
+                clearable: false,
+                show_today: true,
+                monday_first: false,
+                min_date: None,
+                max_date: None,
+            }));
+        let msg = validate(&bad_date).unwrap_err().to_string();
+        assert!(
+            msg.contains("expected a valid YYYY-MM-DD date"),
+            "got: {msg}"
+        );
+
+        let mut inverted = Project::new("InvertedBounds");
+        inverted.screens[0]
+            .root
+            .children
+            .push(WidgetNode::new(Widget::Calendar {
+                value: None,
+                range_mode: false,
+                range_end: None,
+                show_today: false,
+                show_clear: false,
+                monday_first: false,
+                min_date: Some("2026-12-31".into()),
+                max_date: Some("2026-01-01".into()),
+            }));
+        let inv_msg = validate(&inverted).unwrap_err().to_string();
+        assert!(
+            inv_msg.contains("min_date must not be after max_date"),
+            "got: {inv_msg}"
+        );
     }
 
     #[test]

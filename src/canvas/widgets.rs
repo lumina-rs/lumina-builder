@@ -358,6 +358,8 @@ fn render_widget_with_validation_inner(
         | Widget::TextArea { .. }
         | Widget::NumberInput { .. }
         | Widget::ColorPicker
+        | Widget::DatePicker { .. }
+        | Widget::Calendar { .. }
         | Widget::Select { .. } => render_input_widget(
             widget,
             style,
@@ -600,6 +602,47 @@ fn render_input_widget(
             ni.build()
         }
         Widget::ColorPicker => widget_render::render_color_picker(None, None, theme),
+        Widget::DatePicker {
+            value,
+            placeholder,
+            editable,
+            clearable,
+            show_today,
+            monday_first,
+            min_date,
+            max_date,
+        } => widget_render::render_date_picker_static(
+            value.as_deref(),
+            placeholder,
+            *editable,
+            *clearable,
+            *show_today,
+            *monday_first,
+            min_date.as_deref(),
+            max_date.as_deref(),
+            validation,
+            theme,
+        ),
+        Widget::Calendar {
+            value,
+            range_mode,
+            range_end,
+            show_today,
+            show_clear,
+            monday_first,
+            min_date,
+            max_date,
+        } => widget_render::render_calendar_static(
+            value.as_deref(),
+            *range_mode,
+            range_end.as_deref(),
+            *show_today,
+            *show_clear,
+            *monday_first,
+            min_date.as_deref(),
+            max_date.as_deref(),
+            theme,
+        ),
         Widget::Select {
             options,
             selected,

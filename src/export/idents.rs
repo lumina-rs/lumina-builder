@@ -785,6 +785,8 @@ fn infer_bound_prop_rust_type(
             "TextFieldState".to_string()
         }
         (Widget::NumberInput { .. }, "value") => "NumberInputState".to_string(),
+        (Widget::DatePicker { .. }, "value") => "DatePickerState".to_string(),
+        (Widget::Calendar { .. }, "value") => "CalendarState".to_string(),
         (Widget::Checkbox { .. }, "checked") | (Widget::Chip { .. }, "selected") => {
             "bool".to_string()
         }

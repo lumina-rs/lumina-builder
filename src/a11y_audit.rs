@@ -462,6 +462,37 @@ pub fn synthesize_announcement(
                 .or_else(|| non_empty(placeholder))
         }
         Widget::ColorPicker => adjacent_label.map(str::to_string),
+        Widget::DatePicker {
+            value, placeholder, ..
+        } => {
+            if let Some(v) = value.as_deref().and_then(non_empty) {
+                states.push(format!("date \"{v}\""));
+            }
+            states.push("has popup".to_string());
+            adjacent_label
+                .map(str::to_string)
+                .or_else(|| non_empty(placeholder))
+        }
+        Widget::Calendar {
+            value,
+            range_mode,
+            range_end,
+            ..
+        } => {
+            if *range_mode {
+                if let (Some(s), Some(e)) = (
+                    value.as_deref().and_then(non_empty),
+                    range_end.as_deref().and_then(non_empty),
+                ) {
+                    states.push(format!("range \"{s}\" to \"{e}\""));
+                } else if let Some(s) = value.as_deref().and_then(non_empty) {
+                    states.push(format!("range start \"{s}\""));
+                }
+            } else if let Some(v) = value.as_deref().and_then(non_empty) {
+                states.push(format!("selected \"{v}\""));
+            }
+            adjacent_label.map(str::to_string)
+        }
         Widget::Label { text } | Widget::RichLabel { text } => non_empty(text),
         Widget::Image { alt, .. } => non_empty(alt),
         Widget::Icon { name, .. } => non_empty(name),
@@ -1377,6 +1408,8 @@ fn collect_widget_audit_rows(
             | Widget::TextInput { .. }
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
+            | Widget::DatePicker { .. }
+            | Widget::Calendar { .. }
             | Widget::Select { .. }
     );
     let audit_pole =

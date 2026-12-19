@@ -3215,6 +3215,81 @@ fn canvas_color_picker_renders_full_picker_matching_export() {
 }
 
 #[test]
+fn canvas_date_picker_and_calendar_render_real_widgets() {
+    use lumina::ViewTree;
+    use lumina_ui::theme::ObsidianTheme;
+
+    let dp = WidgetNode::new(Widget::DatePicker {
+        value: Some("2026-12-19".into()),
+        placeholder: "YYYY-MM-DD".into(),
+        editable: true,
+        clearable: true,
+        show_today: true,
+        monday_first: false,
+        min_date: None,
+        max_date: None,
+    });
+    let dp_id = dp.id.0.clone();
+
+    let cal = WidgetNode::new(Widget::Calendar {
+        value: Some("2026-12-10".into()),
+        range_mode: true,
+        range_end: Some("2026-12-18".into()),
+        show_today: true,
+        show_clear: true,
+        monday_first: false,
+        min_date: None,
+        max_date: None,
+    });
+    let cal_id = cal.id.0.clone();
+
+    let root = WidgetNode::new(Widget::VStack { gap: Some(12.0) })
+        .with_child(dp)
+        .with_child(cal);
+
+    let canvas = test_canvas();
+    let theme = ObsidianTheme::new();
+    let view = canvas.build(&root, 400.0, 600.0, &theme);
+    let mut tree = ViewTree::new(view).expect("tree");
+    tree.compute_layout(600.0, 700.0).expect("layout");
+
+    let dp_bounds = tree
+        .get_bounds(
+            tree.find_view_by_key(&canvas_node_key(&dp_id))
+                .expect("date picker"),
+        )
+        .expect("date picker bounds");
+    assert!(
+        dp_bounds.width >= 150.0 && dp_bounds.height >= 28.0,
+        "DatePicker canvas preview should have real field bounds: {dp_bounds:?}"
+    );
+
+    let cal_bounds = tree
+        .get_bounds(
+            tree.find_view_by_key(&canvas_node_key(&cal_id))
+                .expect("calendar"),
+        )
+        .expect("calendar bounds");
+    assert!(
+        cal_bounds.width >= 200.0 && cal_bounds.height >= 220.0,
+        "Calendar canvas preview should render the full month grid: {cal_bounds:?}"
+    );
+
+    let mut saw_month_header = false;
+    tree.for_each_view(|v| {
+        if v.text_content()
+            .is_some_and(|tc| tc.text == "December 2026")
+        {
+            saw_month_header = true;
+        }
+    });
+    assert!(
+        saw_month_header,
+        "Calendar canvas preview should show December 2026 for seeded date 2026-12-10"
+    );
+}
+
+#[test]
 fn canvas_scroll_view_reserves_gutter_and_preserves_overflow_height() {
     use lumina::{Role, ViewTree};
     use lumina_ui::theme::ObsidianTheme;

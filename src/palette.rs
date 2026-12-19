@@ -1,6 +1,6 @@
 //! Palette — widget catalog sidebar.
 //!
-//! Categorized list of all 36 widget types with collapsible categories,
+//! Categorized list of all 40 widget types with collapsible categories,
 //! search/filter, drag-to-canvas, and tooltip previews.
 
 use std::cell::RefCell;
@@ -132,6 +132,14 @@ const CATEGORIES: &[WidgetCategory] = &[
             WidgetEntry {
                 name: "ColorPicker",
                 description: "Color selection control",
+            },
+            WidgetEntry {
+                name: "DatePicker",
+                description: "Date input with popover calendar",
+            },
+            WidgetEntry {
+                name: "Calendar",
+                description: "Inline single-date or date-range calendar grid",
             },
             WidgetEntry {
                 name: "Select",

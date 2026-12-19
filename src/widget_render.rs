@@ -19,7 +19,10 @@ use lumina::{
 use lumina_ui::Radius;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack, zstack};
 use lumina_ui::theme::{ShadowLevel, Space, StyledText, TextMetrics, TextTier, Theme};
-use lumina_ui::widgets::{self, ButtonVariant as UiButtonVariant, Hsv, MenuEntry, menu, menu_item};
+use lumina_ui::widgets::{
+    self, ButtonVariant as UiButtonVariant, CalendarState, CivilDate, DatePickerState, Hsv,
+    MenuEntry, Weekday, menu, menu_item,
+};
 
 use crate::assets::{AssetStore, ImageAssetStatus, ImageBoxSizing};
 use crate::custom_widgets::CustomWidgetRegistry;
@@ -134,6 +137,8 @@ pub(crate) fn apply_outer_layout_to_style(
         | Widget::TextArea { .. }
         | Widget::NumberInput { .. }
         | Widget::ColorPicker
+        | Widget::DatePicker { .. }
+        | Widget::Calendar { .. }
         | Widget::Select { .. }
         | Widget::Label { .. }
         | Widget::Image { .. }
@@ -703,6 +708,86 @@ pub(crate) fn render_color_picker(
         cp = cp.on_change(move |_| cb());
     }
     cp.build()
+}
+
+/// Parses an optional ISO date string (`YYYY-MM-DD`) stored on a `Widget::DatePicker`
+/// or `Widget::Calendar` node.
+pub(crate) fn parse_optional_date(raw: Option<&str>) -> Option<CivilDate> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(CivilDate::parse_flexible)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_date_picker_static(
+    value: Option<&str>,
+    placeholder: &str,
+    editable: bool,
+    clearable: bool,
+    show_today: bool,
+    monday_first: bool,
+    min_date: Option<&str>,
+    max_date: Option<&str>,
+    validation: Option<lumina_ui::ValidationResult>,
+    theme: &dyn Theme,
+) -> View {
+    let state = DatePickerState::new(parse_optional_date(value));
+    let mut dp = widgets::date_picker(&state)
+        .editable(editable)
+        .clearable(clearable)
+        .show_today(show_today)
+        .theme(theme);
+    if !placeholder.is_empty() {
+        dp = dp.placeholder(placeholder);
+    }
+    if monday_first {
+        dp = dp.week_start(Weekday::Monday);
+    }
+    if let Some(min) = parse_optional_date(min_date) {
+        dp = dp.min_date(min);
+    }
+    if let Some(max) = parse_optional_date(max_date) {
+        dp = dp.max_date(max);
+    }
+    if let Some(v) = validation {
+        dp = dp.validation(v);
+    }
+    dp.build()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_calendar_static(
+    value: Option<&str>,
+    range_mode: bool,
+    range_end: Option<&str>,
+    show_today: bool,
+    show_clear: bool,
+    monday_first: bool,
+    min_date: Option<&str>,
+    max_date: Option<&str>,
+    theme: &dyn Theme,
+) -> View {
+    let start = parse_optional_date(value);
+    let end = parse_optional_date(range_end);
+    let state = if range_mode {
+        CalendarState::range(start, end)
+    } else {
+        CalendarState::new(start)
+    };
+    let mut cal = widgets::calendar(&state)
+        .show_today(show_today)
+        .show_clear(show_clear)
+        .theme(theme);
+    if monday_first {
+        cal = cal.week_start(Weekday::Monday);
+    }
+    if let Some(min) = parse_optional_date(min_date) {
+        cal = cal.min_date(min);
+    }
+    if let Some(max) = parse_optional_date(max_date) {
+        cal = cal.max_date(max);
+    }
+    cal.build()
 }
 
 pub(crate) fn render_label(

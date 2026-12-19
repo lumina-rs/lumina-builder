@@ -1085,9 +1085,15 @@ pub(super) fn infer_prop_kind_for_widget_field(
                 default: value.clone(),
             }
         }
+        (Widget::DatePicker { value, .. } | Widget::Calendar { value, .. }, "value") => {
+            ComponentPropKind::String {
+                default: value.clone().unwrap_or_default(),
+            }
+        }
         (
             Widget::TextInput { placeholder, .. }
             | Widget::TextArea { placeholder, .. }
+            | Widget::DatePicker { placeholder, .. }
             | Widget::Select { placeholder, .. },
             "placeholder",
         ) => ComponentPropKind::String {
