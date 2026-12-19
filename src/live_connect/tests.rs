@@ -1021,3 +1021,199 @@ fn live_tree_reveal_scrolls_offscreen_selection_and_latches_across_rebuild_churn
         after.offset()
     );
 }
+
+#[test]
+fn normalize_listen_addr_handles_common_inputs_and_errors() {
+    assert_eq!(normalize_listen_addr("9229").unwrap(), "127.0.0.1:9229");
+    assert_eq!(normalize_listen_addr(":9230").unwrap(), "127.0.0.1:9230");
+    assert_eq!(
+        normalize_listen_addr("localhost:9231").unwrap(),
+        "127.0.0.1:9231"
+    );
+    assert_eq!(
+        normalize_listen_addr("ws://127.0.0.1:9232").unwrap(),
+        "127.0.0.1:9232"
+    );
+    assert_eq!(normalize_listen_addr("127.0.0.1:0").unwrap(), "127.0.0.1:0");
+    assert!(normalize_listen_addr("").is_err());
+    assert!(normalize_listen_addr("   ").is_err());
+    assert!(normalize_listen_addr("http://127.0.0.1:9229").is_err());
+    assert!(normalize_listen_addr("127.0.0.1 9229").is_err());
+    assert!(normalize_listen_addr("127.0.0.1").is_err());
+}
+
+#[test]
+fn listen_mode_accepts_browser_client_and_survives_page_reload() {
+    let state = LiveConnectState::new();
+    state.listen("127.0.0.1:0");
+
+    // Wait for the listener thread to bind an ephemeral port and publish its URL.
+    let mut bound_url = String::new();
+    assert!(
+        eventually(Duration::from_secs(3), || {
+            state.poll_events();
+            if let ConnectionStatus::Listening { address } = state.status.get_untracked()
+                && !address.ends_with(":0")
+            {
+                bound_url = address;
+                return true;
+            }
+            false
+        }),
+        "listener should bind an ephemeral port and report ConnectionStatus::Listening"
+    );
+
+    // First browser tab connects out to Builder's listener.
+    let (mut browser_ws, _) =
+        tungstenite::connect(bound_url.as_str()).expect("browser client connect");
+    if let tungstenite::stream::MaybeTlsStream::Plain(stream) = browser_ws.get_mut() {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    }
+
+    assert!(
+        eventually(Duration::from_secs(3), || {
+            state.poll_events();
+            state.is_connected()
+        }),
+        "builder should transition to Connected when browser dials in"
+    );
+
+    // Builder immediately requests an initial snapshot.
+    let first_msg = browser_ws.read().expect("initial RequestSnapshot");
+    assert!(
+        matches!(
+            first_msg,
+            tungstenite::Message::Text(ref t)
+                if matches!(
+                    serde_json::from_str::<ProtocolMessage>(t),
+                    Ok(ProtocolMessage::Command(InspectorCommand::RequestSnapshot))
+                )
+        ),
+        "expected RequestSnapshot from builder, got {first_msg:?}"
+    );
+
+    // Browser sends a snapshot.
+    let snap1_json = serde_json::to_string(&ProtocolMessage::Snapshot {
+        root: sample_snapshot(100),
+    })
+    .expect("serialize snapshot");
+    browser_ws
+        .send(tungstenite::Message::Text(snap1_json.into()))
+        .expect("send snapshot");
+    browser_ws.flush().expect("flush snapshot");
+
+    assert!(
+        eventually(Duration::from_secs(3), || {
+            state.poll_events();
+            state
+                .snapshot
+                .with_untracked(|s| s.as_ref().is_some_and(|r| r.id == 100))
+        }),
+        "builder should ingest snapshot pushed by browser client"
+    );
+
+    // Builder sends a Highlight command; browser receives it.
+    state.hover_node(Some(102));
+    let cmd_msg = browser_ws.read().expect("Highlight command");
+    assert!(
+        matches!(
+            cmd_msg,
+            tungstenite::Message::Text(ref t)
+                if matches!(
+                    serde_json::from_str::<ProtocolMessage>(t),
+                    Ok(ProtocolMessage::Command(InspectorCommand::Highlight { id: 102 }))
+                )
+        ),
+        "expected Highlight {{ id: 102 }} on browser socket, got {cmd_msg:?}"
+    );
+
+    // Simulate browser tab reload: close the first socket.
+    let _ = browser_ws.close(None);
+    drop(browser_ws);
+
+    assert!(
+        eventually(Duration::from_secs(3), || {
+            state.poll_events();
+            matches!(
+                state.status.get_untracked(),
+                ConnectionStatus::Listening { .. }
+            ) && state.snapshot.with_untracked(Option::is_none)
+        }),
+        "after browser closes/reloads, builder must stay Listening and clear stale snapshot"
+    );
+
+    // Reloaded browser tab reconnects on the exact same port.
+    let (mut reloaded_ws, _) =
+        tungstenite::connect(bound_url.as_str()).expect("reloaded browser reconnect");
+    let snap2_json = serde_json::to_string(&ProtocolMessage::Snapshot {
+        root: sample_snapshot(200),
+    })
+    .expect("serialize second snapshot");
+    reloaded_ws
+        .send(tungstenite::Message::Text(snap2_json.into()))
+        .expect("send second snapshot");
+    reloaded_ws.flush().expect("flush second snapshot");
+
+    assert!(
+        eventually(Duration::from_secs(3), || {
+            state.poll_events();
+            state.is_connected()
+                && state
+                    .snapshot
+                    .with_untracked(|s| s.as_ref().is_some_and(|r| r.id == 200))
+        }),
+        "reloaded browser tab should seamlessly re-attach and stream new snapshots"
+    );
+
+    state.disconnect();
+    assert_eq!(state.status.get_untracked(), ConnectionStatus::Disconnected);
+}
+
+#[test]
+fn listen_dialog_layout_with_listening_and_error_banners_has_non_overlapping_regions() {
+    ensure_test_theme();
+
+    for status in [
+        ConnectionStatus::Disconnected,
+        ConnectionStatus::Listening {
+            address: "ws://127.0.0.1:9229".into(),
+        },
+        ConnectionStatus::Error {
+            address: "ws://127.0.0.1:9229".into(),
+            message: "Could not bind 127.0.0.1:9229: Address already in use".into(),
+        },
+    ] {
+        let state = LiveConnectState::new();
+        state.mode.set(ConnectMode::Listen);
+        state.status.set(status.clone());
+
+        let dialog_view = build_connect_dialog_content(&state);
+        let mut tree = ViewTree::new(dialog_view).expect("listen dialog tree");
+        tree.compute_layout(1280.0, 800.0)
+            .expect("listen dialog layout");
+
+        let root_bounds = tree.get_bounds(tree.root().id()).expect("root bounds");
+        assert!(
+            root_bounds.width >= 440.0,
+            "listen dialog width too narrow for {status:?}: {root_bounds:?}"
+        );
+        let top_children = tree.root().child_views();
+        assert!(
+            top_children.len() >= 3,
+            "dialog_shell should have header, body, footer for {status:?}"
+        );
+        let mut prev_bottom = root_bounds.y - 0.5;
+        for child in top_children {
+            let b = tree.get_bounds(child.id()).expect("child bounds");
+            assert!(
+                b.y >= prev_bottom - 0.5,
+                "dialog_shell section overlapped for {status:?}: prev_bottom={prev_bottom}, bounds={b:?}"
+            );
+            assert!(
+                b.height >= 1.0,
+                "dialog_shell section/separator collapsed for {status:?}: {b:?}"
+            );
+            prev_bottom = b.y + b.height;
+        }
+    }
+}

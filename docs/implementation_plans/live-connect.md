@@ -29,6 +29,8 @@ Lumina Builder acts as a **runtime inspector** for any running Lumina applicatio
 
 ### Connecting
 
+#### Desktop apps (Connect to App)
+
 1. Run your Lumina app with `devtools` enabled:
    ```bash
    cargo run --features devtools
@@ -36,7 +38,15 @@ Lumina Builder acts as a **runtime inspector** for any running Lumina applicatio
    LUMINA_DEVTOOLS_PORT=9230 cargo run --features devtools
    ```
 2. Open Lumina Builder on desktop and click **Connect** in the toolbar.
-3. Enter the target address (`localhost:9229`, `127.0.0.1:9230`, or `ws://...`) and click **Connect**.
+3. Select **Connect to App**, enter the target address (`localhost:9229`, `127.0.0.1:9230`, or `ws://...`), and click **Connect**.
+
+#### Browser / WASM apps (Listen for Browser)
+
+Browsers cannot bind a listening TCP socket, so the connection direction is reversed:
+
+1. In Lumina Builder, click **Connect**, switch to **Listen for Browser**, enter a local bind address (`127.0.0.1:9229` by default), and click **Start Listening**.
+2. Run your web app with `devtools` enabled (e.g. `trunk serve --features devtools`). On `wasm32`, `lumina-ui` wires `lumina-devtools::WasmDevToolsClient`, which dials `ws://127.0.0.1:9229` automatically with reconnect backoff (override via `?devtools=9230`, `?devtools=wss://...`, or disable with `?devtools=off`).
+3. Reloading the browser tab returns Builder to **Listening** and automatically re-attaches when the reloaded page connects.
 
 ### Inspecting
 

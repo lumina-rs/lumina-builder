@@ -107,6 +107,7 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
     let addr_label = status.short_address().unwrap_or("Disconnected").to_string();
     let status_dot_color = match status {
         ConnectionStatus::Connected { .. } => tc.success,
+        ConnectionStatus::Listening { .. } => tc.primary,
         ConnectionStatus::Connecting { .. } => tc.warning,
         ConnectionStatus::Error { .. } => tc.error,
         ConnectionStatus::Disconnected => tc.text_tertiary,
@@ -127,7 +128,12 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
         .build()
         .with_style(|s| s.min_width(0.0).flex_grow(1.0));
 
-    let disconnect_btn = widgets::button("Disconnect")
+    let stop_label = if matches!(status, ConnectionStatus::Listening { .. }) {
+        "Stop"
+    } else {
+        "Disconnect"
+    };
+    let disconnect_btn = widgets::button(stop_label)
         .variant(ButtonVariant::Ghost)
         .on_click(clone!([state], move || state.disconnect()))
         .build();
@@ -465,6 +471,14 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
 
     let sep = divider().build().no_shrink();
 
+    let status = state.status.get();
+    let empty_msg = match &status {
+        ConnectionStatus::Listening { address } => {
+            format!("Listening on {address} \u{2014} open or reload your Lumina web app to attach.")
+        }
+        _ => "Connected \u{2014} waiting for the app to render a frame.".to_string(),
+    };
+
     let stage = match snapshot.as_ref() {
         None => View::new()
             .style(
@@ -475,12 +489,7 @@ fn build_live_wireframe_pane(state: &LiveConnectState) -> View {
                     .center()
                     .background(tc.background),
             )
-            .child(
-                label("Connected \u{2014} waiting for the app to render a frame.")
-                    .body()
-                    .secondary()
-                    .build(),
-            ),
+            .child(label(empty_msg).body().secondary().build()),
         Some(root) => {
             let root_w = root.bounds[2].max(1.0);
             let root_h = root.bounds[3].max(1.0);

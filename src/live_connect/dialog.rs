@@ -4,11 +4,11 @@ use lumina::{FontWeight, Overflow, View, clone};
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, AlertVariant, ButtonVariant, ControlSize, alert, dialog_shell, text_input,
-    with_control_size,
+    self, AlertVariant, ButtonVariant, ControlSize, alert, dialog_shell,
+    segmented_control_controlled, text_input, with_control_size,
 };
 
-use super::{ConnectionStatus, LiveConnectState};
+use super::{ConnectMode, ConnectionStatus, LiveConnectState};
 
 impl LiveConnectState {
     /// Builds the Live Connect modal overlay (controlled by `self.dialog_open`).
@@ -38,44 +38,111 @@ pub(super) fn build_connect_dialog_content(state: &LiveConnectState) -> View {
 fn build_connect_dialog_content_inner(state: &LiveConnectState) -> View {
     let theme = ThemeContext::current_theme();
     let status = state.status.get();
+    let mode = state.mode.get();
 
     let is_connecting = matches!(status, ConnectionStatus::Connecting { .. });
+    let is_listening = matches!(status, ConnectionStatus::Listening { .. });
     let is_connected = matches!(status, ConnectionStatus::Connected { .. });
 
     let mut body_items: Vec<View> = Vec::new();
 
-    body_items.push(
-        label(
-            "Connect to a running Lumina app built with --features devtools to inspect its live widget tree, layout bounds, and properties.",
-        ).body().secondary()
-        .build()
-        .fill_width(),
-    );
-
-    let field_label = label("Target address")
-        .tier(TextTier::Caption)
-        .weight(FontWeight::SemiBold)
-        .build();
-
-    let addr_input = text_input(&state.address_input)
-        .placeholder("localhost:9229")
-        .request_focus()
-        .on_submit(clone!([state], move |_| state.connect_from_input()))
-        .build()
-        .fill_width();
-
-    let hint = label(
-        "Enter host:port (e.g. localhost:9229). Target apps listen on 9229 by default, or LUMINA_DEVTOOLS_PORT at launch.",
-    ).caption().tertiary()
+    let mode_picker = segmented_control_controlled(
+        &["Connect to App", "Listen for Browser"],
+        Some(usize::from(mode == ConnectMode::Listen)),
+        clone!([state.mode => mode_sig], move |idx| {
+            mode_sig.set(if idx == 1 {
+                ConnectMode::Listen
+            } else {
+                ConnectMode::Connect
+            });
+        }),
+    )
+    .key("live-connect-mode-picker")
+    .label("Connection mode")
+    .full_width(true)
     .build()
-    .fill_width();
+    .no_shrink();
 
-    body_items.push(
-        vstack([field_label, addr_input, hint])
-            .gap(Space::Xs)
+    body_items.push(mode_picker);
+
+    match mode {
+        ConnectMode::Connect => {
+            body_items.push(
+                label(
+                    "Connect to a running desktop Lumina app built with --features devtools to inspect its live widget tree, layout bounds, and properties.",
+                )
+                .body()
+                .secondary()
+                .build()
+                .fill_width(),
+            );
+
+            let field_label = label("Target address")
+                .tier(TextTier::Caption)
+                .weight(FontWeight::SemiBold)
+                .build();
+
+            let addr_input = text_input(&state.address_input)
+                .placeholder("localhost:9229")
+                .request_focus()
+                .on_submit(clone!([state], move |_| state.connect_from_input()))
+                .build()
+                .fill_width();
+
+            let hint = label(
+                "Enter host:port (e.g. localhost:9229). Target apps listen on 9229 by default, or LUMINA_DEVTOOLS_PORT at launch.",
+            )
+            .caption()
+            .tertiary()
             .build()
-            .fill_width(),
-    );
+            .fill_width();
+
+            body_items.push(
+                vstack([field_label, addr_input, hint])
+                    .gap(Space::Xs)
+                    .build()
+                    .fill_width(),
+            );
+        }
+        ConnectMode::Listen => {
+            body_items.push(
+                label(
+                    "Listen locally for a browser (WASM) Lumina app built with --features devtools to attach for live inspection and editing.",
+                )
+                .body()
+                .secondary()
+                .build()
+                .fill_width(),
+            );
+
+            let field_label = label("Listen address")
+                .tier(TextTier::Caption)
+                .weight(FontWeight::SemiBold)
+                .build();
+
+            let listen_input = text_input(&state.listen_input)
+                .placeholder("127.0.0.1:9229")
+                .request_focus()
+                .on_submit(clone!([state], move |_| state.listen_from_input()))
+                .build()
+                .fill_width();
+
+            let hint = label(
+                "Run your web app with --features devtools (e.g. trunk serve --features devtools). Override the target with ?devtools=9229.",
+            )
+            .caption()
+            .tertiary()
+            .build()
+            .fill_width();
+
+            body_items.push(
+                vstack([field_label, listen_input, hint])
+                    .gap(Space::Xs)
+                    .build()
+                    .fill_width(),
+            );
+        }
+    }
 
     match &status {
         ConnectionStatus::Connected { address } => {
@@ -83,6 +150,17 @@ fn build_connect_dialog_content_inner(state: &LiveConnectState) -> View {
                 alert("Connected")
                     .variant(AlertVariant::Success)
                     .detail(format!("Streaming live snapshots from {address}."))
+                    .build()
+                    .no_shrink(),
+            );
+        }
+        ConnectionStatus::Listening { address } => {
+            body_items.push(
+                alert("Listening for browser\u{2026}")
+                    .variant(AlertVariant::Info)
+                    .detail(format!(
+                        "Waiting on {address}. Open or reload your Lumina web app to attach."
+                    ))
                     .build()
                     .no_shrink(),
             );
@@ -122,32 +200,51 @@ fn build_connect_dialog_content_inner(state: &LiveConnectState) -> View {
     });
 
     let density = theme.density().scale;
-    let dlg_w = 480.0_f32.min(540.0 / density);
+    let dlg_w = 500.0_f32.min(560.0 / density);
     let dlg_h = if matches!(status, ConnectionStatus::Disconnected) {
-        284.0_f32.min(326.0 / density)
+        336.0_f32.min(380.0 / density)
     } else {
-        356.0_f32.min(406.0 / density)
+        412.0_f32.min(460.0 / density)
     };
 
-    let confirm_label = if is_connecting {
-        "Connecting\u{2026}"
-    } else if is_connected {
-        "Reconnect"
-    } else {
-        "Connect"
+    let confirm_label = match mode {
+        ConnectMode::Connect => {
+            if is_connecting {
+                "Connecting\u{2026}"
+            } else if is_connected {
+                "Reconnect"
+            } else {
+                "Connect"
+            }
+        }
+        ConnectMode::Listen => {
+            if is_listening || is_connected {
+                "Restart Listener"
+            } else {
+                "Start Listening"
+            }
+        }
     };
 
     let mut shell = dialog_shell("Live Connect", body)
-        .subtitle("Inspect a running Lumina application")
+        .subtitle("Inspect a running desktop or browser Lumina application")
         .size(dlg_w, dlg_h)
         .cancel_label("Close")
         .on_cancel(clone!([state], move || state.close_dialog()))
         .confirm_label(confirm_label)
         .confirm_disabled(is_connecting)
-        .on_confirm(clone!([state], move || state.connect_from_input()));
+        .on_confirm(clone!([state], move || match state.mode.get_untracked() {
+            ConnectMode::Connect => state.connect_from_input(),
+            ConnectMode::Listen => state.listen_from_input(),
+        }));
 
-    if is_connected {
-        let disconnect_btn = widgets::button("Disconnect")
+    if is_connected || is_listening {
+        let stop_label = if is_listening {
+            "Stop Listening"
+        } else {
+            "Disconnect"
+        };
+        let disconnect_btn = widgets::button(stop_label)
             .variant(ButtonVariant::Danger)
             .on_click(clone!([state], move || {
                 state.disconnect();

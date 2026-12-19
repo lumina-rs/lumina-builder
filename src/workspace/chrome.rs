@@ -1416,6 +1416,48 @@ impl Workspace {
                         .build(),
                 )
             }
+            ConnectionStatus::Listening { .. } => {
+                let pill_text = format!("Listening \u{00B7} {}", status.pill_label());
+                let (tint_bg, tint_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
+                let bg = if live_active { active_bg } else { tint_bg };
+                let dot = View::new().style(
+                    Style::new()
+                        .width(7.0)
+                        .height(7.0)
+                        .corner_radius(Radius::Full)
+                        .background(tint_fg)
+                        .flex_shrink(0.0),
+                );
+                let text = label(&pill_text)
+                    .caption()
+                    .color(if live_active { tc.text } else { tint_fg })
+                    .weight(lumina::FontWeight::SemiBold)
+                    .build();
+                let pill = interactive_surface(
+                    lumina_ui::layout::hstack([dot, text])
+                        .gap(Space::Xs)
+                        .build(),
+                )
+                .key("tb-live-connect-pill")
+                .active(live_active)
+                .padding_vh(Space::Px(0.0), Space::Sm)
+                .corner_radius(Radius::Px(btn_radius))
+                .background(bg)
+                .label("Live Connect listener settings")
+                .on_click(clone!([self.live_connect => lc], move || {
+                    lc.mode.set(crate::live_connect::ConnectMode::Listen);
+                    lc.open_dialog();
+                }))
+                .build()
+                .with_style(|s| s.height(btn_size).center());
+                ToolbarItem::custom(
+                    Tooltip::new("Listening for a browser Lumina app — click to configure or stop")
+                        .key("tb-live-connect-tip")
+                        .trigger(pill)
+                        .placement(OverlayAlignment::Bottom)
+                        .build(),
+                )
+            }
             ConnectionStatus::Connecting { .. } => ToolbarItem::custom(
                 widgets::button("Connecting\u{2026}")
                     .variant(widgets::ButtonVariant::Secondary)
@@ -1847,26 +1889,50 @@ impl Workspace {
             }
 
             let lc_status = self.live_connect.status.get();
-            if matches!(
-                lc_status,
-                crate::live_connect::ConnectionStatus::Connected { .. }
-            ) {
-                let live_pill = interactive_surface(
-                    label(format!("\u{25CF} Live \u{00B7} {}", lc_status.pill_label()))
+            match &lc_status {
+                crate::live_connect::ConnectionStatus::Connected { .. } => {
+                    let live_pill = interactive_surface(
+                        label(format!("\u{25CF} Live \u{00B7} {}", lc_status.pill_label()))
+                            .caption()
+                            .color(tc.success)
+                            .weight(lumina::FontWeight::SemiBold)
+                            .build(),
+                    )
+                    .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                    .background(tc.success.with_alpha(0.14))
+                    .corner_radius(Radius::Px(4.0))
+                    .label("Return to Live Connect")
+                    .on_click(clone!([self.live_connect => lc], move || {
+                        lc.view_active.set(true)
+                    }))
+                    .build();
+                    center_items.push(live_pill);
+                }
+                crate::live_connect::ConnectionStatus::Listening { .. } => {
+                    let (pill_bg, pill_fg) =
+                        crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
+                    let listen_pill = interactive_surface(
+                        label(format!(
+                            "\u{25CF} Listening \u{00B7} {}",
+                            lc_status.pill_label()
+                        ))
                         .caption()
-                        .color(tc.success)
+                        .color(pill_fg)
                         .weight(lumina::FontWeight::SemiBold)
                         .build(),
-                )
-                .padding_vh(Space::Px(1.0), Space::Px(6.0))
-                .background(tc.success.with_alpha(0.14))
-                .corner_radius(Radius::Px(4.0))
-                .label("Return to Live Connect")
-                .on_click(clone!([self.live_connect => lc], move || {
-                    lc.view_active.set(true)
-                }))
-                .build();
-                center_items.push(live_pill);
+                    )
+                    .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                    .background(pill_bg)
+                    .corner_radius(Radius::Px(4.0))
+                    .label("Open Live Connect listener settings")
+                    .on_click(clone!([self.live_connect => lc], move || {
+                        lc.mode.set(crate::live_connect::ConnectMode::Listen);
+                        lc.open_dialog();
+                    }))
+                    .build();
+                    center_items.push(listen_pill);
+                }
+                _ => {}
             }
         }
 
@@ -2154,13 +2220,26 @@ impl Workspace {
         let override_count = self.live_connect.total_override_count.get();
 
         let addr = status.short_address().unwrap_or("Disconnected").to_string();
+        let is_listening = matches!(
+            status,
+            crate::live_connect::ConnectionStatus::Listening { .. }
+        );
 
+        let (_, listening_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
         let left_items = vec![
-            label(format!("\u{25CF} Live: {addr}"))
-                .caption()
-                .color(tc.success)
-                .weight(lumina::FontWeight::SemiBold)
-                .build(),
+            label(if is_listening {
+                format!("\u{25CF} Listening: {addr}")
+            } else {
+                format!("\u{25CF} Live: {addr}")
+            })
+            .caption()
+            .color(if is_listening {
+                listening_fg
+            } else {
+                tc.success
+            })
+            .weight(lumina::FontWeight::SemiBold)
+            .build(),
         ];
 
         let center_text = match snapshot.as_ref() {
@@ -2170,6 +2249,7 @@ impl Workspace {
                 root.bounds[2],
                 root.bounds[3]
             ),
+            None if is_listening => "Waiting for browser app\u{2026}".to_string(),
             None => "Waiting for snapshot\u{2026}".to_string(),
         };
         let center_items = vec![label(center_text).caption().build()];
@@ -2195,16 +2275,24 @@ impl Workspace {
         }
         right_items.push(
             interactive_surface(
-                label("Disconnect")
-                    .caption()
-                    .color(tc.error)
-                    .weight(lumina::FontWeight::SemiBold)
-                    .build(),
+                label(if is_listening {
+                    "Stop Listening"
+                } else {
+                    "Disconnect"
+                })
+                .caption()
+                .color(tc.error)
+                .weight(lumina::FontWeight::SemiBold)
+                .build(),
             )
             .padding_vh(Space::Px(1.0), Space::Px(6.0))
             .background(tc.error.with_alpha(0.12))
             .corner_radius(Radius::Px(4.0))
-            .label("Disconnect Live Connect")
+            .label(if is_listening {
+                "Stop Live Connect listener"
+            } else {
+                "Disconnect Live Connect"
+            })
             .on_click(clone!([self.live_connect => lc], move || lc.disconnect()))
             .build(),
         );

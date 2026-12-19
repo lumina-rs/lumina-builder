@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::ErrorKind;
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -38,6 +38,19 @@ pub use snippet::format_live_overrides_rust;
 
 /// Default address pre-filled in the Connect dialog.
 pub const DEFAULT_ADDRESS: &str = "localhost:9229";
+
+/// Default local bind address pre-filled in Listen (browser) mode.
+pub const DEFAULT_LISTEN_ADDRESS: &str = "127.0.0.1:9229";
+
+/// Connection direction selected in the Live Connect dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConnectMode {
+    /// Dial out to a native desktop Lumina app listening on WebSocket.
+    #[default]
+    Connect,
+    /// Bind a local WebSocket listener so a browser (WASM) Lumina app can dial in.
+    Listen,
+}
 
 /// Connection timeout for the initial TCP handshake so an unreachable port
 /// reports an error promptly instead of blocking the worker thread.
@@ -76,6 +89,8 @@ pub enum ConnectionStatus {
     Disconnected,
     /// Opening TCP + WebSocket handshake with `address`.
     Connecting { address: String },
+    /// Bound locally on `address`, waiting for a browser (WASM) Lumina app to dial in.
+    Listening { address: String },
     /// Actively connected to `address`.
     Connected { address: String },
     /// Connection failed or dropped with a human-readable message.
@@ -87,6 +102,7 @@ impl ConnectionStatus {
     pub fn short_address(&self) -> Option<&str> {
         let raw = match self {
             Self::Connecting { address }
+            | Self::Listening { address }
             | Self::Connected { address }
             | Self::Error { address, .. } => address.as_str(),
             Self::Disconnected => return None,
@@ -110,6 +126,10 @@ impl ConnectionStatus {
 /// Non-snapshot events pushed from the WebSocket worker thread to the UI.
 #[derive(Debug, Clone)]
 enum LiveEvent {
+    Listening {
+        session: u64,
+        address: String,
+    },
     Connected {
         session: u64,
         address: String,
@@ -181,8 +201,12 @@ pub struct LiveConnectState {
     pub view_active: Signal<bool>,
     /// Whether the Connect / Disconnect modal dialog is open.
     pub dialog_open: Signal<bool>,
+    /// Selected connection mode in the Live Connect modal (`Connect` vs `Listen`).
+    pub mode: Signal<ConnectMode>,
     /// Target address input field (`localhost:9229`).
     pub address_input: TextFieldState,
+    /// Local listen address input field (`127.0.0.1:9229`) for browser apps.
+    pub listen_input: TextFieldState,
     /// Latest live widget tree snapshot received from the connected app.
     pub snapshot: Signal<Option<WidgetSnapshot>>,
     /// Currently selected live widget ID (`ViewId.0`).
@@ -229,7 +253,9 @@ impl LiveConnectState {
             status: Signal::new(ConnectionStatus::Disconnected),
             view_active: Signal::new(false),
             dialog_open: Signal::new(false),
+            mode: Signal::new(ConnectMode::Connect),
             address_input: TextFieldState::new(DEFAULT_ADDRESS),
+            listen_input: TextFieldState::new(DEFAULT_LISTEN_ADDRESS),
             snapshot: Signal::new(None),
             selected_id: Signal::new(None),
             hovered_id: Signal::new(None),
@@ -296,6 +322,88 @@ impl LiveConnectState {
     pub fn connect_from_input(&self) {
         let raw = self.address_input.get();
         self.connect(&raw);
+    }
+
+    /// Starts listening for incoming browser (WASM) Lumina apps on the address
+    /// currently entered in `listen_input`.
+    pub fn listen_from_input(&self) {
+        let raw = self.listen_input.get();
+        self.listen(&raw);
+    }
+
+    /// Binds a local WebSocket server and waits for a browser (WASM) Lumina app
+    /// built with `--features devtools` to connect in.
+    ///
+    /// When a connected browser tab reloads or closes, the listener stays bound
+    /// and returns to [`ConnectionStatus::Listening`] so the reloaded tab
+    /// re-attaches automatically.
+    pub fn listen(&self, raw_address: &str) {
+        let bind_addr = match normalize_listen_addr(raw_address) {
+            Ok(addr) => addr,
+            Err(message) => {
+                self.status.set(ConnectionStatus::Error {
+                    address: raw_address.trim().to_string(),
+                    message,
+                });
+                return;
+            }
+        };
+
+        self.stop_worker(false);
+
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let (session_id, main_sender) = {
+            let mut rt = self.runtime.borrow_mut();
+            rt.session_id = rt.session_id.wrapping_add(1).max(1);
+            rt.cmd_tx = Some(cmd_tx);
+            rt.stop_flag = Some(Arc::clone(&stop_flag));
+            rt.selected_fingerprint = None;
+            rt.last_revealed_path = None;
+            rt.last_sent_hover = None;
+            rt.auto_expanded_initial = false;
+            (rt.session_id, rt.main_sender.clone())
+        };
+
+        if let Ok(mut q) = self.events.lock() {
+            q.latest_snapshot = None;
+            q.events.clear();
+        }
+        self.snapshot.set_unchecked(None);
+        self.selected_id.set(None);
+        self.hovered_id.set(None);
+        self.node_style.set(None);
+        self.node_style_unavailable.set(None);
+        self.total_override_count.set(0);
+        self.editor_cache.clear();
+        self.expanded_paths.set(HashSet::new());
+        let initial_url = format!("ws://{bind_addr}");
+        self.status.set(ConnectionStatus::Listening {
+            address: initial_url.clone(),
+        });
+
+        let spawn_result = thread::Builder::new()
+            .name("lumina-builder-live-listen".into())
+            .spawn(clone!(
+                [self.events => events, bind_addr => thread_bind],
+                move || {
+                    run_ws_listener(
+                        session_id,
+                        thread_bind,
+                        cmd_rx,
+                        stop_flag,
+                        events,
+                        main_sender,
+                    );
+                }
+            ));
+
+        if let Err(err) = spawn_result {
+            self.status.set(ConnectionStatus::Error {
+                address: initial_url,
+                message: format!("Failed to start listener thread: {err}"),
+            });
+        }
     }
 
     /// Connects to a running Lumina app's devtools WebSocket server.
@@ -621,6 +729,23 @@ impl LiveConnectState {
 
         for event in drained {
             match event {
+                LiveEvent::Listening { session, address } if session == active_session => {
+                    {
+                        let mut rt = self.runtime.borrow_mut();
+                        rt.selected_fingerprint = None;
+                        rt.last_revealed_path = None;
+                        rt.last_sent_hover = None;
+                        rt.auto_expanded_initial = false;
+                    }
+                    self.status.set(ConnectionStatus::Listening { address });
+                    self.snapshot.set_unchecked(None);
+                    self.selected_id.set(None);
+                    self.hovered_id.set(None);
+                    self.node_style.set(None);
+                    self.node_style_unavailable.set(None);
+                    self.total_override_count.set(0);
+                    self.editor_cache.clear();
+                }
                 LiveEvent::Connected { session, address } if session == active_session => {
                     self.status.set(ConnectionStatus::Connected { address });
                     self.dialog_open.set(false);
@@ -827,6 +952,54 @@ pub fn normalize_ws_url(raw: &str) -> Result<String, String> {
     Ok(format!("ws://{trimmed}"))
 }
 
+/// Normalizes a user-entered listen address into a `host:port` TCP bind address.
+///
+/// Bare ports (`9229`, `:9229`) and `localhost:<port>` bind to `127.0.0.1:<port>`
+/// so the unauthenticated inspector stays loopback-only by default.
+pub fn normalize_listen_addr(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Enter a listen port or address such as 127.0.0.1:9229.".to_string());
+    }
+    if trimmed.contains(char::is_whitespace) {
+        return Err("Listen address cannot contain spaces.".to_string());
+    }
+    let stripped = if let Some(rest) = trimmed.strip_prefix("ws://") {
+        rest.split('/').next().unwrap_or("")
+    } else if trimmed.contains("://") {
+        return Err("Only host:port or ws:// addresses are supported for listening.".to_string());
+    } else {
+        trimmed
+    };
+    if stripped.is_empty() {
+        return Err("Listen address is incomplete.".to_string());
+    }
+    if let Some(port_str) = stripped.strip_prefix(':') {
+        let port: u16 = port_str
+            .parse()
+            .map_err(|_| "Port must be a number between 0 and 65535.".to_string())?;
+        return Ok(format!("127.0.0.1:{port}"));
+    }
+    if let Ok(port) = stripped.parse::<u16>() {
+        return Ok(format!("127.0.0.1:{port}"));
+    }
+    let Some((host, port_str)) = stripped.rsplit_once(':') else {
+        return Err("Include a port such as 127.0.0.1:9229 or 9229.".to_string());
+    };
+    let port: u16 = port_str
+        .parse()
+        .map_err(|_| "Port must be a number between 0 and 65535.".to_string())?;
+    let host = if host.eq_ignore_ascii_case("localhost") {
+        "127.0.0.1"
+    } else {
+        host
+    };
+    if host.is_empty() {
+        return Err("Listen host cannot be empty.".to_string());
+    }
+    Ok(format!("{host}:{port}"))
+}
+
 fn host_port_from_ws_url(url: &str) -> Option<&str> {
     let rest = url
         .strip_prefix("ws://")
@@ -926,35 +1099,199 @@ fn run_ws_client(
         },
     );
 
+    match drive_ws_session(session, &mut ws, &cmd_rx, &stop_flag, &events, &main_sender) {
+        SessionEnd::Stopped => {}
+        SessionEnd::PeerClosed => {
+            push_event(&events, &main_sender, LiveEvent::Disconnected { session });
+        }
+        SessionEnd::Error(message) => {
+            push_event(
+                &events,
+                &main_sender,
+                LiveEvent::Error {
+                    session,
+                    address: url,
+                    message,
+                },
+            );
+        }
+    }
+}
+
+enum SessionEnd {
+    Stopped,
+    PeerClosed,
+    Error(String),
+}
+
+fn run_ws_listener(
+    session: u64,
+    bind_addr: String,
+    cmd_rx: mpsc::Receiver<InspectorCommand>,
+    stop_flag: Arc<AtomicBool>,
+    events: Arc<Mutex<EventQueue>>,
+    main_sender: Option<MainThreadSender>,
+) {
+    let listener = match TcpListener::bind(&bind_addr) {
+        Ok(l) => l,
+        Err(err) => {
+            if !stop_flag.load(Ordering::Relaxed) {
+                push_event(
+                    &events,
+                    &main_sender,
+                    LiveEvent::Error {
+                        session,
+                        address: format!("ws://{bind_addr}"),
+                        message: format!("Could not bind {bind_addr}: {err}"),
+                    },
+                );
+            }
+            return;
+        }
+    };
+
+    let listen_url = listener
+        .local_addr()
+        .map(|addr| format!("ws://{addr}"))
+        .unwrap_or_else(|_| format!("ws://{bind_addr}"));
+
+    if let Err(err) = listener.set_nonblocking(true) {
+        if !stop_flag.load(Ordering::Relaxed) {
+            push_event(
+                &events,
+                &main_sender,
+                LiveEvent::Error {
+                    session,
+                    address: listen_url,
+                    message: format!("Failed to configure listener socket: {err}"),
+                },
+            );
+        }
+        return;
+    }
+
+    push_event(
+        &events,
+        &main_sender,
+        LiveEvent::Listening {
+            session,
+            address: listen_url.clone(),
+        },
+    );
+
+    loop {
+        if stop_flag.load(Ordering::Relaxed) {
+            return;
+        }
+
+        // Discard stale outbound commands queued while no browser app is connected.
+        while cmd_rx.try_recv().is_ok() {}
+
+        match listener.accept() {
+            Ok((stream, _peer)) => {
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(CONNECT_TIMEOUT));
+                let _ = stream.set_write_timeout(Some(CONNECT_TIMEOUT));
+
+                let mut ws = match tungstenite::accept(stream) {
+                    Ok(ws) => ws,
+                    Err(_) => continue,
+                };
+                let _ = ws.get_ref().set_read_timeout(None);
+                let _ = ws.get_ref().set_write_timeout(None);
+                if ws.get_ref().set_nonblocking(true).is_err() {
+                    continue;
+                }
+
+                push_event(
+                    &events,
+                    &main_sender,
+                    LiveEvent::Connected {
+                        session,
+                        address: listen_url.clone(),
+                    },
+                );
+
+                match drive_ws_session(session, &mut ws, &cmd_rx, &stop_flag, &events, &main_sender)
+                {
+                    SessionEnd::Stopped => return,
+                    SessionEnd::PeerClosed | SessionEnd::Error(_) => {
+                        if stop_flag.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        if let Ok(mut q) = events.lock() {
+                            q.latest_snapshot = None;
+                        }
+                        push_event(
+                            &events,
+                            &main_sender,
+                            LiveEvent::Listening {
+                                session,
+                                address: listen_url.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+            Err(ref e) if e.kind() == ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(err) => {
+                if !stop_flag.load(Ordering::Relaxed) {
+                    push_event(
+                        &events,
+                        &main_sender,
+                        LiveEvent::Error {
+                            session,
+                            address: listen_url,
+                            message: format!("Listener error: {err}"),
+                        },
+                    );
+                }
+                return;
+            }
+        }
+    }
+}
+
+fn drive_ws_session(
+    session: u64,
+    ws: &mut tungstenite::WebSocket<TcpStream>,
+    cmd_rx: &mpsc::Receiver<InspectorCommand>,
+    stop_flag: &Arc<AtomicBool>,
+    events: &Arc<Mutex<EventQueue>>,
+    main_sender: &Option<MainThreadSender>,
+) -> SessionEnd {
     // Ask immediately for an initial frame in case the target app is idle.
-    let _ = send_ws_command(&mut ws, InspectorCommand::RequestSnapshot);
+    let _ = send_ws_command(ws, InspectorCommand::RequestSnapshot);
 
     loop {
         if stop_flag.load(Ordering::Relaxed) {
             while let Ok(cmd) = cmd_rx.try_recv() {
-                let _ = send_ws_command(&mut ws, cmd);
+                let _ = send_ws_command(ws, cmd);
             }
             let _ = ws.close(None);
             let _ = ws.flush();
-            return;
+            return SessionEnd::Stopped;
         }
 
         // Send outbound commands.
         let mut send_failed = false;
         while let Ok(cmd) = cmd_rx.try_recv() {
-            if !send_ws_command(&mut ws, cmd) {
+            if !send_ws_command(ws, cmd) {
                 send_failed = true;
                 break;
             }
         }
-        if !flush_ws(&mut ws) {
+        if !flush_ws(ws) {
             send_failed = true;
         }
         if send_failed {
-            if !stop_flag.load(Ordering::Relaxed) {
-                push_event(&events, &main_sender, LiveEvent::Disconnected { session });
-            }
-            return;
+            return if stop_flag.load(Ordering::Relaxed) {
+                SessionEnd::Stopped
+            } else {
+                SessionEnd::PeerClosed
+            };
         }
 
         // Read all available inbound frames.
@@ -972,22 +1309,22 @@ fn run_ws_client(
                             }
                             ProtocolMessage::SelectionChanged { id } => {
                                 push_event(
-                                    &events,
-                                    &main_sender,
+                                    events,
+                                    main_sender,
                                     LiveEvent::SelectionChanged { session, id },
                                 );
                             }
                             ProtocolMessage::NodeStyle { style } => {
                                 push_event(
-                                    &events,
-                                    &main_sender,
+                                    events,
+                                    main_sender,
                                     LiveEvent::NodeStyle { session, style },
                                 );
                             }
                             ProtocolMessage::NodeStyleNotFound { id } => {
                                 push_event(
-                                    &events,
-                                    &main_sender,
+                                    events,
+                                    main_sender,
                                     LiveEvent::NodeStyleNotFound { session, id },
                                 );
                             }
@@ -999,38 +1336,33 @@ fn run_ws_client(
                     let _ = ws.send(Message::Pong(payload));
                 }
                 Ok(Message::Close(_)) => {
-                    if !stop_flag.load(Ordering::Relaxed) {
-                        push_event(&events, &main_sender, LiveEvent::Disconnected { session });
-                    }
-                    return;
+                    return if stop_flag.load(Ordering::Relaxed) {
+                        SessionEnd::Stopped
+                    } else {
+                        SessionEnd::PeerClosed
+                    };
                 }
                 Ok(_) => {}
                 Err(WsError::Io(ref e)) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(WsError::ConnectionClosed | WsError::AlreadyClosed) => {
-                    if !stop_flag.load(Ordering::Relaxed) {
-                        push_event(&events, &main_sender, LiveEvent::Disconnected { session });
-                    }
-                    return;
+                    return if stop_flag.load(Ordering::Relaxed) {
+                        SessionEnd::Stopped
+                    } else {
+                        SessionEnd::PeerClosed
+                    };
                 }
                 Err(err) => {
-                    if !stop_flag.load(Ordering::Relaxed) {
-                        push_event(
-                            &events,
-                            &main_sender,
-                            LiveEvent::Error {
-                                session,
-                                address: url,
-                                message: format!("Connection lost: {err}"),
-                            },
-                        );
-                    }
-                    return;
+                    return if stop_flag.load(Ordering::Relaxed) {
+                        SessionEnd::Stopped
+                    } else {
+                        SessionEnd::Error(format!("Connection lost: {err}"))
+                    };
                 }
             }
         }
 
         if snapshot_updated {
-            wake_main_thread(&main_sender);
+            wake_main_thread(main_sender);
         }
 
         thread::sleep(Duration::from_millis(5));

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Live Connect Browser Listener (WASM reverse-connect):** Added a `Connect to App | Listen for Browser` mode switcher to the Live Connect modal, toolbar/status-bar `Listening` indicators, and a persistent local WebSocket listener (`127.0.0.1:9229` by default) that accepts incoming browser (WASM) Lumina apps built with `--features devtools` and seamlessly re-attaches across page reloads.
 - **Reusable Components (`ComponentDef` / `ComponentInstance`):** Define reusable, parameterized UI components with typed exposed props (`String`, `Bool`, `F32`, `Color`, `Icon`, `Image`, `Enum`), exposed events (`EventAction::ComponentEvent`), and a single `ComponentSlot` for caller-supplied children.
   - Authoring UX: `Screens | Components` switcher in the top-left sidebar, violet-framed Edit-in-Canvas master editing (with floating back banner and double-click instance to open master), one-click `Create Component` (`Cmd+Alt+K`) / `Detach Instance` (`Cmd+Alt+B`) / `Reset Overrides` across Canvas, Layers, and Edit menus, dynamic `Components` category in the Widget Palette, and one-click `◇ Expose as Prop` bindings in the Inspector.
   - Live Preview: Deterministic instance-scoped expansion isolates `StateStore` state across multiple instances and repeater rows, fires instance-wired exposed events, splices `ComponentSlot` children interactively, and integrates with form validation, visual states, and Screen Reader focus simulation.
