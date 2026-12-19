@@ -2632,10 +2632,23 @@ impl PreviewState {
                     .cloned()
                     .unwrap_or_default()
             }
-            Widget::Combobox { selected, .. } => self
-                .widget_state
-                .combobox_draft(id, *selected)
-                .value_untracked(),
+            Widget::Combobox {
+                selected,
+                multiple,
+                selected_indices,
+                ..
+            } => {
+                if *multiple {
+                    self.widget_state
+                        .multi_combobox_draft(id, selected_indices)
+                        .values_untracked()
+                        .join(", ")
+                } else {
+                    self.widget_state
+                        .combobox_draft(id, *selected)
+                        .value_untracked()
+                }
+            }
             _ => String::new(),
         }
     }
@@ -3466,8 +3479,11 @@ impl PreviewState {
                 placeholder,
                 allow_custom,
                 clearable,
+                multiple,
+                selected_indices,
+                chip_wrap,
+                max_visible_chips,
             } => {
-                let state = self.widget_state.combobox_draft(id, *selected);
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let query_cb = self.make_event_callback(node, "on_query_change", item_ctx);
                 let has_val = node.has_validation();
@@ -3479,40 +3495,98 @@ impl PreviewState {
                 );
                 let trigger = node.validation_trigger.to_ui();
                 let option_refs: Vec<&str> = options.iter().map(String::as_str).collect();
-                let mut w = widgets::combobox(&option_refs, &state)
-                    .key(format!("preview-cb-{id}"))
-                    .allow_custom(*allow_custom)
-                    .clearable(*clearable)
-                    .theme(theme);
-                if !placeholder.is_empty() {
-                    w = w.placeholder(placeholder);
-                }
-                if has_val || cb.is_some() {
-                    w = w.on_change(clone!(
-                        [cb, self.validation => val_state, id => fid, rules],
-                        move |_idx, val| {
-                            if has_val {
-                                val_state.on_change(&fid, trigger, val, &rules);
+                let explicit_width = match style.width {
+                    Some(crate::description::Dimension::Px(px)) => Some(px),
+                    _ => None,
+                };
+
+                if *multiple {
+                    let state = self.widget_state.multi_combobox_draft(id, selected_indices);
+                    let chip_mode = if *chip_wrap {
+                        widgets::MultiComboboxChipMode::Wrap
+                    } else {
+                        widgets::MultiComboboxChipMode::SingleLineOverflow
+                    };
+                    let mut w = widgets::multi_combobox(&option_refs, &state)
+                        .key(format!("preview-mcb-{id}"))
+                        .chip_mode(chip_mode)
+                        .max_visible_chips(*max_visible_chips)
+                        .allow_custom(*allow_custom)
+                        .clearable(*clearable)
+                        .theme(theme);
+                    if let Some(px) = explicit_width {
+                        w = w.width(px);
+                    }
+                    if !placeholder.is_empty() {
+                        w = w.placeholder(placeholder);
+                    }
+                    if has_val || cb.is_some() {
+                        w = w.on_change(clone!(
+                            [cb, self.validation => val_state, id => fid, rules],
+                            move |_indices, vals| {
+                                if has_val {
+                                    let joined = vals.join(", ");
+                                    val_state.on_change(&fid, trigger, &joined, &rules);
+                                }
+                                if let Some(ref f) = cb {
+                                    f();
+                                }
                             }
-                            if let Some(ref f) = cb {
-                                f();
+                        ));
+                    }
+                    if let Some(f) = query_cb {
+                        w = w.on_query_change(move |_| f());
+                    }
+                    if has_val {
+                        w = w.validation(self.validation.result(id)).on_blur(clone!(
+                            [self.validation => val_state, id => fid, rules, state => st],
+                            move || {
+                                let current = st.values_untracked().join(", ");
+                                val_state.on_blur(&fid, trigger, &current, &rules);
                             }
-                        }
-                    ));
+                        ));
+                    }
+                    w.build()
+                } else {
+                    let state = self.widget_state.combobox_draft(id, *selected);
+                    let mut w = widgets::combobox(&option_refs, &state)
+                        .key(format!("preview-cb-{id}"))
+                        .allow_custom(*allow_custom)
+                        .clearable(*clearable)
+                        .theme(theme);
+                    if let Some(px) = explicit_width {
+                        w = w.width(px);
+                    }
+                    if !placeholder.is_empty() {
+                        w = w.placeholder(placeholder);
+                    }
+                    if has_val || cb.is_some() {
+                        w = w.on_change(clone!(
+                            [cb, self.validation => val_state, id => fid, rules],
+                            move |_idx, val| {
+                                if has_val {
+                                    val_state.on_change(&fid, trigger, val, &rules);
+                                }
+                                if let Some(ref f) = cb {
+                                    f();
+                                }
+                            }
+                        ));
+                    }
+                    if let Some(f) = query_cb {
+                        w = w.on_query_change(move |_| f());
+                    }
+                    if has_val {
+                        w = w.validation(self.validation.result(id)).on_blur(clone!(
+                            [self.validation => val_state, id => fid, rules, state => st],
+                            move || {
+                                let current = st.value_untracked();
+                                val_state.on_blur(&fid, trigger, &current, &rules);
+                            }
+                        ));
+                    }
+                    w.build()
                 }
-                if let Some(f) = query_cb {
-                    w = w.on_query_change(move |_| f());
-                }
-                if has_val {
-                    w = w.validation(self.validation.result(id)).on_blur(clone!(
-                        [self.validation => val_state, id => fid, rules, state => st],
-                        move || {
-                            let current = st.value_untracked();
-                            val_state.on_blur(&fid, trigger, &current, &rules);
-                        }
-                    ));
-                }
-                w.build()
             }
             Widget::Tabs { labels, active } => {
                 let sig = self.widget_state.usize(id, *active);

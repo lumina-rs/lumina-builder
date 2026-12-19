@@ -662,15 +662,30 @@ fn render_input_widget(
             placeholder,
             allow_custom,
             clearable,
-        } => widget_render::render_combobox_static(
-            options,
-            *selected,
-            placeholder,
-            *allow_custom,
-            *clearable,
-            validation,
-            theme,
-        ),
+            multiple,
+            selected_indices,
+            chip_wrap,
+            max_visible_chips,
+        } => {
+            let explicit_width = match style.width {
+                Some(crate::description::Dimension::Px(px)) => Some(px),
+                _ => None,
+            };
+            widget_render::render_combobox_static(
+                options,
+                *selected,
+                placeholder,
+                *allow_custom,
+                *clearable,
+                *multiple,
+                selected_indices,
+                *chip_wrap,
+                *max_visible_chips,
+                explicit_width,
+                validation,
+                theme,
+            )
+        }
         _ => unreachable!("dispatched by category"),
     }
 }

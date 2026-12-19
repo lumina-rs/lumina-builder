@@ -196,7 +196,8 @@ pub enum Widget {
         placeholder: String,
     },
     /// Searchable dropdown combining live text filtering with an anchored
-    /// option list and optional custom value entry.
+    /// option list, optional custom value entry, and optional multi-select
+    /// token/chip mode.
     Combobox {
         options: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -207,6 +208,14 @@ pub enum Widget {
         allow_custom: bool,
         #[serde(default)]
         clearable: bool,
+        #[serde(default)]
+        multiple: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        selected_indices: Vec<usize>,
+        #[serde(default)]
+        chip_wrap: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_visible_chips: Option<usize>,
     },
 
     // ── Display (7) ─────────────────────────────────────────────────────
@@ -1066,6 +1075,10 @@ impl Widget {
                 placeholder: "Search\u{2026}".into(),
                 allow_custom: false,
                 clearable: true,
+                multiple: false,
+                selected_indices: Vec::new(),
+                chip_wrap: false,
+                max_visible_chips: None,
             },
             "Label" => Widget::Label {
                 text: "Label".to_string(),

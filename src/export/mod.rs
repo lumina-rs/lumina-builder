@@ -993,6 +993,7 @@ fn insert_missing_repeater_collection(
             || f.ty == "DatePickerState"
             || f.ty == "CalendarState"
             || f.ty == "ComboboxState"
+            || f.ty == "MultiComboboxState"
     });
     let needs_prelude = rep.fields.iter().any(|f| {
         f.ty == "TextFieldState"
@@ -1000,6 +1001,7 @@ fn insert_missing_repeater_collection(
             || f.ty == "DatePickerState"
             || f.ty == "CalendarState"
             || f.ty == "ComboboxState"
+            || f.ty == "MultiComboboxState"
     });
     let eol = if source.contains("\r\n") {
         "\r\n"
@@ -5435,6 +5437,10 @@ mod tests {
                     placeholder: "Search country...".into(),
                     allow_custom: true,
                     clearable: true,
+                    multiple: false,
+                    selected_indices: Vec::new(),
+                    chip_wrap: false,
+                    max_visible_chips: None,
                 },
             )
             .with_validation(vec![crate::description::ValidationRule::new(
@@ -5475,6 +5481,68 @@ mod tests {
             assert_eq!(
                 cb_gen.ui_rs, formatted,
                 "Combobox ui.rs must be rustfmt-clean"
+            );
+        }
+    }
+
+    #[test]
+    fn multi_combobox_export_codegen_and_feature_selection() {
+        let mut proj = Project::new("SkillsApp");
+        proj.screens[0].root.children.push(wired(
+            named(
+                "Skills",
+                Widget::Combobox {
+                    options: vec![".NET MAUI".into(), "Blazor".into(), "Rust".into()],
+                    selected: None,
+                    placeholder: "Add skills...".into(),
+                    allow_custom: true,
+                    clearable: true,
+                    multiple: true,
+                    selected_indices: vec![0, 1],
+                    chip_wrap: true,
+                    max_visible_chips: None,
+                },
+            )
+            .with_validation(vec![crate::description::ValidationRule::new(
+                crate::description::ValidationType::Required,
+                "Pick at least one skill",
+            )]),
+            "on_change",
+            EventAction::handler("SkillsChanged"),
+        ));
+        let mcb_gen = generate(&proj).expect("multi-combobox export succeeds");
+        assert!(
+            mcb_gen.ui_rs.contains("MultiComboboxState::new([0, 1])"),
+            "ui.rs:\n{}",
+            mcb_gen.ui_rs
+        );
+        assert!(
+            mcb_gen.ui_rs.contains(
+                "multi_combobox(&[\".NET MAUI\", \"Blazor\", \"Rust\"], &state.ui.main_skills)"
+            ),
+            "ui.rs:\n{}",
+            mcb_gen.ui_rs
+        );
+        assert!(
+            mcb_gen
+                .ui_rs
+                .contains(".chip_mode(MultiComboboxChipMode::Wrap)")
+        );
+        assert!(mcb_gen.ui_rs.contains(".allow_custom(true)"));
+        assert!(
+            mcb_gen
+                .ui_rs
+                .contains("state.ui.main_skills.values_untracked().join(\", \")")
+        );
+        assert!(
+            mcb_gen.cargo_toml.contains("\"overlays\""),
+            "MultiCombobox must enable lumina-ui overlays feature:\n{}",
+            mcb_gen.cargo_toml
+        );
+        if let Some(formatted) = rustfmt(&mcb_gen.ui_rs) {
+            assert_eq!(
+                mcb_gen.ui_rs, formatted,
+                "MultiCombobox ui.rs must be rustfmt-clean"
             );
         }
     }

@@ -452,14 +452,33 @@ pub fn synthesize_announcement(
             options,
             selected,
             placeholder,
+        } => {
+            if let Some(sel) = selected.and_then(|i| options.get(i)) {
+                states.push(format!("selected \"{sel}\""));
+            }
+            states.push("has popup".to_string());
+            adjacent_label
+                .map(str::to_string)
+                .or_else(|| non_empty(placeholder))
         }
-        | Widget::Combobox {
+        Widget::Combobox {
             options,
             selected,
             placeholder,
+            multiple,
+            selected_indices,
             ..
         } => {
-            if let Some(sel) = selected.and_then(|i| options.get(i)) {
+            if *multiple {
+                let labels: Vec<&str> = selected_indices
+                    .iter()
+                    .filter_map(|&i| options.get(i).map(String::as_str))
+                    .collect();
+                if !labels.is_empty() {
+                    states.push(format!("selected \"{}\"", labels.join(", ")));
+                }
+                states.push("multi-select".to_string());
+            } else if let Some(sel) = selected.and_then(|i| options.get(i)) {
                 states.push(format!("selected \"{sel}\""));
             }
             states.push("has popup".to_string());

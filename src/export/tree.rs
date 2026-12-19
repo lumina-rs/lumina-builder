@@ -71,6 +71,9 @@ pub(super) enum ValidatedInputKind {
     Combobox {
         field_path: String,
     },
+    MultiCombobox {
+        field_path: String,
+    },
 }
 
 /// Metadata collected while lowering one validated input widget so `codegen.rs`
@@ -2349,53 +2352,121 @@ impl<'a> Lowerer<'a> {
                 placeholder,
                 allow_custom,
                 clearable,
+                multiple,
+                selected_indices,
+                chip_wrap,
+                max_visible_chips,
             } => {
-                let seed = match selected {
-                    Some(i) => format!("ComboboxState::new(Some({i}))"),
-                    None => "ComboboxState::new(None)".to_string(),
-                };
-                let field = self.claim(node, ctx, "ComboboxState", &seed);
-                let mut e = Expr::call(
-                    "combobox",
-                    vec![options_slice(options), Expr::atom(format!("&{field}"))],
-                );
-                if let Some(ph) = bound_opt_str_ctx(
-                    node,
-                    "placeholder",
-                    (!placeholder.is_empty()).then_some(placeholder.as_str()),
-                    ctx,
-                ) {
-                    e = e.method("placeholder", vec![ph]);
-                }
-                if *allow_custom {
-                    e = e.method("allow_custom", vec![Expr::atom("true")]);
-                }
-                if *clearable {
-                    e = e.method("clearable", vec![Expr::atom("true")]);
-                }
-                if disabled {
-                    e = e.method("disabled", vec![Expr::atom("true")]);
-                }
-                let on_change = wired.take("on_change");
-                if node.has_validation() {
-                    e = self.attach_validation(
-                        e,
-                        node,
-                        ctx,
-                        &field,
-                        ValidatedInputKind::Combobox {
-                            field_path: field.clone(),
-                        },
-                        on_change,
-                        "move |_, v|",
+                if *multiple {
+                    let seed = if selected_indices.is_empty() {
+                        "MultiComboboxState::default()".to_string()
+                    } else {
+                        let list = selected_indices
+                            .iter()
+                            .map(usize::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("MultiComboboxState::new([{list}])")
+                    };
+                    let field = self.claim(node, ctx, "MultiComboboxState", &seed);
+                    let mut e = Expr::call(
+                        "multi_combobox",
+                        vec![options_slice(options), Expr::atom(format!("&{field}"))],
                     );
-                } else if let Some(event) = on_change {
-                    e = e.method("on_change", vec![handler(&event, "move |_, _|")]);
+                    if let Some(ph) = bound_opt_str_ctx(
+                        node,
+                        "placeholder",
+                        (!placeholder.is_empty()).then_some(placeholder.as_str()),
+                        ctx,
+                    ) {
+                        e = e.method("placeholder", vec![ph]);
+                    }
+                    if *chip_wrap {
+                        e = e.method("chip_mode", vec![Expr::atom("MultiComboboxChipMode::Wrap")]);
+                    }
+                    if let Some(max_chips) = *max_visible_chips {
+                        e = e.method(
+                            "max_visible_chips",
+                            vec![Expr::atom(format!("Some({max_chips})"))],
+                        );
+                    }
+                    if *allow_custom {
+                        e = e.method("allow_custom", vec![Expr::atom("true")]);
+                    }
+                    if !*clearable {
+                        e = e.method("clearable", vec![Expr::atom("false")]);
+                    }
+                    if disabled {
+                        e = e.method("disabled", vec![Expr::atom("true")]);
+                    }
+                    let on_change = wired.take("on_change");
+                    if node.has_validation() {
+                        e = self.attach_validation(
+                            e,
+                            node,
+                            ctx,
+                            &field,
+                            ValidatedInputKind::MultiCombobox {
+                                field_path: field.clone(),
+                            },
+                            on_change,
+                            "move |_, v|",
+                        );
+                    } else if let Some(event) = on_change {
+                        e = e.method("on_change", vec![handler(&event, "move |_, _|")]);
+                    }
+                    if let Some(event) = wired.take("on_query_change") {
+                        e = e.method("on_query_change", vec![handler(&event, "move |_|")]);
+                    }
+                    e.method0("build")
+                } else {
+                    let seed = match selected {
+                        Some(i) => format!("ComboboxState::new(Some({i}))"),
+                        None => "ComboboxState::new(None)".to_string(),
+                    };
+                    let field = self.claim(node, ctx, "ComboboxState", &seed);
+                    let mut e = Expr::call(
+                        "combobox",
+                        vec![options_slice(options), Expr::atom(format!("&{field}"))],
+                    );
+                    if let Some(ph) = bound_opt_str_ctx(
+                        node,
+                        "placeholder",
+                        (!placeholder.is_empty()).then_some(placeholder.as_str()),
+                        ctx,
+                    ) {
+                        e = e.method("placeholder", vec![ph]);
+                    }
+                    if *allow_custom {
+                        e = e.method("allow_custom", vec![Expr::atom("true")]);
+                    }
+                    if *clearable {
+                        e = e.method("clearable", vec![Expr::atom("true")]);
+                    }
+                    if disabled {
+                        e = e.method("disabled", vec![Expr::atom("true")]);
+                    }
+                    let on_change = wired.take("on_change");
+                    if node.has_validation() {
+                        e = self.attach_validation(
+                            e,
+                            node,
+                            ctx,
+                            &field,
+                            ValidatedInputKind::Combobox {
+                                field_path: field.clone(),
+                            },
+                            on_change,
+                            "move |_, v|",
+                        );
+                    } else if let Some(event) = on_change {
+                        e = e.method("on_change", vec![handler(&event, "move |_, _|")]);
+                    }
+                    if let Some(event) = wired.take("on_query_change") {
+                        e = e.method("on_query_change", vec![handler(&event, "move |_|")]);
+                    }
+                    e.method0("build")
                 }
-                if let Some(event) = wired.take("on_query_change") {
-                    e = e.method("on_query_change", vec![handler(&event, "move |_|")]);
-                }
-                e.method0("build")
             }
 
             // ── Display ─────────────────────────────────────────────────

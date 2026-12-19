@@ -909,8 +909,12 @@ pub(super) fn build_property_editors(
             placeholder,
             allow_custom,
             clearable,
+            multiple,
+            selected_indices,
+            chip_wrap,
+            max_visible_chips,
         } => {
-            vec![
+            let mut rows = vec![
                 bindable_prop(ctx, "placeholder", "Placeholder", bctx, || {
                     text_editor(ctx, "Placeholder", placeholder, |w, val| {
                         if let Widget::Combobox { placeholder, .. } = w {
@@ -918,47 +922,149 @@ pub(super) fn build_property_editors(
                         }
                     })
                 }),
-                option_index_editor(ctx, "Selected", options, *selected, true, |w, idx| {
-                    if let Widget::Combobox { selected, .. } = w {
-                        *selected = idx;
+                bool_editor(ctx, "Multiple", *multiple, |w, val| {
+                    if let Widget::Combobox {
+                        multiple,
+                        selected,
+                        selected_indices,
+                        ..
+                    } = w
+                    {
+                        *multiple = val;
+                        if val
+                            && selected_indices.is_empty()
+                            && let Some(idx) = *selected
+                        {
+                            selected_indices.push(idx);
+                        } else if !val && selected.is_none() {
+                            *selected = selected_indices.first().copied();
+                        }
                     }
                 }),
-                bool_editor(ctx, "Allow Custom Value", *allow_custom, |w, val| {
+            ];
+
+            if *multiple {
+                rows.push(bool_editor(ctx, "Wrap Chips", *chip_wrap, |w, val| {
+                    if let Widget::Combobox { chip_wrap, .. } = w {
+                        *chip_wrap = val;
+                    }
+                }));
+                if !*chip_wrap {
+                    rows.push(integer_editor(
+                        ctx,
+                        "Max Visible Chips (0 = auto)",
+                        max_visible_chips.unwrap_or(0) as f32,
+                        NON_NEGATIVE,
+                        |w, val| {
+                            if let Widget::Combobox {
+                                max_visible_chips, ..
+                            } = w
+                            {
+                                let n = val.round().max(0.0) as usize;
+                                *max_visible_chips = (n > 0).then_some(n);
+                            }
+                        },
+                    ));
+                }
+                if !options.is_empty() {
+                    let checks: Vec<View> = options
+                        .iter()
+                        .enumerate()
+                        .map(|(i, text)| {
+                            let checked = selected_indices.contains(&i);
+                            let display = if text.is_empty() {
+                                format!("Option {}", i + 1)
+                            } else {
+                                text.clone()
+                            };
+                            let handle = ctx.handle();
+                            let next_checked = !checked;
+                            widgets::checkbox(checked, &display)
+                                .theme(ctx.theme)
+                                .build()
+                                .on_click_event(move |_| {
+                                    handle.update_node(move |node| {
+                                        if let Widget::Combobox {
+                                            selected_indices, ..
+                                        } = &mut node.widget
+                                        {
+                                            if next_checked {
+                                                if !selected_indices.contains(&i) {
+                                                    selected_indices.push(i);
+                                                }
+                                            } else {
+                                                selected_indices.retain(|&idx| idx != i);
+                                            }
+                                        }
+                                    });
+                                    EventResult::Consume
+                                })
+                        })
+                        .collect();
+                    let mut group = vec![label("Selected Options").body().secondary().build()];
+                    group.extend(checks);
+                    rows.push(vstack(group).gap(Space::Xs).build());
+                }
+            } else {
+                rows.push(option_index_editor(
+                    ctx,
+                    "Selected",
+                    options,
+                    *selected,
+                    true,
+                    |w, idx| {
+                        if let Widget::Combobox { selected, .. } = w {
+                            *selected = idx;
+                        }
+                    },
+                ));
+            }
+
+            rows.push(bool_editor(
+                ctx,
+                "Allow Custom Value",
+                *allow_custom,
+                |w, val| {
                     if let Widget::Combobox { allow_custom, .. } = w {
                         *allow_custom = val;
                     }
-                }),
-                bool_editor(ctx, "Clearable", *clearable, |w, val| {
-                    if let Widget::Combobox { clearable, .. } = w {
-                        *clearable = val;
-                    }
-                }),
-                string_list_editor(
-                    ctx,
-                    "Options",
-                    "combobox_opt",
-                    options,
-                    1,
-                    "Option",
-                    |w, list| {
-                        if let Widget::Combobox {
-                            options, selected, ..
-                        } = w
+                },
+            ));
+            rows.push(bool_editor(ctx, "Clearable", *clearable, |w, val| {
+                if let Widget::Combobox { clearable, .. } = w {
+                    *clearable = val;
+                }
+            }));
+            rows.push(string_list_editor(
+                ctx,
+                "Options",
+                "combobox_opt",
+                options,
+                1,
+                "Option",
+                |w, list| {
+                    if let Widget::Combobox {
+                        options,
+                        selected,
+                        selected_indices,
+                        ..
+                    } = w
+                    {
+                        *options = list;
+                        if let Some(idx) = *selected
+                            && idx >= options.len()
                         {
-                            *options = list;
-                            if let Some(idx) = *selected
-                                && idx >= options.len()
-                            {
-                                *selected = if options.is_empty() {
-                                    None
-                                } else {
-                                    Some(options.len() - 1)
-                                };
-                            }
+                            *selected = if options.is_empty() {
+                                None
+                            } else {
+                                Some(options.len() - 1)
+                            };
                         }
-                    },
-                ),
-            ]
+                        selected_indices.retain(|&idx| idx < options.len());
+                    }
+                },
+            ));
+            rows
         }
 
         // ── Display ─────────────────────────────────────────────────────

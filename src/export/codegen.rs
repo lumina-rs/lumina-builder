@@ -2148,6 +2148,7 @@ fn validation_fns(resolved: &ResolvedProject) -> String {
                 ValidatedInputKind::Text { .. }
                 | ValidatedInputKind::Select { .. }
                 | ValidatedInputKind::Combobox { .. } => ("&str", "value"),
+                ValidatedInputKind::MultiCombobox { .. } => ("&[String]", "&value.join(\", \")"),
             };
             let _ = writeln!(
                 out,
@@ -2254,6 +2255,13 @@ fn emit_read_value_stmt(out: &mut String, f: &ValidatedField, var: &str) -> Stri
             let _ = writeln!(out, "    let {var} = {field_path}.value_untracked();");
             format!("&{var}")
         }
+        ValidatedInputKind::MultiCombobox { field_path } => {
+            let _ = writeln!(
+                out,
+                "    let {var} = {field_path}.values_untracked().join(\", \");"
+            );
+            format!("&{var}")
+        }
     }
 }
 
@@ -2278,6 +2286,7 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
                 || f.ty == "DatePickerState"
                 || f.ty == "CalendarState"
                 || f.ty == "ComboboxState"
+                || f.ty == "MultiComboboxState"
                 || f.ty == "Color"
         })
     });
@@ -2317,6 +2326,7 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
                 || f.ty == "DatePickerState"
                 || f.ty == "CalendarState"
                 || f.ty == "ComboboxState"
+                || f.ty == "MultiComboboxState"
         });
         if derives_partial_eq {
             out.push_str("#[derive(Clone, PartialEq)]\n");
@@ -2834,6 +2844,7 @@ fn required_ui_features(
         "select(",
         "select_",
         "combobox(",
+        "multi_combobox(",
         "menu_bar(",
         "menu_button(",
         "toolbar(",

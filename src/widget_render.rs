@@ -791,15 +791,47 @@ pub(crate) fn render_calendar_static(
     cal.build()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_combobox_static(
     options: &[String],
     selected: Option<usize>,
     placeholder: &str,
     allow_custom: bool,
     clearable: bool,
+    multiple: bool,
+    selected_indices: &[usize],
+    chip_wrap: bool,
+    max_visible_chips: Option<usize>,
+    width: Option<f32>,
     validation: Option<lumina_ui::ValidationResult>,
     theme: &dyn Theme,
 ) -> View {
+    if multiple {
+        let selected_labels: Vec<&str> = selected_indices
+            .iter()
+            .filter_map(|&i| options.get(i).map(String::as_str))
+            .collect();
+        let chip_mode = if chip_wrap {
+            widgets::MultiComboboxChipMode::Wrap
+        } else {
+            widgets::MultiComboboxChipMode::SingleLineOverflow
+        };
+        let ph = if placeholder.is_empty() {
+            "Search\u{2026}"
+        } else {
+            placeholder
+        };
+        return widgets::multi_combobox_static(
+            &selected_labels,
+            ph,
+            chip_mode,
+            max_visible_chips,
+            clearable,
+            width.unwrap_or(220.0),
+            theme,
+        );
+    }
+
     let option_refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
     let mut cb = widgets::combobox_static(&option_refs, selected)
         .allow_custom(allow_custom)
@@ -1146,6 +1178,21 @@ mod tests {
                 placeholder: "Search".into(),
                 allow_custom: false,
                 clearable: true,
+                multiple: false,
+                selected_indices: Vec::new(),
+                chip_wrap: false,
+                max_visible_chips: None,
+            },
+            Widget::Combobox {
+                options: vec!["One".into(), "Two".into(), "Three".into()],
+                selected: None,
+                placeholder: "Skills".into(),
+                allow_custom: true,
+                clearable: true,
+                multiple: true,
+                selected_indices: vec![0, 1],
+                chip_wrap: false,
+                max_visible_chips: None,
             },
             Widget::Label {
                 text: "Hello".into(),
