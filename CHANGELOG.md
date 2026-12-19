@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Live Preview: Deterministic instance-scoped expansion isolates `StateStore` state across multiple instances and repeater rows, fires instance-wired exposed events, splices `ComponentSlot` children interactively, and integrates with form validation, visual states, and Screen Reader focus simulation.
   - Standalone Rust Export: Emits idiomatic, `rustfmt`-clean reusable `fn <component>(...) -> View` functions in `src/ui.rs` (omitting `state: &AppState` when unused, emitting companion `pub struct <Name>State` structs only for stateful components, hoisting `Rc::new` only for multi-use/repeater callbacks, and splicing `children: Vec<View>` for slots) with topological ordering and full repeater/nested-component support.
   - Validation & Project Integration: Acyclic DAG cycle detection, single-slot and identifier validation, expanded preview widget budgets, plus component-aware Design Lint, Accessibility Audit, Focus Map, Flow edges, overlay dismiss checks, and project-wide material/asset/token edits.
+  - TaskFlow Sample Project: Converted Dashboard's three KPI metric tiles into instances of a reusable `KPI Card` component (`caption`, `metric`, `progress`, and conditional `show_progress` props).
 
 ## [0.1.3] - 2026-12-18
 

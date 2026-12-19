@@ -1,11 +1,14 @@
 //! Built-in Taskflow sample project shown on first launch and via File -> Open Sample.
 
+use std::collections::BTreeMap;
+
 use lumina::{Color, Material, Shadow};
 
 use crate::description::{
-    AlignItems, AppTheme, AppearanceMode, BadgeVariant, ButtonVariant, ConfirmationGuard,
-    Dimension, Edges, EventAction, FontWeight, GuardVariant, JustifyContent, KeyboardShortcut,
-    NavMode, NavTransitionKind, NodeStyle, Project, RepeaterBinding, ResponsiveOverride,
+    AlignItems, AppTheme, AppearanceMode, BadgeVariant, ButtonVariant, ComponentDef, ComponentId,
+    ComponentPropDef, ComponentPropKind, ComponentPropValue, ConfirmationGuard, Dimension, Edges,
+    EventAction, FontWeight, GuardVariant, JustifyContent, KeyboardShortcut, NavMode,
+    NavTransitionKind, NodeStyle, Project, RepeaterBinding, ResponsiveOverride,
     ResponsiveSizeClass, Screen, ScreenPresentation, ShortcutModifier, StackDirection,
     TextTier as DescTextTier, ToastReaction, ToastVariant as DescToastVariant, TooltipConfig,
     TooltipPlacement, ValidationRule, ValidationTrigger, ValidationType, Widget, WidgetNode,
@@ -22,8 +25,8 @@ pub(super) const SAMPLE_SCREEN_HEIGHT: f32 = 620.0;
 
 /// Creates the built-in flagship Taskflow sample project — a responsive
 /// multi-screen task manager (`Dashboard`, `Tasks`, `Settings`, plus the
-/// `New Task` modal overlay) showcasing adaptive theming, materials,
-/// responsive breakpoints, named widget states, repeaters, tooltips,
+/// `New Task` modal overlay) showcasing reusable components, adaptive theming,
+/// materials, responsive breakpoints, named widget states, repeaters, tooltips,
 /// validation, toast reactions, confirmation guards, and keyboard shortcuts.
 pub fn sample_project() -> Project {
     let mut project = Project::new("Taskflow");
@@ -128,11 +131,15 @@ pub fn sample_project() -> Project {
         "save_settings",
     ));
 
+    let kpi_comp = kpi_card_component();
+    let kpi_comp_id = kpi_comp.id.clone();
+    project.components.push(kpi_comp);
+
     project.screens[0].name = "Dashboard".into();
     project.screens[0].is_start = true;
     project.screens[0].width = SAMPLE_SCREEN_WIDTH;
     project.screens[0].height = SAMPLE_SCREEN_HEIGHT;
-    project.screens[0].root = dashboard_screen();
+    project.screens[0].root = dashboard_screen(&kpi_comp_id);
 
     let mut tasks = Screen::new("Tasks");
     tasks.width = SAMPLE_SCREEN_WIDTH;
@@ -223,18 +230,35 @@ fn compact_full_width() -> ResponsiveOverride {
     }
 }
 
-fn kpi_card(name: &str, caption: &str, metric: &str, progress: f32) -> WidgetNode {
-    WidgetNode::new(Widget::Panel { glass: None })
-        .with_name(name)
+fn kpi_card_component() -> ComponentDef {
+    let mut comp = ComponentDef::new("KPI Card");
+    comp.id = ComponentId("taskflow-kpi-card".into());
+    comp.description =
+        "Metric card with caption, headline value, and optional progress bar.".into();
+    comp.width = 260.0;
+    comp.height = 120.0;
+    comp.props = vec![
+        ComponentPropDef::string("caption", "Metric"),
+        ComponentPropDef::string("metric", "0"),
+        ComponentPropDef {
+            name: "progress".into(),
+            kind: ComponentPropKind::F32 {
+                default: 0.5,
+                min: Some(0.0),
+                max: Some(1.0),
+                step: Some(0.05),
+            },
+        },
+        ComponentPropDef::bool("show_progress", true),
+    ];
+    comp.root = WidgetNode::new(Widget::Panel { glass: None })
+        .with_name("KPI Card")
         .with_style(NodeStyle {
-            flex_grow: Some(1.0),
-            flex_basis: Some(Dimension::Px(0.0)),
-            min_width: Some(Dimension::Px(0.0)),
+            width: Some(Dimension::Percent(100.0)),
             padding: Some(Edges::Uniform(14.0)),
             material: Some(MaterialRef::Preset(MaterialPreset::ElevatedCard)),
             ..Default::default()
         })
-        .with_responsive(ResponsiveSizeClass::Compact, compact_full_width())
         .with_child(
             WidgetNode::new(Widget::VStack { gap: Some(6.0) })
                 .with_style(NodeStyle {
@@ -243,8 +267,9 @@ fn kpi_card(name: &str, caption: &str, metric: &str, progress: f32) -> WidgetNod
                 })
                 .with_child(
                     WidgetNode::new(Widget::Label {
-                        text: caption.into(),
+                        text: "Metric".into(),
                     })
+                    .with_binding("text", "props.caption")
                     .with_style(NodeStyle {
                         text_tier: Some(DescTextTier::Caption),
                         opacity: Some(0.86),
@@ -252,20 +277,55 @@ fn kpi_card(name: &str, caption: &str, metric: &str, progress: f32) -> WidgetNod
                     }),
                 )
                 .with_child(
-                    WidgetNode::new(Widget::Label {
-                        text: metric.into(),
-                    })
-                    .with_style(NodeStyle {
-                        text_tier: Some(DescTextTier::Title),
-                        font_weight: Some(FontWeight::Bold),
-                        ..Default::default()
-                    }),
+                    WidgetNode::new(Widget::Label { text: "0".into() })
+                        .with_binding("text", "props.metric")
+                        .with_style(NodeStyle {
+                            text_tier: Some(DescTextTier::Title),
+                            font_weight: Some(FontWeight::Bold),
+                            ..Default::default()
+                        }),
                 )
-                .with_child(WidgetNode::new(Widget::ProgressBar {
-                    value: progress,
-                    label: None,
-                })),
-        )
+                .with_child(
+                    WidgetNode::new(Widget::ProgressBar {
+                        value: 0.5,
+                        label: None,
+                    })
+                    .with_binding("value", "props.progress")
+                    .with_binding("visible", "props.show_progress"),
+                ),
+        );
+    comp
+}
+
+fn kpi_card_instance(
+    component_id: &ComponentId,
+    name: &str,
+    caption: &str,
+    metric: &str,
+    progress: f32,
+) -> WidgetNode {
+    WidgetNode::new(Widget::ComponentInstance {
+        component_id: component_id.clone(),
+        overrides: BTreeMap::from([
+            (
+                "caption".into(),
+                ComponentPropValue::String(caption.to_string()),
+            ),
+            (
+                "metric".into(),
+                ComponentPropValue::String(metric.to_string()),
+            ),
+            ("progress".into(), ComponentPropValue::F32(progress)),
+        ]),
+    })
+    .with_name(name)
+    .with_style(NodeStyle {
+        flex_grow: Some(1.0),
+        flex_basis: Some(Dimension::Px(0.0)),
+        min_width: Some(Dimension::Px(0.0)),
+        ..Default::default()
+    })
+    .with_responsive(ResponsiveSizeClass::Compact, compact_full_width())
 }
 
 fn dashboard_task_row(
@@ -303,7 +363,7 @@ fn dashboard_task_row(
         )
 }
 
-fn dashboard_screen() -> WidgetNode {
+fn dashboard_screen(kpi_card_id: &ComponentId) -> WidgetNode {
     WidgetNode::new(Widget::VStack { gap: Some(0.0) })
         .with_name("Dashboard")
         .with_style(NodeStyle {
@@ -446,19 +506,27 @@ fn dashboard_screen() -> WidgetNode {
                                         ..Default::default()
                                     },
                                 )
-                                .with_child(kpi_card(
+                                .with_child(kpi_card_instance(
+                                    kpi_card_id,
                                     "Completed",
                                     "Tasks Completed",
                                     "12 / 18",
                                     0.67,
                                 ))
-                                .with_child(kpi_card(
+                                .with_child(kpi_card_instance(
+                                    kpi_card_id,
                                     "Sprint Progress",
                                     "Sprint Progress",
                                     "73%",
                                     0.73,
                                 ))
-                                .with_child(kpi_card("Milestones", "On Track", "5 / 6", 0.83)),
+                                .with_child(kpi_card_instance(
+                                    kpi_card_id,
+                                    "Milestones",
+                                    "On Track",
+                                    "5 / 6",
+                                    0.83,
+                                )),
                         )
                         // ── Divider ─────────────────────────────
                         .with_child(WidgetNode::new(Widget::Divider {
