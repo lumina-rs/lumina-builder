@@ -889,6 +889,7 @@ pub(crate) fn apply_node_style(
     // Alignment — lumina's types used directly.
     let align_items = style.align_items;
     let justify_content = style.justify_content;
+    let direction = style.direction.map(|d| d.to_lumina());
 
     let disabled = matches!(style.disabled, Some(true));
 
@@ -988,6 +989,9 @@ pub(crate) fn apply_node_style(
         }
         if let Some(jc) = justify_content {
             s.justify_content = jc;
+        }
+        if let Some(dir) = direction {
+            s = s.direction(dir);
         }
         // Disabled
         if disabled {

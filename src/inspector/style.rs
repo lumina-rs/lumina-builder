@@ -13,8 +13,8 @@ use lumina_ui::widgets::{
 
 use crate::description::{
     AlignItems, BorderColors, ColorValue, ControlSize as DescControlSize, Dimension, Edges,
-    FontWeight as DescFontWeight, JustifyContent, MaterialDef, MaterialPreset, MaterialRef,
-    NodeStyle, Project, ShadowToken, TextTier as DescTextTier, Widget,
+    FontWeight as DescFontWeight, JustifyContent, LayoutDirection, MaterialDef, MaterialPreset,
+    MaterialRef, NodeStyle, Project, ShadowToken, TextTier as DescTextTier, Widget,
 };
 use crate::edit;
 use crate::materials::unique_material_name;
@@ -934,8 +934,9 @@ pub(super) fn style_override_counts(style: &NodeStyle) -> [(&'static str, usize)
     .count();
     let align_count =
         usize::from(style.align_items.is_some()) + usize::from(style.justify_content.is_some());
-    let interaction_count =
-        usize::from(style.disabled.is_some()) + usize::from(style.control_size.is_some());
+    let interaction_count = usize::from(style.disabled.is_some())
+        + usize::from(style.control_size.is_some())
+        + usize::from(style.direction.is_some());
 
     [
         ("Dimensions", dim_count),
@@ -1734,9 +1735,23 @@ pub(super) fn build_style_editors(
                     .and_then(|cs| DescControlSize::ALL.iter().position(|&c| c == cs))
                     .map_or(0, |i| i + 1),
             );
+            let dir_variants: Vec<(&str, LayoutDirection)> = LayoutDirection::ALL
+                .iter()
+                .map(|&d| (d.label(), d))
+                .collect();
+            let direction_select = style_select_editor(
+                ctx,
+                "Direction",
+                make_enum_options(ctx, &dir_variants, |s, v| s.direction = v),
+                style
+                    .direction
+                    .and_then(|d| LayoutDirection::ALL.iter().position(|&v| v == d))
+                    .map_or(0, |i| i + 1),
+            );
             let disabled_val = style.disabled.unwrap_or(false);
             vec![
                 control_size_select,
+                direction_select,
                 widgets::checkbox(disabled_val, "Disabled")
                     .build()
                     .on_click_event({

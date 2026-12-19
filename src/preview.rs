@@ -2722,23 +2722,57 @@ impl PreviewState {
             }
         }
 
-        let scoped_size = node
-            .effective_style(size_class)
+        let eff_style = node.effective_style(size_class);
+        let scoped_size = eff_style
             .control_size
             .map_or_else(lumina_ui::current_control_size, |c| c.to_ui());
-        with_control_size(scoped_size, || {
-            self.render_interactive_node_body(
-                node,
-                is_root,
-                elevated_overlay_root,
-                size_class,
-                proj,
-                theme,
-                scheme,
-                item_ctx,
-                outlet_slot,
-            )
-        })
+        let sim = self.simulation.get_untracked();
+        let inherited_dir = if is_root {
+            if sim.rtl_preview {
+                lumina::ResolvedDirection::Rtl
+            } else {
+                proj.direction.map_or(lumina::ResolvedDirection::Ltr, |d| {
+                    d.resolve_with(lumina::ResolvedDirection::Ltr)
+                })
+            }
+        } else {
+            lumina_ui::current_direction()
+        };
+        let scoped_dir = eff_style
+            .direction
+            .map_or(inherited_dir, |d| d.resolve_with(inherited_dir));
+        let view = lumina_ui::with_resolved_direction(scoped_dir, || {
+            with_control_size(scoped_size, || {
+                self.render_interactive_node_body(
+                    node,
+                    is_root,
+                    elevated_overlay_root,
+                    size_class,
+                    proj,
+                    theme,
+                    scheme,
+                    item_ctx,
+                    outlet_slot,
+                )
+            })
+        });
+        if is_root && eff_style.direction.is_none() {
+            let root_dir = if sim.rtl_preview {
+                Some(lumina::Direction::Rtl)
+            } else {
+                proj.direction.map(|d| d.to_lumina())
+            };
+            if let Some(dir) = root_dir {
+                return view.with_style(|s| {
+                    if s.direction.is_none() {
+                        s.direction(dir)
+                    } else {
+                        s
+                    }
+                });
+            }
+        }
+        view
     }
 
     #[inline(never)]
@@ -4709,6 +4743,7 @@ mod tests {
             high_contrast: true,
             large_text: true,
             color_vision: ColorVisionMode::Deuteranopia,
+            rtl_preview: false,
         });
 
         assert_eq!(

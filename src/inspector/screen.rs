@@ -14,8 +14,8 @@ use lumina_ui::{Radius, StateStore};
 
 use crate::canvas::resolve_project_theme;
 use crate::description::{
-    Artboard, CustomPreset, DEVICE_PRESETS, DeviceCategory, NavTransitionKind, NodeStyle, Project,
-    QUICK_SCREEN_PRESETS, ResponsiveSizeClass, Screen, Widget, WidgetNode,
+    Artboard, CustomPreset, DEVICE_PRESETS, DeviceCategory, LayoutDirection, NavTransitionKind,
+    NodeStyle, Project, QUICK_SCREEN_PRESETS, ResponsiveSizeClass, Screen, Widget, WidgetNode,
 };
 use crate::validation::SCREEN_SIZE;
 
@@ -568,6 +568,45 @@ pub(super) fn build_screen_inspector(
     .gap(Space::Xs)
     .build();
 
+    let dir_idx = proj
+        .direction
+        .and_then(|d| LayoutDirection::ALL.iter().position(|&v| v == d))
+        .map_or(0, |i| i + 1);
+    let dir_state = cache.select_index("__screen_project_direction__", dir_idx);
+    let mut dir_opts: Vec<SelectOption> = Vec::with_capacity(LayoutDirection::ALL.len() + 1);
+    dir_opts.push(
+        select_option("Default (LTR)").on_select(clone!([doc], move || {
+            doc.update_project(|proj| proj.direction = None);
+        })),
+    );
+    for &variant in LayoutDirection::ALL {
+        dir_opts.push(
+            select_option(variant.label()).on_select(clone!([doc], move || {
+                doc.update_project(move |proj| proj.direction = Some(variant));
+            })),
+        );
+    }
+    let project_dir_row = vstack(vec![
+        label("Layout Direction").caption().build(),
+        select_items_with_state(&dir_opts, &dir_state)
+            .theme(theme)
+            .build()
+            .fill_width(),
+    ])
+    .gap(Space::Xs)
+    .build()
+    .fill_width();
+
+    let logical_edges_toggle = widgets::checkbox(
+        proj.export.logical_edges,
+        "Export logical inline edges (RTL-ready)",
+    )
+    .build()
+    .key("inspector-export-logical-edges")
+    .on_click(clone!([doc], move || {
+        doc.update_project(|proj| proj.export.logical_edges = !proj.export.logical_edges);
+    }));
+
     let mut artboard_items = vec![
         size_class_row,
         dims_row,
@@ -576,6 +615,8 @@ pub(super) fn build_screen_inspector(
         save_custom_row,
         actions_row,
         bezel_toggle,
+        project_dir_row,
+        logical_edges_toggle,
     ];
     let target_w = screen.width;
     let target_h = screen.height;

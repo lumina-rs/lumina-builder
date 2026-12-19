@@ -2578,6 +2578,9 @@ fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut], has_slots: bool) -
         let expanded = fmt_bp_f32(project.breakpoints.expanded);
         let _ = writeln!(out, "        .breakpoints({compact}, {expanded})");
     }
+    if let Some(dir) = project.direction {
+        let _ = writeln!(out, "        .direction({})", dir.rust_expr());
+    }
     out.push_str("        .global_shortcut(Shortcut::key_only(Key::Escape), \"Back\", {\n");
     out.push_str("            let nav = state.nav.clone();\n");
     out.push_str("            move || {\n");

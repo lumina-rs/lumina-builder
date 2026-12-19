@@ -489,6 +489,16 @@ impl Workspace {
                         sim_sig.update(|s| s.large_text = !s.large_text);
                     }))
                     .into(),
+                    menu_item(if self.canvas.a11y_simulation.get().rtl_preview {
+                        "\u{2713} Simulate RTL Layout"
+                    } else {
+                        "Simulate RTL Layout"
+                    })
+                    .disabled(not_screens)
+                    .action(clone!([self.canvas.a11y_simulation => sim_sig], move || {
+                        sim_sig.update(|s| s.rtl_preview = !s.rtl_preview);
+                    }))
+                    .into(),
                     menu_item("Cycle Color Vision")
                         .shortcut_opt(actions.shortcut(keybindings::VIEW_CYCLE_COLOR_VISION))
                         .disabled(not_screens)
@@ -1620,6 +1630,13 @@ impl Workspace {
                             sim_sig.update(|s| s.large_text = !s.large_text)
                         }));
 
+                    let rtl_toggle = widgets::checkbox(cur.rtl_preview, "RTL Layout")
+                        .build()
+                        .key("a11y-sim-popover-rtl")
+                        .on_click(clone!([sim_sig], move || {
+                            sim_sig.update(|s| s.rtl_preview = !s.rtl_preview)
+                        }));
+
                     vstack(vec![
                         header,
                         cvd_header,
@@ -1627,6 +1644,7 @@ impl Workspace {
                         divider().build(),
                         hc_toggle,
                         lt_toggle,
+                        rtl_toggle,
                     ])
                     .gap(Space::Sm)
                     .build()

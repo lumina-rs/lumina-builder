@@ -203,6 +203,9 @@ pub(super) struct Lowerer<'a> {
     lowered_components: Vec<LoweredComponent>,
     /// Lookup from `ComponentId` to index in `lowered_components`.
     lowered_component_by_id: HashMap<ComponentId, usize>,
+    /// When `true`, emit logical inline edge setters (`padding_inline_start`/`end`,
+    /// `margin_inline_start`/`end`, `border_inline_start`/`end`) for RTL readiness.
+    logical_edges: bool,
 }
 
 impl<'a> Lowerer<'a> {
@@ -259,6 +262,7 @@ impl<'a> Lowerer<'a> {
                 .collect(),
             lowered_components: Vec::new(),
             lowered_component_by_id: HashMap::new(),
+            logical_edges: project.export.logical_edges,
         }
     }
 
@@ -1007,9 +1011,9 @@ impl<'a> Lowerer<'a> {
                 None => expr,
             };
 
-            return Ok(wrap_control_size(
+            return Ok(wrap_direction(
                 node,
-                wrap_tooltip(node, apply_accessibility(node, expr)),
+                wrap_control_size(node, wrap_tooltip(node, apply_accessibility(node, expr))),
             ));
         }
 
@@ -1160,9 +1164,9 @@ impl<'a> Lowerer<'a> {
             }
         };
 
-        Ok(wrap_control_size(
+        Ok(wrap_direction(
             node,
-            wrap_tooltip(node, apply_accessibility(node, expr)),
+            wrap_control_size(node, wrap_tooltip(node, apply_accessibility(node, expr))),
         ))
     }
 
@@ -2722,19 +2726,56 @@ impl<'a> Lowerer<'a> {
         expr
     }
 
-    /// The padding statement for four edges: one step when they agree.
-    fn padding_stmt(&self, edges: &Edges) -> String {
+    /// Appends the padding statement(s) for four edges: one step when they agree,
+    /// or logical inline/block setters when `self.logical_edges` is enabled.
+    fn push_padding_stmts(&self, edges: &Edges, out: &mut Vec<String>) {
         let [top, right, bottom, left] = edges.to_array();
         if top == right && right == bottom && bottom == left {
-            format!("s = s.padding({});", self.space(top))
+            out.push(format!("s = s.padding({});", self.space(top)));
+        } else if self.logical_edges {
+            if top == bottom {
+                out.push(format!("s = s.padding_block({});", self.space(top)));
+            } else {
+                out.push(format!("s = s.padding_top({});", self.space(top)));
+                out.push(format!("s = s.padding_bottom({});", self.space(bottom)));
+            }
+            if left == right {
+                out.push(format!("s = s.padding_inline({});", self.space(left)));
+            } else {
+                out.push(format!("s = s.padding_inline_start({});", self.space(left)));
+                out.push(format!("s = s.padding_inline_end({});", self.space(right)));
+            }
         } else {
-            format!(
+            out.push(format!(
                 "s = s.padding_edges({}, {}, {}, {});",
                 self.space(top),
                 self.space(right),
                 self.space(bottom),
                 self.space(left)
-            )
+            ));
+        }
+    }
+
+    /// Appends the margin statement(s) for four edges.
+    fn push_margin_stmts(&self, edges: &Edges, out: &mut Vec<String>) {
+        let [top, right, bottom, left] = edges.to_array();
+        if top == right && right == bottom && bottom == left {
+            out.push(format!("s = s.margin({});", float(top)));
+        } else if self.logical_edges {
+            if top == bottom {
+                out.push(format!("s = s.margin_block({});", float(top)));
+            } else {
+                out.push(format!("s = s.margin_top({});", float(top)));
+                out.push(format!("s = s.margin_bottom({});", float(bottom)));
+            }
+            if left == right {
+                out.push(format!("s = s.margin_inline({});", float(left)));
+            } else {
+                out.push(format!("s = s.margin_inline_start({});", float(left)));
+                out.push(format!("s = s.margin_inline_end({});", float(right)));
+            }
+        } else {
+            out.push(margin_stmt(edges));
         }
     }
 
@@ -2861,7 +2902,7 @@ impl<'a> Lowerer<'a> {
             {
                 out.push(format!("s = s.padding({expr});"));
             } else if let Some(edges) = &style.padding {
-                out.push(self.padding_stmt(edges));
+                self.push_padding_stmts(edges, &mut out);
             }
         }
         if let Some(ref tok) = style.tokens.margin {
@@ -2875,10 +2916,10 @@ impl<'a> Lowerer<'a> {
                 let ident = self.claim_f32_token_const("TOKEN_SPACE_", tok, px);
                 out.push(format!("s = s.margin({ident});"));
             } else if let Some(edges) = &style.margin {
-                out.push(margin_stmt(edges));
+                self.push_margin_stmts(edges, &mut out);
             }
         } else if let Some(edges) = &style.margin {
-            out.push(margin_stmt(edges));
+            self.push_margin_stmts(edges, &mut out);
         }
         for (method, value) in [
             ("flex_grow", style.flex_grow),
@@ -3007,11 +3048,16 @@ impl<'a> Lowerer<'a> {
                 if widths.iter().any(|&w| w <= 0.0) {
                     out.push("s = s.border(0.0, Color::TRANSPARENT);".to_string());
                 }
+                let (end_method, start_method) = if self.logical_edges {
+                    ("border_inline_end", "border_inline_start")
+                } else {
+                    ("border_right", "border_left")
+                };
                 for (method, w, c) in [
                     ("border_top", widths[0], &colors[0]),
-                    ("border_right", widths[1], &colors[1]),
+                    (end_method, widths[1], &colors[1]),
                     ("border_bottom", widths[2], &colors[2]),
-                    ("border_left", widths[3], &colors[3]),
+                    (start_method, widths[3], &colors[3]),
                 ] {
                     if w > 0.0 {
                         out.push(format!("s = s.{method}({}, {c});", float(w)));
@@ -3037,6 +3083,9 @@ impl<'a> Lowerer<'a> {
         }
         if let Some(justify) = style.justify_content {
             out.push(format!("s = s.justify({});", justify_content(justify)));
+        }
+        if let Some(dir) = style.direction {
+            out.push(format!("s = s.direction({});", dir.rust_expr()));
         }
         // A widget that has its own disabled state uses it — the theme draws
         // the control as disabled and stops it responding. Anything else is
@@ -3629,6 +3678,37 @@ fn responsive_touches_widget_builder(node: &WidgetNode) -> bool {
             || (matches!(node.widget, Widget::ScrollView)
                 && (s.padding.is_some() || s.tokens.padding.is_some()))
     })
+}
+
+/// Wraps `expr` in `with_direction(...)` when a container `node` with children
+/// sets `style.direction` (so child widgets observe the ambient direction
+/// during build in addition to `Style::direction` on the container).
+fn wrap_direction(node: &WidgetNode, expr: Expr) -> Expr {
+    if node.children.is_empty() {
+        return expr;
+    }
+    let any_set = node.style.direction.is_some()
+        || node
+            .responsive
+            .values()
+            .any(|ov| ov.style.direction.is_some());
+    if !any_set {
+        return expr;
+    }
+    let dir_expr = responsive_match_expr(|class| match node.effective_style(class).direction {
+        Some(d) => Expr::atom(d.rust_expr()),
+        None => Expr::atom("Direction::Auto"),
+    });
+    Expr::call(
+        "with_direction",
+        vec![
+            dir_expr,
+            Expr::Closure {
+                params: "||".to_string(),
+                body: Box::new(expr),
+            },
+        ],
+    )
 }
 
 /// Wraps `expr` in `with_control_size(...)` when `node` sets `style.control_size`
@@ -4613,6 +4693,92 @@ mod tests {
         assert!(
             !resp_body.contains("s.padding(") && !resp_body.contains("s.padding_edges("),
             "responsive ScrollView padding must not leak onto outer with_style: {resp_body}"
+        );
+    }
+
+    #[test]
+    fn rtl_direction_and_logical_edges_codegen_and_json_compat() {
+        use crate::description::{BorderColors, ColorValue, LayoutDirection};
+
+        // 1. JSON backward compatibility: projects saved before RTL support lack
+        //    `direction` and `logical_edges` and deserialize cleanly to defaults.
+        let base_proj = Project::new("LegacyApp");
+        let base_json = serde_json::to_string(&base_proj).expect("serialize");
+        assert!(
+            !base_json.contains("\"direction\""),
+            "default project JSON must omit direction: {base_json}"
+        );
+        assert!(
+            !base_json.contains("logical_edges"),
+            "default project JSON must omit logical_edges: {base_json}"
+        );
+        let decoded: Project = serde_json::from_str(&base_json).expect("deserialize");
+        assert_eq!(decoded.direction, None);
+        assert!(!decoded.export.logical_edges);
+
+        // 2. Round-trip with Project::direction, NodeStyle::direction, and logical_edges.
+        let mut proj = Project::new("RtlApp");
+        proj.direction = Some(LayoutDirection::Rtl);
+        proj.export.logical_edges = true;
+        let card = WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+            .with_style(NodeStyle {
+                direction: Some(LayoutDirection::Rtl),
+                padding: Some(Edges::Individual {
+                    top: 8.0,
+                    right: 12.0,
+                    bottom: 8.0,
+                    left: 20.0,
+                }),
+                margin: Some(Edges::Individual {
+                    top: 4.0,
+                    right: 6.0,
+                    bottom: 4.0,
+                    left: 16.0,
+                }),
+                border_width: Some(Edges::Individual {
+                    top: 0.0,
+                    right: 0.0,
+                    bottom: 0.0,
+                    left: 3.0,
+                }),
+                border_color: Some(BorderColors::Uniform(ColorValue::hex("#3B82F6"))),
+                ..Default::default()
+            })
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "Hello".into(),
+            }));
+        proj.screens[0].root.children.push(card);
+
+        let rtl_json = serde_json::to_string(&proj).expect("serialize rtl");
+        let round_trip: Project = serde_json::from_str(&rtl_json).expect("deserialize rtl");
+        assert_eq!(round_trip, proj);
+
+        // 3. Exported Rust code includes AppBuilder::direction, with_direction,
+        //    Style::direction, and logical inline edge setters.
+        let generated = crate::export::generate(&proj).expect("generate rtl crate");
+        assert!(
+            generated.main_rs.contains(".direction(Direction::Rtl)"),
+            "main.rs should emit AppBuilder::direction: {}",
+            generated.main_rs
+        );
+        assert!(
+            generated.ui_rs.contains("with_direction(Direction::Rtl"),
+            "ui.rs should wrap RTL container in with_direction: {}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("s = s.direction(Direction::Rtl);"),
+            "ui.rs should emit Style::direction: {}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("padding_inline_start")
+                && generated.ui_rs.contains("padding_inline_end")
+                && generated.ui_rs.contains("margin_inline_start")
+                && generated.ui_rs.contains("margin_inline_end")
+                && generated.ui_rs.contains("border_inline_start"),
+            "ui.rs with logical_edges should emit inline logical edge setters: {}",
+            generated.ui_rs
         );
     }
 }

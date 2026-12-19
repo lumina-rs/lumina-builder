@@ -3610,3 +3610,83 @@ fn pan_and_zoom_keep_layout_bounds_revision_constant_and_track_node_bounds_algeb
         }
     }
 }
+
+#[test]
+fn canvas_rtl_preview_and_node_direction_reverse_hstack_children() {
+    use lumina::ViewTree;
+    use lumina_ui::theme::ObsidianTheme;
+
+    let first = WidgetNode::new(Widget::Spacer {
+        min_size: Some(60.0),
+    })
+    .with_style(NodeStyle {
+        width: Some(lumina::Dimension::Px(80.0)),
+        height: Some(lumina::Dimension::Px(32.0)),
+        ..Default::default()
+    });
+    let first_id = first.id.0.clone();
+
+    let second = WidgetNode::new(Widget::Spacer {
+        min_size: Some(60.0),
+    })
+    .with_style(NodeStyle {
+        width: Some(lumina::Dimension::Px(80.0)),
+        height: Some(lumina::Dimension::Px(32.0)),
+        ..Default::default()
+    });
+    let second_id = second.id.0.clone();
+
+    let root = WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+        .with_child(first)
+        .with_child(second);
+
+    let canvas = test_canvas();
+    let theme = ObsidianTheme::new();
+
+    // LTR baseline: first child sits to the left of second child.
+    let ltr_view = canvas.build(&root, 400.0, 200.0, &theme);
+    let mut ltr_tree = ViewTree::new(ltr_view).expect("ltr tree");
+    ltr_tree.compute_layout(500.0, 300.0).expect("ltr layout");
+    let ltr_first = ltr_tree
+        .get_bounds(
+            ltr_tree
+                .find_view_by_key(&canvas_node_key(&first_id))
+                .expect("first"),
+        )
+        .expect("first bounds");
+    let ltr_second = ltr_tree
+        .get_bounds(
+            ltr_tree
+                .find_view_by_key(&canvas_node_key(&second_id))
+                .expect("second"),
+        )
+        .expect("second bounds");
+    assert!(
+        ltr_first.x < ltr_second.x,
+        "LTR HStack should place first left of second: first={ltr_first:?}, second={ltr_second:?}"
+    );
+
+    // Live RTL preview toggle flips the artboard without mutating the project.
+    canvas.a11y_simulation.update(|s| s.rtl_preview = true);
+    let rtl_view = canvas.build(&root, 400.0, 200.0, &theme);
+    let mut rtl_tree = ViewTree::new(rtl_view).expect("rtl tree");
+    rtl_tree.compute_layout(500.0, 300.0).expect("rtl layout");
+    let rtl_first = rtl_tree
+        .get_bounds(
+            rtl_tree
+                .find_view_by_key(&canvas_node_key(&first_id))
+                .expect("first"),
+        )
+        .expect("first bounds");
+    let rtl_second = rtl_tree
+        .get_bounds(
+            rtl_tree
+                .find_view_by_key(&canvas_node_key(&second_id))
+                .expect("second"),
+        )
+        .expect("second bounds");
+    assert!(
+        rtl_first.x > rtl_second.x,
+        "RTL preview HStack should place first right of second: first={rtl_first:?}, second={rtl_second:?}"
+    );
+}

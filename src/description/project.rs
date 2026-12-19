@@ -429,6 +429,11 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub high_contrast_theme: Option<ProjectCustomTheme>,
 
+    /// Optional project-wide layout and text direction (`Ltr` / `Rtl` / `Auto`).
+    /// `None` leaves the app at the default left-to-right direction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<super::LayoutDirection>,
+
     /// Remembered export settings (output crate directory).
     #[serde(default, skip_serializing_if = "ExportSettings::is_empty")]
     pub export: ExportSettings,
@@ -603,12 +608,17 @@ pub struct ExportSettings {
     /// or absolute otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
+    /// When `true`, emit RTL-aware logical inline edge setters
+    /// (`padding_inline_start`/`end`, `margin_inline_start`/`end`,
+    /// `border_inline_start`/`end`) instead of physical left/right setters.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub logical_edges: bool,
 }
 
 impl ExportSettings {
     /// Returns `true` when no export settings have been persisted yet.
     pub fn is_empty(&self) -> bool {
-        self.directory.is_none()
+        self.directory.is_none() && !self.logical_edges
     }
 }
 
@@ -661,6 +671,7 @@ impl Project {
             custom_theme: None,
             high_contrast_mode: HighContrastMode::BuiltIn,
             high_contrast_theme: None,
+            direction: None,
             export: ExportSettings::default(),
             ship: ShipSettings::default(),
             materials: BTreeMap::new(),

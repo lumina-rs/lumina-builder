@@ -137,16 +137,30 @@ impl CanvasState {
             child_views: Vec<View>,
             repeater_ctx: Option<RepeaterSampleCtx<'a>>,
             control_size: lumina_ui::ControlSize,
+            direction: lumina::ResolvedDirection,
         }
 
         if root.is_hidden_at(size_class) {
             return hidden_node_view();
         }
         let effective_root = root.resolve_active(&active_states);
-        let root_control_size = effective_root
-            .effective_style(size_class)
+        let base_dir = if sim.rtl_preview {
+            lumina::ResolvedDirection::Rtl
+        } else {
+            project_snapshot
+                .direction
+                .map_or(lumina::ResolvedDirection::Ltr, |d| {
+                    d.resolve_with(lumina::ResolvedDirection::Ltr)
+                })
+        };
+        let root_eff_style = effective_root.effective_style(size_class);
+        let root_control_size = root_eff_style
             .control_size
             .map_or_else(lumina_ui::current_control_size, |c| c.to_ui());
+        let root_direction = root_eff_style
+            .direction
+            .map_or(base_dir, |d| d.resolve_with(base_dir));
+        let root_explicit_dir = root_eff_style.direction;
         let mut current = Frame {
             node: effective_root,
             is_root: root_is_root,
@@ -154,6 +168,7 @@ impl CanvasState {
             child_views: Vec::with_capacity(effective_root.children.len()),
             repeater_ctx: None,
             control_size: root_control_size,
+            direction: root_direction,
         };
         let mut parents: Vec<Frame<'_>> = Vec::new();
 
@@ -190,10 +205,13 @@ impl CanvasState {
                 } else {
                     current.repeater_ctx
                 };
-                let child_control_size = child
-                    .effective_style(size_class)
+                let child_eff_style = child.effective_style(size_class);
+                let child_control_size = child_eff_style
                     .control_size
                     .map_or(current.control_size, |c| c.to_ui());
+                let child_direction = child_eff_style
+                    .direction
+                    .map_or(current.direction, |d| d.resolve_with(current.direction));
                 let next = Frame {
                     node: child,
                     is_root: false,
@@ -201,41 +219,65 @@ impl CanvasState {
                     child_views: Vec::with_capacity(child.children.len()),
                     repeater_ctx: child_repeater_ctx,
                     control_size: child_control_size,
+                    direction: child_direction,
                 };
                 parents.push(std::mem::replace(&mut current, next));
                 continue;
             }
 
             let control_size = current.control_size;
+            let direction = current.direction;
             if current.node.repeater.is_some() {
-                lumina_ui::with_control_size(control_size, || {
-                    append_repeater_previews(
-                        current.node,
-                        &mut current.child_views,
-                        &ctx,
-                        Some(&self.selection),
-                    );
+                lumina_ui::with_resolved_direction(direction, || {
+                    lumina_ui::with_control_size(control_size, || {
+                        append_repeater_previews(
+                            current.node,
+                            &mut current.child_views,
+                            &ctx,
+                            Some(&self.selection),
+                        );
+                    });
                 });
             }
             let is_token_highlighted = highlighted_nodes
                 .as_ref()
                 .is_some_and(|set| set.contains(&current.node.id.0));
-            let view = lumina_ui::with_control_size(control_size, || {
-                self.node_view_for_artboard(
-                    current.node,
-                    current.child_views,
-                    &ctx,
-                    current.is_root,
-                    artboard_idx,
-                    is_active_artboard,
-                    is_token_highlighted,
-                    current.repeater_ctx,
-                )
+            let view = lumina_ui::with_resolved_direction(direction, || {
+                lumina_ui::with_control_size(control_size, || {
+                    self.node_view_for_artboard(
+                        current.node,
+                        current.child_views,
+                        &ctx,
+                        current.is_root,
+                        artboard_idx,
+                        is_active_artboard,
+                        is_token_highlighted,
+                        current.repeater_ctx,
+                    )
+                })
             });
             if let Some(mut parent) = parents.pop() {
                 parent.child_views.push(view);
                 current = parent;
             } else {
+                // Propagate live RTL preview or project direction onto the root
+                // artboard view unless the root node explicitly overrides direction.
+                let fallback_dir = if sim.rtl_preview {
+                    Some(lumina::Direction::Rtl)
+                } else {
+                    project_snapshot.direction.map(|d| d.to_lumina())
+                };
+                if root_explicit_dir.is_none()
+                    && let Some(dir) = fallback_dir
+                {
+                    return view.with_style(|s| {
+                        if s.direction.is_none() {
+                            s.direction(dir)
+                        } else {
+                            s
+                        }
+                    });
+                }
                 return view;
             }
         }

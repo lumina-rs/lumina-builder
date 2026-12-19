@@ -196,6 +196,8 @@ pub struct AccessibilitySimulation {
     pub large_text: bool,
     /// Live GPU color vision deficiency simulation filter.
     pub color_vision: ColorVisionMode,
+    /// Simulates Right-to-Left (RTL) layout and text direction on the live canvas & preview.
+    pub rtl_preview: bool,
 }
 
 impl AccessibilitySimulation {
@@ -206,11 +208,15 @@ impl AccessibilitySimulation {
             || self.high_contrast
             || self.large_text
             || self.color_vision != ColorVisionMode::Normal
+            || self.rtl_preview
     }
 
     /// Returns `true` when any canvas-applicable visual simulation is enabled.
     pub fn is_canvas_simulation_active(&self) -> bool {
-        self.high_contrast || self.large_text || self.color_vision != ColorVisionMode::Normal
+        self.high_contrast
+            || self.large_text
+            || self.color_vision != ColorVisionMode::Normal
+            || self.rtl_preview
     }
 
     /// Effective text scale factor (`2.0` when `large_text` is active, else `1.0`).
@@ -235,6 +241,9 @@ impl AccessibilitySimulation {
         }
         if self.color_vision != ColorVisionMode::Normal {
             parts.push(self.color_vision.short_label());
+        }
+        if self.rtl_preview {
+            parts.push("RTL");
         }
         parts.join(" \u{00B7} ")
     }

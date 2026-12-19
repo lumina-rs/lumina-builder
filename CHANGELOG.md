@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Standalone Rust Export: Emits idiomatic, `rustfmt`-clean reusable `fn <component>(...) -> View` functions in `src/ui.rs` (omitting `state: &AppState` when unused, emitting companion `pub struct <Name>State` structs only for stateful components, hoisting `Rc::new` only for multi-use/repeater callbacks, and splicing `children: Vec<View>` for slots) with topological ordering and full repeater/nested-component support.
   - Validation & Project Integration: Acyclic DAG cycle detection, single-slot and identifier validation, expanded preview widget budgets, plus component-aware Design Lint, Accessibility Audit, Focus Map, Flow edges, overlay dismiss checks, and project-wide material/asset/token edits.
   - TaskFlow Sample Project: Converted Dashboard's three KPI metric tiles into instances of a reusable `KPI Card` component (`caption`, `metric`, `progress`, and conditional `show_progress` props).
+- **Right-to-Left (RTL) design, preview, and export support:**
+  - Added optional `LayoutDirection` (`ltr` / `rtl` / `auto`) to `NodeStyle::direction` and `Project::direction` plus `ExportSettings::logical_edges` (all `serde(default)` and omitted when unset for full backward compatibility with existing `.lumina` files).
+  - Added a live **RTL Layout** toggle to the Accessibility Simulation toolbar popover and View menu, flipping canvas artboards and Live Preview without mutating the project.
+  - Added node-level **Direction** selector in the Style Inspector (`Interaction` section) and project-level **Layout Direction** + **Export logical inline edges (RTL-ready)** controls in the Screen Inspector.
+  - Updated Rust codegen to emit `AppBuilder::direction(...)` in `main.rs`, `Style::direction(...)` and `with_direction(...)` in `ui.rs`, and logical inline/block edge setters (`padding_inline_start`/`end`, `margin_inline_start`/`end`, `border_inline_start`/`end`) when `logical_edges` is enabled.
 
 ## [0.1.3] - 2026-12-18
 

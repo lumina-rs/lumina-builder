@@ -280,6 +280,58 @@ impl ControlSize {
     }
 }
 
+/// Layout and text direction (`Ltr` / `Rtl` / `Auto`), mirroring
+/// `lumina::Direction`. Omitted (`None`) on a node or project means "inherit
+/// from parent" (defaulting to LTR at the root).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutDirection {
+    #[default]
+    Ltr,
+    Rtl,
+    Auto,
+}
+
+impl LayoutDirection {
+    pub const ALL: &'static [LayoutDirection] = &[
+        LayoutDirection::Ltr,
+        LayoutDirection::Rtl,
+        LayoutDirection::Auto,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LayoutDirection::Ltr => "LTR",
+            LayoutDirection::Rtl => "RTL",
+            LayoutDirection::Auto => "Auto",
+        }
+    }
+
+    pub fn to_lumina(self) -> lumina::Direction {
+        match self {
+            LayoutDirection::Ltr => lumina::Direction::Ltr,
+            LayoutDirection::Rtl => lumina::Direction::Rtl,
+            LayoutDirection::Auto => lumina::Direction::Auto,
+        }
+    }
+
+    pub fn resolve_with(self, inherited: lumina::ResolvedDirection) -> lumina::ResolvedDirection {
+        match self {
+            LayoutDirection::Ltr => lumina::ResolvedDirection::Ltr,
+            LayoutDirection::Rtl => lumina::ResolvedDirection::Rtl,
+            LayoutDirection::Auto => inherited,
+        }
+    }
+
+    pub fn rust_expr(self) -> &'static str {
+        match self {
+            LayoutDirection::Ltr => "Direction::Ltr",
+            LayoutDirection::Rtl => "Direction::Rtl",
+            LayoutDirection::Auto => "Direction::Auto",
+        }
+    }
+}
+
 /// Image object-fit mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ImageFit {
@@ -611,6 +663,10 @@ pub struct NodeStyle {
     /// container, cascades to descendant controls via `with_control_size`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_size: Option<ControlSize>,
+    /// Layout and text direction override (`Ltr` / `Rtl` / `Auto`).
+    /// `None` inherits from the nearest ancestor (or project default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<LayoutDirection>,
 }
 
 impl NodeStyle {
@@ -671,6 +727,7 @@ impl NodeStyle {
             justify_content: override_style.justify_content.or(self.justify_content),
             disabled: override_style.disabled.or(self.disabled),
             control_size: override_style.control_size.or(self.control_size),
+            direction: override_style.direction.or(self.direction),
         }
     }
 
