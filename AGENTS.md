@@ -215,3 +215,14 @@ Keep `CHANGELOG.md` `## [Unreleased]` current: every user-visible feature, fix,
 or breaking change gets a bullet under `## [Unreleased]` (`### Breaking`,
 `### Added`, `### Changed`, or `### Fixed`) in the same commit. Skip purely
 internal chores, CI tweaks, and refactors.
+
+Keep documentation in sync as part of the same task (never wait to be asked):
+- **In-repo docs & guides:** update `README.md`, `docs/reference/*`, and
+  in-app `view_guide` / `docs_links` copy whenever a workspace view, shortcut,
+  codegen behavior, or feature changes.
+- **Website & Builder Manual (`../lumina-website`):** when adding or changing a
+  user-facing Builder workspace, panel, workflow, shortcut, or Live Connect /
+  Distribute capability, update `builder.html` and the matching
+  `docs-src/builder/*.md` chapter(s) in `../lumina-website` and run
+  `./build.sh docs`. Skip internal refactors and narrow bugfixes that do not
+  change documented behavior.
