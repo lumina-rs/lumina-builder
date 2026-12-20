@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-19
+
 ### Added
 - Exposed a minimal library entry point (`lumina_builder::run()`) while keeping internal editor modules private, allowing WebAssembly hosts such as `lumina-website/builder-app` to depend on `lumina-builder` directly from crates.io without a sibling git checkout.
 
