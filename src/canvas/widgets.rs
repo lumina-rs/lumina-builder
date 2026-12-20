@@ -43,18 +43,24 @@ pub(super) fn render_preview_subtree(
         child_views: Vec<View>,
         repeater_ctx: Option<RepeaterSampleCtx<'a>>,
         control_size: lumina_ui::ControlSize,
+        direction: lumina::ResolvedDirection,
     }
 
-    let root_control_size = root
-        .effective_style(ctx.size_class)
+    let root_eff_style = root.effective_style(ctx.size_class);
+    let root_control_size = root_eff_style
         .control_size
         .map_or_else(lumina_ui::current_control_size, |c| c.to_ui());
+    let inherited_dir = lumina_ui::current_direction();
+    let root_direction = root_eff_style
+        .direction
+        .map_or(inherited_dir, |d| d.resolve_with(inherited_dir));
     let mut current = Frame {
         node: root,
         next_child: 0,
         child_views: Vec::with_capacity(root.children.len()),
         repeater_ctx,
         control_size: root_control_size,
+        direction: root_direction,
     };
     let mut parents: Vec<Frame<'_>> = Vec::new();
 
@@ -81,24 +87,31 @@ pub(super) fn render_preview_subtree(
             } else {
                 current.repeater_ctx
             };
-            let child_control_size = child
-                .effective_style(ctx.size_class)
+            let child_eff_style = child.effective_style(ctx.size_class);
+            let child_control_size = child_eff_style
                 .control_size
                 .map_or(current.control_size, |c| c.to_ui());
+            let child_direction = child_eff_style
+                .direction
+                .map_or(current.direction, |d| d.resolve_with(current.direction));
             let next = Frame {
                 node: child,
                 next_child: 0,
                 child_views: Vec::with_capacity(child.children.len()),
                 repeater_ctx: child_rctx,
                 control_size: child_control_size,
+                direction: child_direction,
             };
             parents.push(std::mem::replace(&mut current, next));
             continue;
         }
 
         let control_size = current.control_size;
-        let view = lumina_ui::with_control_size(control_size, || {
-            build_preview_node(current.node, current.child_views, ctx, current.repeater_ctx)
+        let direction = current.direction;
+        let view = lumina_ui::with_resolved_direction(direction, || {
+            lumina_ui::with_control_size(control_size, || {
+                build_preview_node(current.node, current.child_views, ctx, current.repeater_ctx)
+            })
         });
         if let Some(mut parent) = parents.pop() {
             parent.child_views.push(view);
@@ -215,44 +228,51 @@ fn render_shell_frame_node(
     let scoped_size = eff_style
         .control_size
         .map_or_else(lumina_ui::current_control_size, |c| c.to_ui());
+    let inherited_dir = lumina_ui::current_direction();
+    let scoped_dir = eff_style
+        .direction
+        .map_or(inherited_dir, |d| d.resolve_with(inherited_dir));
 
-    lumina_ui::with_control_size(scoped_size, || {
-        if matches!(eff_widget.as_ref(), Widget::RouteOutlet) {
-            let mut slot_style = wrapper_layout_style(&eff_widget, &eff_style, is_root, ctx.tokens);
-            slot_style.flex_grow = eff_style.flex_grow.unwrap_or(1.0);
-            slot_style.min_width = Dimension::Px(0.0);
-            slot_style.min_height = Dimension::Px(0.0);
-            slot_style.overflow = Overflow::Hidden;
-            let child = outlet_slot.take().unwrap_or_default();
-            return View::new()
-                .key("shell-frame-outlet")
-                .style(slot_style)
-                .child(child);
-        }
+    lumina_ui::with_resolved_direction(scoped_dir, || {
+        lumina_ui::with_control_size(scoped_size, || {
+            if matches!(eff_widget.as_ref(), Widget::RouteOutlet) {
+                let mut slot_style =
+                    wrapper_layout_style(&eff_widget, &eff_style, is_root, ctx.tokens);
+                slot_style.flex_grow = eff_style.flex_grow.unwrap_or(1.0);
+                slot_style.min_width = Dimension::Px(0.0);
+                slot_style.min_height = Dimension::Px(0.0);
+                slot_style.overflow = Overflow::Hidden;
+                let child = outlet_slot.take().unwrap_or_default();
+                return View::new()
+                    .key("shell-frame-outlet")
+                    .style(slot_style)
+                    .child(child);
+            }
 
-        if !node.contains_route_outlet() {
-            let mut chrome_style = Style::new().subtree_opacity(0.75);
-            chrome_style.inert = true;
-            // Preserve intrinsic flex/size participation inside the shell parent.
-            let inner = render_preview_subtree(node, ctx, None);
-            return inner.with_style(|mut s| {
-                s.subtree_opacity = 0.75;
-                s.inert = true;
-                s
-            });
-        }
+            if !node.contains_route_outlet() {
+                let mut chrome_style = Style::new().subtree_opacity(0.75);
+                chrome_style.inert = true;
+                // Preserve intrinsic flex/size participation inside the shell parent.
+                let inner = render_preview_subtree(node, ctx, None);
+                return inner.with_style(|mut s| {
+                    s.subtree_opacity = 0.75;
+                    s.inert = true;
+                    s
+                });
+            }
 
-        let child_views: Vec<View> = node
-            .children
-            .iter()
-            .map(|c| render_shell_frame_node(c, false, outlet_slot, ctx))
-            .collect();
-        let container_view = build_node_widget(node, child_views, ctx, is_root, None);
-        let wrapper_style = wrapper_layout_style(&eff_widget, &eff_style, is_root, ctx.tokens);
-        View::new()
-            .key(format!("shell-frame-{}", node.id.0))
-            .style(wrapper_style)
-            .child(container_view)
+            let child_views: Vec<View> = node
+                .children
+                .iter()
+                .map(|c| render_shell_frame_node(c, false, outlet_slot, ctx))
+                .collect();
+            let container_view = build_node_widget(node, child_views, ctx, is_root, None);
+            let wrapper_style = wrapper_layout_style(&eff_widget, &eff_style, is_root, ctx.tokens);
+            View::new()
+                .key(format!("shell-frame-{}", node.id.0))
+                .style(wrapper_style)
+                .child(container_view)
+        })
     })
 }
 

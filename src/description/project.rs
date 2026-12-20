@@ -690,6 +690,18 @@ impl Project {
         }
     }
 
+    /// Resolves the effective root layout direction for this project,
+    /// honoring an active canvas/preview RTL simulation override.
+    pub fn resolved_direction(&self, rtl_preview: bool) -> lumina::ResolvedDirection {
+        if rtl_preview {
+            lumina::ResolvedDirection::Rtl
+        } else {
+            self.direction.map_or(lumina::ResolvedDirection::Ltr, |d| {
+                d.resolve_with(lumina::ResolvedDirection::Ltr)
+            })
+        }
+    }
+
     /// Returns `true` when any screen or component (or state variant) contains responsive overrides (§1.10).
     pub fn has_responsive_overrides(&self) -> bool {
         self.screens

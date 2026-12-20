@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use lumina::{
     AlignItems, CapStyle, Color, CursorStyle, Dimension, EventResult, FontWeight, JustifyContent,
-    Overflow, Rect, Role, Shape, StrokePattern, Style, StyleOverride, View,
+    Overflow, Rect, ResolvedDirection, Role, Shape, StrokePattern, Style, StyleOverride, View,
 };
 use lumina_ui::layout::{hstack, label};
 use lumina_ui::overlay::{Alignment as OverlayAlignment, Tooltip};
@@ -93,6 +93,10 @@ pub struct FocusStop {
     pub kind: FocusStopKind,
     /// Whether this stop lives inside a repeater template (stamps out per item at runtime).
     pub in_repeater: bool,
+    /// Resolved layout direction governing visual reading order into this stop
+    /// (lowest common ancestor container's direction with the previous stop, or
+    /// the parent container's direction for the first stop).
+    pub reading_direction: ResolvedDirection,
     /// Synthesized screen reader announcement for this stop (§4.1).
     pub announcement: ScreenReaderAnnouncement,
 }
@@ -159,15 +163,40 @@ fn classify_widget(
 }
 
 /// Computes the Tab traversal order, disabled skips, overlay trap status, and
-/// relevant shortcuts for `screen` at `size_class`.
+/// relevant shortcuts for `screen` at `size_class` using the project's
+/// configured root direction.
 pub fn analyze_screen_focus(
     project: &Project,
     screen: &Screen,
     size_class: ResponsiveSizeClass,
     active_states: &BTreeMap<String, String>,
 ) -> FocusMap {
+    analyze_screen_focus_with_direction(
+        project,
+        screen,
+        size_class,
+        active_states,
+        project.resolved_direction(false),
+    )
+}
+
+/// Computes the Tab traversal order, disabled skips, overlay trap status, and
+/// relevant shortcuts for `screen` at `size_class` with an explicit root layout
+/// direction (e.g. when live RTL simulation is active on the canvas).
+pub fn analyze_screen_focus_with_direction(
+    project: &Project,
+    screen: &Screen,
+    size_class: ResponsiveSizeClass,
+    active_states: &BTreeMap<String, String>,
+    base_direction: ResolvedDirection,
+) -> FocusMap {
     let mut stops = Vec::new();
     let mut skipped_disabled = Vec::new();
+    let mut dir_state = FocusDirState {
+        next_visit_id: 0,
+        ancestors: Vec::new(),
+        last_stop_ancestors: Vec::new(),
+    };
 
     collect_focus_recursive(
         project,
@@ -177,6 +206,8 @@ pub fn analyze_screen_focus(
         false,
         false,
         None,
+        base_direction,
+        &mut dir_state,
         &mut stops,
         &mut skipped_disabled,
     );
@@ -241,6 +272,31 @@ pub fn analyze_screen_focus(
     }
 }
 
+struct FocusDirState {
+    next_visit_id: u32,
+    ancestors: Vec<(u32, ResolvedDirection)>,
+    last_stop_ancestors: Vec<(u32, ResolvedDirection)>,
+}
+
+impl FocusDirState {
+    fn lca_reading_direction(&self, fallback: ResolvedDirection) -> ResolvedDirection {
+        if self.last_stop_ancestors.is_empty() {
+            return self
+                .ancestors
+                .len()
+                .checked_sub(2)
+                .and_then(|i| self.ancestors.get(i))
+                .map_or(fallback, |&(_, dir)| dir);
+        }
+        self.last_stop_ancestors
+            .iter()
+            .zip(self.ancestors.iter())
+            .take_while(|(a, b)| a.0 == b.0)
+            .last()
+            .map_or(fallback, |(&(_, dir), _)| dir)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_focus_recursive(
     project: &Project,
@@ -250,6 +306,8 @@ fn collect_focus_recursive(
     ancestor_disabled: bool,
     in_repeater: bool,
     adjacent_label: Option<&str>,
+    parent_direction: ResolvedDirection,
+    dir_state: &mut FocusDirState,
     stops: &mut Vec<FocusStop>,
     skipped_disabled: &mut Vec<SkippedFocusNode>,
 ) {
@@ -281,6 +339,8 @@ fn collect_focus_recursive(
                 ancestor_disabled,
                 in_repeater,
                 adjacent_label,
+                parent_direction,
+                dir_state,
                 stops,
                 skipped_disabled,
             );
@@ -291,10 +351,21 @@ fn collect_focus_recursive(
     let eff_widget = active_node.effective_widget(size_class);
     let eff_style = active_node.effective_style(size_class);
     let node_disabled = ancestor_disabled || matches!(eff_style.disabled, Some(true));
+    let node_direction = eff_style
+        .direction
+        .map_or(parent_direction, |d| d.resolve_with(parent_direction));
+    let visit_id = dir_state.next_visit_id;
+    dir_state.next_visit_id = dir_state.next_visit_id.wrapping_add(1);
+    dir_state.ancestors.push((visit_id, node_direction));
 
     match classify_widget(active_node, &eff_widget, &eff_style, ancestor_disabled) {
         FocusClassification::Stop(kind) => {
             let order = stops.len() + 1;
+            let reading_direction = dir_state.lca_reading_direction(parent_direction);
+            dir_state.last_stop_ancestors.clear();
+            dir_state
+                .last_stop_ancestors
+                .extend_from_slice(&dir_state.ancestors);
             let shortcut = project.auto_shortcut_hint_for_node(active_node);
             let announcement = synthesize_announcement(
                 active_node,
@@ -311,6 +382,7 @@ fn collect_focus_recursive(
                 widget_type: eff_widget.type_name(),
                 kind,
                 in_repeater,
+                reading_direction,
                 announcement,
             });
         }
@@ -334,10 +406,14 @@ fn collect_focus_recursive(
             node_disabled,
             child_in_repeater,
             adj.as_deref(),
+            node_direction,
+            dir_state,
             stops,
             skipped_disabled,
         );
     }
+
+    dir_state.ancestors.pop();
 }
 
 fn subtree_has_dismiss_overlay(
@@ -411,12 +487,13 @@ fn focus_display_label(node: &WidgetNode, widget: &Widget) -> String {
 // =============================================================================
 
 /// Returns `true` when advancing focus from `from` to `to` jumps noticeably
-/// against standard top-to-bottom, left-to-right reading order.
+/// against top-to-bottom reading order in the active inline `direction`
+/// (left-to-right for `Ltr`, right-to-left for `Rtl`).
 ///
 /// Row tolerance scales with widget height so vertically centered controls on
 /// the same toolbar or form row (e.g. a tall button beside a compact checkbox)
 /// do not trigger false backtrack warnings.
-pub fn is_reading_order_backtrack(from: Rect, to: Rect) -> bool {
+pub fn is_reading_order_backtrack(from: Rect, to: Rect, direction: ResolvedDirection) -> bool {
     let fx = from.x + from.width * 0.5;
     let fy = from.y + from.height * 0.5;
     let tx = to.x + to.width * 0.5;
@@ -427,9 +504,12 @@ pub fn is_reading_order_backtrack(from: Rect, to: Rect) -> bool {
     if ty + row_tol < fy {
         return true;
     }
-    // On roughly the same visual row, jumping noticeably right-to-left.
-    if (ty - fy).abs() <= row_tol && tx + 24.0 < fx {
-        return true;
+    // On roughly the same visual row, jumping noticeably against inline reading direction.
+    if (ty - fy).abs() <= row_tol {
+        return match direction {
+            ResolvedDirection::Ltr => tx + 24.0 < fx,
+            ResolvedDirection::Rtl => tx > fx + 24.0,
+        };
     }
     false
 }
@@ -445,6 +525,7 @@ pub struct FocusStopGeometry {
     pub node_id: String,
     pub kind: FocusStopKind,
     pub in_repeater: bool,
+    pub reading_direction: ResolvedDirection,
     pub rect: Rect,
     pub selected: bool,
     /// Synthesized spoken screen reader announcement shown in the selected callout (§4.1).
@@ -475,7 +556,9 @@ impl ArtboardFocusGeometry {
     pub fn backtrack_count(&self) -> usize {
         self.stops
             .windows(2)
-            .filter(|pair| is_reading_order_backtrack(pair[0].rect, pair[1].rect))
+            .filter(|pair| {
+                is_reading_order_backtrack(pair[0].rect, pair[1].rect, pair[1].reading_direction)
+            })
             .count()
     }
 }
@@ -617,7 +700,7 @@ pub fn build_focus_overlay(snapshot: &FocusOverlaySnapshot, theme: &dyn Theme) -
             let p0 = badge_centers[idx];
             let p1 = badge_centers[idx + 1];
             let is_adjacent = from.selected || to.selected;
-            let backtrack = is_reading_order_backtrack(from.rect, to.rect);
+            let backtrack = is_reading_order_backtrack(from.rect, to.rect, to.reading_direction);
 
             let (color, thickness, dashed, draw_arrow) = if backtrack {
                 let a = if is_adjacent { 0.95 } else { 0.68 } * alpha_scale;
@@ -1812,20 +1895,29 @@ mod tests {
     }
 
     #[test]
-    fn backtrack_detector_flags_upward_and_right_to_left_jumps_only() {
+    fn backtrack_detector_respects_ltr_and_rtl_reading_order() {
         let a = Rect::new(20.0, 20.0, 100.0, 32.0);
         let b = Rect::new(140.0, 20.0, 100.0, 32.0);
         let c = Rect::new(20.0, 72.0, 100.0, 32.0);
+        let d = Rect::new(140.0, 72.0, 100.0, 32.0);
 
-        // Normal LTR on same row and normal wrap to next row below.
-        assert!(!is_reading_order_backtrack(a, b));
-        assert!(!is_reading_order_backtrack(b, c));
-        assert!(!is_reading_order_backtrack(a, c));
+        // LTR: left-to-right on same row and wrap down to next row pass;
+        // right-to-left on same row and upward jumps flag as backtracks.
+        assert!(!is_reading_order_backtrack(a, b, ResolvedDirection::Ltr));
+        assert!(!is_reading_order_backtrack(b, c, ResolvedDirection::Ltr));
+        assert!(!is_reading_order_backtrack(a, c, ResolvedDirection::Ltr));
+        assert!(is_reading_order_backtrack(b, a, ResolvedDirection::Ltr));
+        assert!(is_reading_order_backtrack(c, a, ResolvedDirection::Ltr));
+        assert!(is_reading_order_backtrack(c, b, ResolvedDirection::Ltr));
 
-        // Right-to-left on same row and upward jump back to earlier row.
-        assert!(is_reading_order_backtrack(b, a));
-        assert!(is_reading_order_backtrack(c, a));
-        assert!(is_reading_order_backtrack(c, b));
+        // RTL: right-to-left on same row and wrap down to next row pass;
+        // left-to-right on same row and upward jumps flag as backtracks.
+        assert!(!is_reading_order_backtrack(b, a, ResolvedDirection::Rtl));
+        assert!(!is_reading_order_backtrack(a, d, ResolvedDirection::Rtl));
+        assert!(!is_reading_order_backtrack(b, d, ResolvedDirection::Rtl));
+        assert!(is_reading_order_backtrack(a, b, ResolvedDirection::Rtl));
+        assert!(is_reading_order_backtrack(d, b, ResolvedDirection::Rtl));
+        assert!(is_reading_order_backtrack(c, a, ResolvedDirection::Rtl));
     }
 
     /// Parity guard: build a screen with real interactive `lumina-ui` widgets
@@ -1992,6 +2084,7 @@ mod tests {
                         node_id: "n1".into(),
                         kind: FocusStopKind::Control,
                         in_repeater: false,
+                        reading_direction: ResolvedDirection::Ltr,
                         rect: Rect::new(240.0, 120.0, 160.0, 36.0),
                         selected: true,
                         announcement: "Save, button · 1 of 2".into(),
@@ -2002,6 +2095,7 @@ mod tests {
                         node_id: "n2".into(),
                         kind: FocusStopKind::CompositeHorizontal,
                         in_repeater: false,
+                        reading_direction: ResolvedDirection::Ltr,
                         rect: Rect::new(240.0, 180.0, 220.0, 36.0),
                         selected: false,
                         announcement: "tab list · 2 of 2".into(),
@@ -2048,6 +2142,7 @@ mod tests {
                 widget_type: "Button",
                 kind: FocusStopKind::Control,
                 in_repeater: false,
+                reading_direction: ResolvedDirection::Ltr,
                 announcement: ScreenReaderAnnouncement {
                     spoken: "Save, button · 1 of 1".into(),
                     role: "button".into(),
@@ -2118,6 +2213,7 @@ mod tests {
             node_id: "view-all".into(),
             kind: FocusStopKind::Control,
             in_repeater: false,
+            reading_direction: ResolvedDirection::Ltr,
             rect: Rect {
                 x: 720.0,
                 y: 230.0,
@@ -2133,6 +2229,7 @@ mod tests {
             node_id: "design".into(),
             kind: FocusStopKind::Control,
             in_repeater: false,
+            reading_direction: ResolvedDirection::Ltr,
             rect: Rect {
                 x: 745.0,
                 y: 286.0,
@@ -2148,6 +2245,7 @@ mod tests {
             node_id: "backend".into(),
             kind: FocusStopKind::Control,
             in_repeater: false,
+            reading_direction: ResolvedDirection::Ltr,
             rect: Rect {
                 x: 745.0,
                 y: 328.0,
@@ -2208,6 +2306,7 @@ mod tests {
                         node_id: "n1".into(),
                         kind: FocusStopKind::Control,
                         in_repeater: false,
+                        reading_direction: ResolvedDirection::Ltr,
                         rect: Rect {
                             x: 100.0,
                             y: 100.0,
@@ -2223,6 +2322,7 @@ mod tests {
                         node_id: "n2".into(),
                         kind: FocusStopKind::Control,
                         in_repeater: false,
+                        reading_direction: ResolvedDirection::Ltr,
                         rect: Rect {
                             x: 100.0,
                             y: 150.0,

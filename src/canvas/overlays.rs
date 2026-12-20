@@ -325,10 +325,12 @@ impl CanvasState {
         }
 
         let screen_idx = self.active_screen.get_untracked();
+        let rtl_preview = self.a11y_simulation.get_untracked().rtl_preview;
         let lint_cache_key = (
             self.project.version(),
             screen_idx,
             self.layout_bounds_revision.get_untracked(),
+            rtl_preview,
         );
         let needs_eval = self
             .lint_badges_cache
@@ -343,6 +345,7 @@ impl CanvasState {
                     Some(crate::design_lint::LayoutGeometry {
                         active_screen: screen_idx,
                         design_bounds: &design_bounds,
+                        rtl_preview,
                     }),
                 );
                 report.canvas_badges_for_screen(screen_idx)
@@ -476,6 +479,7 @@ impl CanvasState {
 
         let active_states = self.active_states.get_untracked();
         let sel = self.selection.get_untracked();
+        let base_dir = proj.resolved_direction(self.a11y_simulation.get_untracked().rtl_preview);
 
         // Build per-artboard focus geometry so multi-artboard responsive views
         // show each breakpoint's live Tab order side-by-side.
@@ -498,11 +502,12 @@ impl CanvasState {
         let mut active_backtracks = 0usize;
 
         for (ab_idx, size_class, is_active) in artboard_specs {
-            let map = crate::focus_overlay::analyze_screen_focus(
+            let map = crate::focus_overlay::analyze_screen_focus_with_direction(
                 &proj,
                 screen,
                 size_class,
                 &active_states,
+                base_dir,
             );
             let node_key_for = |id: &str| {
                 if is_active {
@@ -524,6 +529,7 @@ impl CanvasState {
                         node_id: stop.node_id.clone(),
                         kind: stop.kind,
                         in_repeater: stop.in_repeater,
+                        reading_direction: stop.reading_direction,
                         rect,
                         selected: sel.contains(&stop.node_id),
                         announcement: stop.announcement.spoken.clone(),

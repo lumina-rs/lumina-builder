@@ -3765,3 +3765,92 @@ fn canvas_rtl_preview_and_node_direction_reverse_hstack_children() {
         "RTL preview HStack should place first right of second: first={rtl_first:?}, second={rtl_second:?}"
     );
 }
+
+#[test]
+fn canvas_rtl_preview_focus_overlay_and_lint_panel_report_zero_backtracks() {
+    use lumina::ViewTree;
+    use lumina_ui::theme::ObsidianTheme;
+    use lumina_ui::widgets::ToastHost;
+
+    let btn_a = WidgetNode::new(Widget::Button {
+        text: "First".into(),
+        variant: crate::description::ButtonVariant::Primary,
+        icon: None,
+    });
+    let btn_b = WidgetNode::new(Widget::Button {
+        text: "Second".into(),
+        variant: crate::description::ButtonVariant::Secondary,
+        icon: None,
+    });
+    let id_a = btn_a.id.0.clone();
+    let id_b = btn_b.id.0.clone();
+
+    let mut project = Project::new("RtlFocusCanvas");
+    project.screens[0].width = 480.0;
+    project.screens[0].height = 200.0;
+    project.screens[0].root = WidgetNode::new(Widget::HStack { gap: Some(12.0) })
+        .with_style(NodeStyle {
+            width: Some(lumina::Dimension::Percent(100.0)),
+            height: Some(lumina::Dimension::Percent(100.0)),
+            padding: Some(crate::description::Edges::Uniform(16.0)),
+            ..Default::default()
+        })
+        .with_child(btn_a)
+        .with_child(btn_b);
+
+    let proj_sig = Signal::new(project.clone());
+    let active_screen = Signal::new(0usize);
+    let undo = Rc::new(RefCell::new(UndoStack::new()));
+    let toasts = ToastHost::new();
+    let canvas = CanvasState::new(
+        proj_sig.clone(),
+        active_screen.clone(),
+        undo.clone(),
+        toasts.clone(),
+    );
+    let lint_panel = crate::lint_panel::LintPanelState::new(
+        proj_sig,
+        active_screen,
+        undo,
+        toasts,
+        canvas.last_design_bounds.clone(),
+        canvas.layout_bounds_revision.clone(),
+    )
+    .with_a11y_simulation(canvas.a11y_simulation.clone());
+
+    canvas.a11y_simulation.update(|s| s.rtl_preview = true);
+    canvas.set_focus_overlay(true);
+
+    let theme = ObsidianTheme::new();
+    let view = canvas.build(&project.screens[0].root, 480.0, 200.0, &theme);
+    let mut tree = ViewTree::new(view).expect("rtl canvas tree");
+    tree.compute_layout(800.0, 600.0).expect("rtl layout");
+
+    canvas.sync_selection_overlay(&mut tree);
+    canvas.sync_focus_overlay(&mut tree);
+
+    let bounds = canvas.last_design_bounds.borrow();
+    assert!(
+        bounds[&id_a].x > bounds[&id_b].x,
+        "RTL preview should position First right of Second: a={:?}, b={:?}",
+        bounds[&id_a],
+        bounds[&id_b]
+    );
+    drop(bounds);
+
+    assert_eq!(
+        canvas.focus_backtracks.get_untracked(),
+        0,
+        "RTL preview focus overlay must report 0 reading-order backtracks"
+    );
+
+    let report = lint_panel.evaluate_live();
+    let backtracks: Vec<_> = report
+        .active_issues()
+        .filter(|i| i.rule == crate::design_lint::LintRuleId::FocusOrderBacktrack)
+        .collect();
+    assert!(
+        backtracks.is_empty(),
+        "LintPanel live evaluation under RTL preview must report 0 FocusOrderBacktrack issues: {backtracks:#?}"
+    );
+}

@@ -31,8 +31,8 @@ use crate::undo::UndoStack;
 /// Callback executed when the user clicks "Show me" on a lint issue.
 pub type RevealLintTarget = Rc<dyn Fn(&LintTarget)>;
 
-/// Memoized live lint evaluation keyed by `(project_version, active_screen, layout_bounds_revision)`.
-type CachedLintReport = Rc<RefCell<Option<((u64, usize, u64), LintReport)>>>;
+/// Memoized live lint evaluation keyed by `(project_version, active_screen, layout_bounds_revision, rtl_preview)`.
+type CachedLintReport = Rc<RefCell<Option<((u64, usize, u64, bool), LintReport)>>>;
 
 /// Reactive state for the collapsible Design Lint bottom drawer.
 #[derive(Clone)]
@@ -67,7 +67,10 @@ pub struct LintPanelState {
     on_toggle_badges: Option<Rc<dyn Fn()>>,
     /// Callback invoked when the user clicks the header `Audit Report` button (§4.4).
     on_open_audit_report: Option<Rc<dyn Fn()>>,
-    /// Memoized live lint report keyed by `(project_version, active_screen, layout_bounds_revision)`
+    /// Live accessibility simulation state shared with the canvas (so RTL preview
+    /// informs reading-order and scrollbar-gutter lints).
+    a11y_simulation: Option<Signal<crate::a11y_audit::AccessibilitySimulation>>,
+    /// Memoized live lint report keyed by `(project_version, active_screen, layout_bounds_revision, rtl_preview)`
     /// so toolbar and drawer rebuilds share one evaluation without cloning `Project`.
     cached_report: CachedLintReport,
 }
@@ -100,6 +103,7 @@ impl LintPanelState {
             actions: crate::keybindings::default_registry(),
             on_toggle_badges: None,
             on_open_audit_report: None,
+            a11y_simulation: None,
             cached_report: Rc::new(RefCell::new(None)),
         }
     }
@@ -107,6 +111,16 @@ impl LintPanelState {
     /// Connects the header `Audit Report` button to the Accessibility Audit modal (§4.4).
     pub fn with_on_open_audit_report(mut self, f: impl Fn() + 'static) -> Self {
         self.on_open_audit_report = Some(Rc::new(f));
+        self
+    }
+
+    /// Connects the canvas accessibility simulation signal so live RTL preview
+    /// overrides inform reading-order and scrollbar-gutter lint rules.
+    pub fn with_a11y_simulation(
+        mut self,
+        sim: Signal<crate::a11y_audit::AccessibilitySimulation>,
+    ) -> Self {
+        self.a11y_simulation = Some(sim);
         self
     }
 
@@ -167,14 +181,18 @@ impl LintPanelState {
     }
 
     /// Evaluates the current project reactively (subscribing to `project`,
-    /// `active_screen`, and `layout_bounds_revision`), memoized per
-    /// `(project_version, active_screen, layout_bounds_revision)`.
+    /// `active_screen`, `layout_bounds_revision`, and live `rtl_preview`),
+    /// memoized per `(project_version, active_screen, layout_bounds_revision, rtl_preview)`.
     pub fn evaluate_live(&self) -> LintReport {
         // Subscribe to reactive dependencies without cloning the entire Project.
         let proj_ver = self.project.with(|_| self.project.version());
         let screen_idx = self.active_screen.get();
         let bounds_rev = self.layout_bounds_revision.get();
-        let cache_key = (proj_ver, screen_idx, bounds_rev);
+        let rtl_preview = self
+            .a11y_simulation
+            .as_ref()
+            .is_some_and(|s| s.get().rtl_preview);
+        let cache_key = (proj_ver, screen_idx, bounds_rev, rtl_preview);
         if let Some((cached_key, cached_report)) = self.cached_report.borrow().as_ref()
             && *cached_key == cache_key
         {
@@ -187,6 +205,7 @@ impl LintPanelState {
                 Some(LayoutGeometry {
                     active_screen: screen_idx,
                     design_bounds: &bounds,
+                    rtl_preview,
                 }),
             )
         });

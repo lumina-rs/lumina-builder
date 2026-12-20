@@ -430,7 +430,11 @@ impl CanvasState {
                 .stops
                 .windows(2)
                 .filter(|pair| {
-                    crate::focus_overlay::is_reading_order_backtrack(pair[0].rect, pair[1].rect)
+                    crate::focus_overlay::is_reading_order_backtrack(
+                        pair[0].rect,
+                        pair[1].rect,
+                        pair[1].reading_direction,
+                    )
                 })
                 .map(|pair| pair[1].node_id.clone())
                 .collect()

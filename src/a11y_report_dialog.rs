@@ -25,8 +25,8 @@ use lumina_ui::widgets::{
 #[cfg(not(target_arch = "wasm32"))]
 use crate::a11y_audit::render_pdf_report;
 use crate::a11y_audit::{
-    AccessibilityAuditReport, AuditReportOptions, AuditStatus, WcagLevel, WidgetAuditEntry,
-    generate_audit_report, render_html_report, render_json_report,
+    AccessibilityAuditReport, AccessibilitySimulation, AuditReportOptions, AuditStatus, WcagLevel,
+    WidgetAuditEntry, generate_audit_report, render_html_report, render_json_report,
 };
 use crate::description::Project;
 use crate::design_lint::LayoutGeometry;
@@ -76,6 +76,7 @@ pub fn build_a11y_report_dialog(
     active_screen: &Signal<usize>,
     design_bounds: &Rc<RefCell<HashMap<String, Rect>>>,
     layout_bounds_revision: &Signal<u64>,
+    a11y_simulation: &Signal<AccessibilitySimulation>,
     toasts: &ToastHost,
     on_reveal: Option<RevealAuditWidget>,
 ) -> View {
@@ -87,12 +88,14 @@ pub fn build_a11y_report_dialog(
                 active_screen,
                 design_bounds,
                 layout_bounds_revision,
+                a11y_simulation,
                 toasts,
             ],
             move || {
                 let proj = project.get();
                 let active_idx = active_screen.get();
                 let _ = layout_bounds_revision.get();
+                let rtl_preview = a11y_simulation.get().rtl_preview;
                 let bounds = design_bounds.borrow();
                 let level = state.wcag_level.get();
                 let report = generate_audit_report(
@@ -100,6 +103,7 @@ pub fn build_a11y_report_dialog(
                     Some(LayoutGeometry {
                         active_screen: active_idx,
                         design_bounds: &bounds,
+                        rtl_preview,
                     }),
                     AuditReportOptions {
                         level,

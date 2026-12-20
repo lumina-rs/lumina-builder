@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use lumina::{Color, ColorScheme, Dimension, Rect};
+use lumina::{Color, ColorScheme, Dimension, Rect, ResolvedDirection};
 use lumina_ui::theme::{
     ContrastGrade, TextTier as UiTextTier, ThemeConfig, best_ink, contrast_ratio,
     nudge_lightness_for_contrast,
@@ -24,10 +24,10 @@ use crate::a11y_audit::{
 use crate::description::{
     AccessibleRole, AppearanceMode, BadgeVariant, ButtonVariant, ColorValue, ConfirmationGuard,
     DEVICE_PRESETS, DeviceCategory, Edges, FontWeight, GuardVariant, HighContrastMode, Project,
-    RepeaterBinding, Screen, TextTier as DescTextTier, TooltipConfig, TooltipPlacement,
-    ValidationRule, ValidationType, Widget, WidgetNode, resolve_binding_value,
+    RepeaterBinding, ResponsiveSizeClass, Screen, TextTier as DescTextTier, TooltipConfig,
+    TooltipPlacement, ValidationRule, ValidationType, Widget, WidgetNode, resolve_binding_value,
 };
-use crate::focus_overlay::{analyze_screen_focus, is_reading_order_backtrack};
+use crate::focus_overlay::{analyze_screen_focus_with_direction, is_reading_order_backtrack};
 use crate::theme_editor::{ContrastAudit, ThemeDocument, ThemeLayer, ThemePole};
 
 // =============================================================================
@@ -831,6 +831,9 @@ pub struct LayoutGeometry<'a> {
     pub active_screen: usize,
     /// Unzoomed logical-pixel bounds per node ID on `active_screen`.
     pub design_bounds: &'a HashMap<String, Rect>,
+    /// Whether live RTL layout simulation (`a11y_simulation.rtl_preview`) is
+    /// currently overriding the active artboard's base direction.
+    pub rtl_preview: bool,
 }
 
 // =============================================================================
@@ -1011,12 +1014,20 @@ pub fn evaluate_node_contrast(
 /// Evaluates all design lint rules against `project` with optional laid-out
 /// geometry from the live canvas.
 pub fn evaluate_project(project: &Project, geometry: Option<LayoutGeometry<'_>>) -> LintReport {
-    evaluate_project_inner(project, |screen_idx| {
-        geometry
-            .as_ref()
-            .filter(|g| g.active_screen == screen_idx)
-            .map(|g| g.design_bounds)
-    })
+    evaluate_project_inner(
+        project,
+        |screen_idx| {
+            geometry
+                .as_ref()
+                .filter(|g| g.active_screen == screen_idx)
+                .map(|g| g.design_bounds)
+        },
+        |screen_idx| {
+            geometry
+                .as_ref()
+                .is_some_and(|g| g.active_screen == screen_idx && g.rtl_preview)
+        },
+    )
 }
 
 /// Evaluates all design lint rules against `project` using per-screen headless
@@ -1026,12 +1037,17 @@ pub fn evaluate_project_with_screen_bounds(
     project: &Project,
     bounds_by_screen: &HashMap<usize, HashMap<String, Rect>>,
 ) -> LintReport {
-    evaluate_project_inner(project, |screen_idx| bounds_by_screen.get(&screen_idx))
+    evaluate_project_inner(
+        project,
+        |screen_idx| bounds_by_screen.get(&screen_idx),
+        |_| false,
+    )
 }
 
 fn evaluate_project_inner<'a>(
     project: &Project,
     bounds_for_screen: impl Fn(usize) -> Option<&'a HashMap<String, Rect>>,
+    rtl_preview_for_screen: impl Fn(usize) -> bool,
 ) -> LintReport {
     let mut issues = Vec::new();
     let poles = resolve_project_theme_poles(project);
@@ -1044,6 +1060,8 @@ fn evaluate_project_inner<'a>(
     let mut any_validation = false;
     for (screen_idx, screen) in project.screens.iter().enumerate() {
         let screen_bounds = bounds_for_screen(screen_idx);
+        let size_class = project.breakpoints.classify(screen.width);
+        let base_direction = project.resolved_direction(rtl_preview_for_screen(screen_idx));
         let (min_touch, touch_kind) = screen_touch_target_min(project, screen);
         let mut blur_count = 0usize;
 
@@ -1063,6 +1081,7 @@ fn evaluate_project_inner<'a>(
             project,
             screen_idx,
             screen,
+            size_class,
             poles: &poles,
             bounds: screen_bounds,
             min_touch,
@@ -1083,11 +1102,19 @@ fn evaluate_project_inner<'a>(
             None,
             None,
             None,
+            base_direction,
             &mut ctx,
         );
 
         if let Some(bounds) = screen_bounds {
-            check_focus_order_backtracks(project, screen_idx, screen, bounds, &mut issues);
+            check_focus_order_backtracks(
+                project,
+                screen_idx,
+                screen,
+                bounds,
+                base_direction,
+                &mut issues,
+            );
         }
 
         if blur_count >= 4 {
@@ -1390,6 +1417,7 @@ struct WalkContext<'a> {
     project: &'a Project,
     screen_idx: usize,
     screen: &'a Screen,
+    size_class: ResponsiveSizeClass,
     poles: &'a [(ThemePole, ThemeConfig)],
     bounds: Option<&'a HashMap<String, Rect>>,
     min_touch: f32,
@@ -1414,6 +1442,9 @@ struct ScrollClipAncestor {
     flush_left: bool,
     flush_right: bool,
     flush_top: bool,
+    /// Resolved layout direction of the enclosing `ScrollView` (controls which
+    /// horizontal edge reserves `ScrollbarGutter::Stable`).
+    direction: ResolvedDirection,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1427,6 +1458,7 @@ fn walk_node(
     parent_explicit_height: Option<f32>,
     adjacent_label: Option<&str>,
     scroll_ancestor: Option<&ScrollClipAncestor>,
+    parent_direction: ResolvedDirection,
     ctx: &mut WalkContext<'_>,
 ) {
     if node.hidden {
@@ -1451,11 +1483,17 @@ fn walk_node(
                 parent_explicit_height,
                 adjacent_label,
                 scroll_ancestor,
+                parent_direction,
                 ctx,
             );
         }
         return;
     }
+
+    let node_direction = node
+        .effective_style(ctx.size_class)
+        .direction
+        .map_or(parent_direction, |d| d.resolve_with(parent_direction));
 
     let is_disabled = node.style.disabled.unwrap_or(false);
     let node_opacity = parent_opacity * lint_resolve_opacity(&node.style, ctx.project);
@@ -1615,6 +1653,7 @@ fn walk_node(
             flush_left: true,
             flush_right: true,
             flush_top: true,
+            direction: node_direction,
         })
     } else {
         scroll_ancestor.map(|anc| {
@@ -1637,8 +1676,13 @@ fn walk_node(
             let mut a = base.clone();
             match node.widget {
                 Widget::HStack { .. } => {
-                    a.flush_left &= Some(child_idx) == first_visible;
-                    a.flush_right &= Some(child_idx) == last_visible;
+                    if node_direction.is_rtl() {
+                        a.flush_right &= Some(child_idx) == first_visible;
+                        a.flush_left &= Some(child_idx) == last_visible;
+                    } else {
+                        a.flush_left &= Some(child_idx) == first_visible;
+                        a.flush_right &= Some(child_idx) == last_visible;
+                    }
                 }
                 Widget::VStack { .. } => {
                     a.flush_top &= Some(child_idx) == first_visible;
@@ -1657,6 +1701,7 @@ fn walk_node(
             my_explicit_h,
             adj.as_deref(),
             child_anc.as_ref(),
+            node_direction,
             ctx,
         );
     }
@@ -1673,6 +1718,7 @@ fn walk_node(
             parent_explicit_height,
             adjacent_label,
             scroll_ancestor,
+            parent_direction,
             ctx,
         );
     }
@@ -2122,10 +2168,17 @@ fn check_focus_order_backtracks(
     screen_idx: usize,
     screen: &Screen,
     bounds: &HashMap<String, Rect>,
+    base_direction: ResolvedDirection,
     issues: &mut Vec<LintIssue>,
 ) {
     let size_class = project.breakpoints.classify(screen.width);
-    let focus_map = analyze_screen_focus(project, screen, size_class, &BTreeMap::new());
+    let focus_map = analyze_screen_focus_with_direction(
+        project,
+        screen,
+        size_class,
+        &BTreeMap::new(),
+        base_direction,
+    );
     let resolved: Vec<(&crate::focus_overlay::FocusStop, Rect)> = focus_map
         .stops
         .iter()
@@ -2135,7 +2188,11 @@ fn check_focus_order_backtracks(
     for pair in resolved.windows(2) {
         let (from, from_rect) = pair[0];
         let (to, to_rect) = pair[1];
-        if is_reading_order_backtrack(from_rect, to_rect) {
+        if is_reading_order_backtrack(from_rect, to_rect, to.reading_direction) {
+            let backward_inline = match to.reading_direction {
+                ResolvedDirection::Ltr => "right-to-left",
+                ResolvedDirection::Rtl => "left-to-right",
+            };
             push_issue(
                 project,
                 issues,
@@ -2155,7 +2212,7 @@ fn check_focus_order_backtracks(
                     from.order, to.order, to.display_name
                 ),
                 format!(
-                    "Tabbing from \"{}\" (#{}) to \"{}\" (#{}) moves upward or right-to-left against visual reading order.",
+                    "Tabbing from \"{}\" (#{}) to \"{}\" (#{}) moves upward or {backward_inline} against visual reading order.",
                     from.display_name, from.order, to.display_name, to.order
                 ),
                 None,
@@ -3189,8 +3246,8 @@ fn check_shadow_clipping(
             (bounds.get(&node.id.0), bounds.get(&anc.scroll_id))
     {
         // `ScrollView` defaults to `ScrollbarGutter::Stable`, reserving the
-        // themed scrollbar lane on the right side outside the viewport clip rect.
-        let right_gutter = ctx
+        // themed scrollbar lane on `inline-end` (physical right in LTR, left in RTL).
+        let gutter = ctx
             .poles
             .first()
             .map(|(_, cfg)| {
@@ -3198,7 +3255,12 @@ fn check_shadow_clipping(
                     + lumina_ui::widgets::ScrollbarConfig::default().padding * 2.0
             })
             .unwrap_or(0.0);
-        let clear_left = node_rect.x - scroll_rect.x;
+        let (left_gutter, right_gutter) = if anc.direction.is_rtl() {
+            (gutter, 0.0)
+        } else {
+            (0.0, gutter)
+        };
+        let clear_left = node_rect.x - (scroll_rect.x + left_gutter);
         let clear_right =
             (scroll_rect.x + scroll_rect.width - right_gutter) - (node_rect.x + node_rect.width);
         let clear_top = node_rect.y - scroll_rect.y;
@@ -3797,6 +3859,7 @@ mod tests {
             Some(LayoutGeometry {
                 active_screen: 0,
                 design_bounds: &bounds,
+                rtl_preview: false,
             }),
         );
         assert!(
@@ -4014,6 +4077,7 @@ mod tests {
             Some(LayoutGeometry {
                 active_screen: 0,
                 design_bounds: &bounds,
+                rtl_preview: false,
             }),
         );
         assert!(
@@ -4109,6 +4173,7 @@ mod tests {
                 Some(LayoutGeometry {
                     active_screen: screen_idx,
                     design_bounds: &bounds,
+                    rtl_preview: false,
                 }),
             );
             let clips: Vec<_> = report
@@ -4122,5 +4187,346 @@ mod tests {
                 project.screens[screen_idx].name
             );
         }
+    }
+
+    #[test]
+    fn sample_taskflow_in_rtl_adds_no_new_lints_compared_to_ltr() {
+        let ltr_project = crate::workspace::sample_project();
+        let mut rtl_project = ltr_project.clone();
+        rtl_project.direction = Some(crate::description::LayoutDirection::Rtl);
+
+        let static_report = evaluate_project(&rtl_project, None);
+        let static_clips: Vec<_> = static_report
+            .active_issues()
+            .filter(|i| i.rule == LintRuleId::ShadowClipped)
+            .collect();
+        assert!(
+            static_clips.is_empty(),
+            "RTL Taskflow sample should have no static ShadowClipped warnings: {static_clips:#?}"
+        );
+
+        for screen_idx in 0..ltr_project.screens.len() {
+            let ltr_bounds =
+                crate::canvas::measure_screen_bounds_headless(&ltr_project, screen_idx);
+            let rtl_bounds =
+                crate::canvas::measure_screen_bounds_headless(&rtl_project, screen_idx);
+
+            let ltr_report = evaluate_project(
+                &ltr_project,
+                Some(LayoutGeometry {
+                    active_screen: screen_idx,
+                    design_bounds: &ltr_bounds,
+                    rtl_preview: false,
+                }),
+            );
+            let rtl_report = evaluate_project(
+                &rtl_project,
+                Some(LayoutGeometry {
+                    active_screen: screen_idx,
+                    design_bounds: &rtl_bounds,
+                    rtl_preview: false,
+                }),
+            );
+
+            let rtl_clips: Vec<_> = rtl_report
+                .active_issues()
+                .filter(|i| i.rule == LintRuleId::ShadowClipped)
+                .collect();
+            assert!(
+                rtl_clips.is_empty(),
+                "RTL Taskflow screen {} ({}) should have no measured ShadowClipped warnings: {rtl_clips:#?}",
+                screen_idx,
+                rtl_project.screens[screen_idx].name
+            );
+
+            let ltr_backtrack_ids: Vec<String> = ltr_report
+                .active_issues()
+                .filter(|i| i.rule == LintRuleId::FocusOrderBacktrack)
+                .map(|i| i.id.clone())
+                .collect();
+            let rtl_backtrack_ids: Vec<String> = rtl_report
+                .active_issues()
+                .filter(|i| i.rule == LintRuleId::FocusOrderBacktrack)
+                .map(|i| i.id.clone())
+                .collect();
+            assert_eq!(
+                rtl_backtrack_ids, ltr_backtrack_ids,
+                "switching Taskflow screen {} ({}) to RTL must not introduce new FocusOrderBacktrack lints",
+                screen_idx, rtl_project.screens[screen_idx].name
+            );
+
+            // Dashboard and Tasks have purely top-down/inline rows and must have 0 backtracks in RTL.
+            if matches!(
+                rtl_project.screens[screen_idx].name.as_str(),
+                "Dashboard" | "Tasks"
+            ) {
+                assert!(
+                    rtl_backtrack_ids.is_empty(),
+                    "RTL Taskflow {} screen should have 0 FocusOrderBacktrack warnings: {rtl_backtrack_ids:#?}",
+                    rtl_project.screens[screen_idx].name
+                );
+            }
+        }
+
+        let ltr_audit = crate::a11y_audit::generate_audit_report_headless(
+            &ltr_project,
+            crate::a11y_audit::AuditReportOptions::default(),
+        );
+        let rtl_audit = crate::a11y_audit::generate_audit_report_headless(
+            &rtl_project,
+            crate::a11y_audit::AuditReportOptions::default(),
+        );
+        for (ltr_s, rtl_s) in ltr_audit.screens.iter().zip(rtl_audit.screens.iter()) {
+            assert_eq!(
+                rtl_s.backtrack_count, ltr_s.backtrack_count,
+                "RTL audit backtrack count for screen {} must match LTR baseline",
+                rtl_s.screen_name
+            );
+        }
+    }
+
+    #[test]
+    fn rtl_focus_order_respects_rtl_preview_lca_islands_and_flags_true_rtl_backtracks() {
+        use crate::description::LayoutDirection;
+
+        // 1. RTL HStack with an LTR leaf (e.g. phone/email field) followed by a sibling button:
+        //    the LCA is the RTL HStack, so right-to-left placement is forward (no backtrack),
+        //    while left-to-right placement IS a true RTL backtrack.
+        let mut project = Project::new("RtlFocusLca");
+        project.direction = Some(LayoutDirection::Rtl);
+
+        let phone_input = WidgetNode::new(Widget::TextInput {
+            placeholder: "+1 555-0100".into(),
+            value: String::new(),
+        })
+        .with_name("Phone")
+        .with_style(NodeStyle {
+            direction: Some(LayoutDirection::Ltr),
+            width: Some(Dimension::Px(180.0)),
+            ..Default::default()
+        });
+        let phone_id = phone_input.id.0.clone();
+
+        let save_btn = WidgetNode::new(Widget::Button {
+            text: "Save".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        });
+        let save_id = save_btn.id.0.clone();
+
+        let ltr_first = WidgetNode::new(Widget::Button {
+            text: "Prev".into(),
+            variant: ButtonVariant::Secondary,
+            icon: None,
+        });
+        let ltr_first_id = ltr_first.id.0.clone();
+        let ltr_second = WidgetNode::new(Widget::Button {
+            text: "Next".into(),
+            variant: ButtonVariant::Secondary,
+            icon: None,
+        });
+        let ltr_second_id = ltr_second.id.0.clone();
+
+        let ltr_island = WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+            .with_style(NodeStyle {
+                direction: Some(LayoutDirection::Ltr),
+                ..Default::default()
+            })
+            .with_child(ltr_first)
+            .with_child(ltr_second);
+
+        let rtl_row = WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+            .with_child(phone_input)
+            .with_child(save_btn);
+
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(16.0) })
+            .with_style(NodeStyle {
+                width: Some(Dimension::Percent(100.0)),
+                height: Some(Dimension::Percent(100.0)),
+                ..Default::default()
+            })
+            .with_child(rtl_row)
+            .with_child(ltr_island);
+
+        let measured = crate::canvas::measure_screen_bounds_headless(&project, 0);
+        // Confirm headless layout actually flipped the RTL row and kept the LTR island left-to-right.
+        assert!(
+            measured[&phone_id].x > measured[&save_id].x,
+            "RTL row must lay out Phone right of Save: phone={:?}, save={:?}",
+            measured[&phone_id],
+            measured[&save_id]
+        );
+        assert!(
+            measured[&ltr_first_id].x < measured[&ltr_second_id].x,
+            "LTR island must lay out Prev left of Next: prev={:?}, next={:?}",
+            measured[&ltr_first_id],
+            measured[&ltr_second_id]
+        );
+
+        let clean = evaluate_project(
+            &project,
+            Some(LayoutGeometry {
+                active_screen: 0,
+                design_bounds: &measured,
+                rtl_preview: false,
+            }),
+        );
+        assert!(
+            !clean
+                .active_issues()
+                .any(|i| i.rule == LintRuleId::FocusOrderBacktrack),
+            "valid RTL row + LTR island should produce 0 FocusOrderBacktrack issues: {:?}",
+            clean
+                .active_issues()
+                .filter(|i| i.rule == LintRuleId::FocusOrderBacktrack)
+                .collect::<Vec<_>>()
+        );
+
+        // Now place Save to the RIGHT of Phone on the same row: that's a true RTL backtrack.
+        let mut bad_bounds = measured.clone();
+        bad_bounds.insert(phone_id.clone(), Rect::new(80.0, 20.0, 120.0, 36.0));
+        bad_bounds.insert(save_id.clone(), Rect::new(260.0, 20.0, 100.0, 36.0));
+        let bad = evaluate_project(
+            &project,
+            Some(LayoutGeometry {
+                active_screen: 0,
+                design_bounds: &bad_bounds,
+                rtl_preview: false,
+            }),
+        );
+        let issue = bad
+            .active_issues()
+            .find(|i| {
+                i.rule == LintRuleId::FocusOrderBacktrack && i.target.node_id() == Some(&save_id)
+            })
+            .expect("left-to-right jump on an RTL row must emit FocusOrderBacktrack");
+        assert!(
+            issue.detail.contains("left-to-right"),
+            "RTL backtrack message should describe left-to-right movement, got: {}",
+            issue.detail
+        );
+
+        // 2. Live rtl_preview override on an LTR project (project.direction = None) must
+        //    also accept right-to-left visual bounds without false positives.
+        let mut ltr_proj = Project::new("RtlPreview");
+        let b1 = WidgetNode::new(Widget::Button {
+            text: "First".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        });
+        let b2 = WidgetNode::new(Widget::Button {
+            text: "Second".into(),
+            variant: ButtonVariant::Secondary,
+            icon: None,
+        });
+        let b1_id = b1.id.0.clone();
+        let b2_id = b2.id.0.clone();
+        ltr_proj.screens[0].root = WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+            .with_child(b1)
+            .with_child(b2);
+        let mut rtl_sim_bounds = HashMap::new();
+        rtl_sim_bounds.insert(b1_id, Rect::new(260.0, 20.0, 100.0, 36.0));
+        rtl_sim_bounds.insert(b2_id, Rect::new(120.0, 20.0, 100.0, 36.0));
+
+        let with_preview = evaluate_project(
+            &ltr_proj,
+            Some(LayoutGeometry {
+                active_screen: 0,
+                design_bounds: &rtl_sim_bounds,
+                rtl_preview: true,
+            }),
+        );
+        assert!(
+            !with_preview
+                .active_issues()
+                .any(|i| i.rule == LintRuleId::FocusOrderBacktrack),
+            "rtl_preview=true must suppress false backtracks for RTL-laid-out bounds"
+        );
+    }
+
+    #[test]
+    fn rtl_scroll_view_shadow_clipping_respects_inline_end_gutter_on_left() {
+        use crate::description::LayoutDirection;
+        use crate::materials::{MaterialPreset, MaterialRef};
+
+        let mut project = Project::new("RtlShadowClip");
+        project.direction = Some(LayoutDirection::Rtl);
+
+        let card = WidgetNode::new(Widget::Panel { glass: None })
+            .with_name("RTL Card")
+            .with_style(NodeStyle {
+                width: Some(Dimension::Percent(100.0)),
+                height: Some(Dimension::Px(120.0)),
+                material: Some(MaterialRef::Preset(MaterialPreset::ElevatedCard)),
+                ..Default::default()
+            });
+        let card_id = card.id.0.clone();
+
+        let scroll = WidgetNode::new(Widget::ScrollView)
+            .with_name("RTL Scroll")
+            .with_style(NodeStyle {
+                width: Some(Dimension::Percent(100.0)),
+                flex_grow: Some(1.0),
+                padding: Some(Edges::Uniform(24.0)),
+                ..Default::default()
+            })
+            .with_child(card);
+        let scroll_id = scroll.id.0.clone();
+
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(0.0) })
+            .with_style(NodeStyle {
+                width: Some(Dimension::Percent(100.0)),
+                height: Some(Dimension::Percent(100.0)),
+                ..Default::default()
+            })
+            .with_child(scroll);
+
+        // With 24px uniform padding inside an RTL ScrollView, the gutter is on the left
+        // edge, so the card has 24px clearance on BOTH sides and must NOT false-positive.
+        let padded_bounds = crate::canvas::measure_screen_bounds_headless(&project, 0);
+        let padded_report = evaluate_project(
+            &project,
+            Some(LayoutGeometry {
+                active_screen: 0,
+                design_bounds: &padded_bounds,
+                rtl_preview: false,
+            }),
+        );
+        assert!(
+            !padded_report.active_issues().any(
+                |i| i.rule == LintRuleId::ShadowClipped && i.target.node_id() == Some(&card_id)
+            ),
+            "24px-padded RTL ScrollView must not false-positive ShadowClipped: {:?}",
+            padded_report
+                .active_issues()
+                .filter(|i| i.rule == LintRuleId::ShadowClipped)
+                .collect::<Vec<_>>()
+        );
+
+        // Removing padding makes the card flush against the RTL left scrollbar gutter and right edge.
+        project.screens[0]
+            .root
+            .find_node_mut(&scroll_id)
+            .expect("scroll")
+            .style
+            .padding = None;
+        let flush_bounds = crate::canvas::measure_screen_bounds_headless(&project, 0);
+        let flush_report = evaluate_project(
+            &project,
+            Some(LayoutGeometry {
+                active_screen: 0,
+                design_bounds: &flush_bounds,
+                rtl_preview: false,
+            }),
+        );
+        let clip_issue = flush_report
+            .active_issues()
+            .find(|i| i.rule == LintRuleId::ShadowClipped && i.target.node_id() == Some(&card_id))
+            .expect("unpadded RTL ScrollView must still flag ShadowClipped");
+        assert!(
+            clip_issue.summary.contains("left") && clip_issue.summary.contains("right"),
+            "flush RTL card should report both left (scrollbar gutter) and right clip edges, got: {}",
+            clip_issue.summary
+        );
     }
 }

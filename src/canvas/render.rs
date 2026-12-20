@@ -144,15 +144,7 @@ impl CanvasState {
             return hidden_node_view();
         }
         let effective_root = root.resolve_active(&active_states);
-        let base_dir = if sim.rtl_preview {
-            lumina::ResolvedDirection::Rtl
-        } else {
-            project_snapshot
-                .direction
-                .map_or(lumina::ResolvedDirection::Ltr, |d| {
-                    d.resolve_with(lumina::ResolvedDirection::Ltr)
-                })
-        };
+        let base_dir = project_snapshot.resolved_direction(sim.rtl_preview);
         let root_eff_style = effective_root.effective_style(size_class);
         let root_control_size = root_eff_style
             .control_size
@@ -930,20 +922,23 @@ pub(super) fn render_screen_with_theme_at_class(
         #[cfg(not(target_arch = "wasm32"))]
         project_dir: None,
     };
+    let base_dir = project.resolved_direction(false);
     let content = match screen {
-        Some(s) => render_preview_subtree(&s.root, &ctx, None),
+        Some(s) => lumina_ui::with_resolved_direction(base_dir, || {
+            render_preview_subtree(&s.root, &ctx, None)
+        }),
         None => View::new(),
     };
-    View::new()
-        .style(
-            Style::new()
-                .width_percent(100.0)
-                .height_percent(100.0)
-                .background(bg)
-                .overflow(Overflow::Hidden)
-                .column(),
-        )
-        .child(content)
+    let mut root_style = Style::new()
+        .width_percent(100.0)
+        .height_percent(100.0)
+        .background(bg)
+        .overflow(Overflow::Hidden)
+        .column();
+    if let Some(dir) = project.direction.map(|d| d.to_lumina()) {
+        root_style = root_style.direction(dir);
+    }
+    View::new().style(root_style).child(content)
 }
 
 /// Measures logical-pixel layout bounds for every visible widget on `screen_idx`

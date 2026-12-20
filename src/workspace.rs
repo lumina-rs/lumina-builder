@@ -704,7 +704,9 @@ impl Workspace {
                 dlg.open();
             }
         );
-        let lint_panel = lint_panel.with_on_open_audit_report(open_audit_report.clone());
+        let lint_panel = lint_panel
+            .with_on_open_audit_report(open_audit_report.clone())
+            .with_a11y_simulation(canvas.a11y_simulation.clone());
         let canvas = canvas
             .with_on_lint_badge_click(clone!([lint_panel => lp], move |node_id| {
                 lp.open_for_node(node_id)
@@ -2011,6 +2013,7 @@ impl Workspace {
             &self.active_screen,
             &self.canvas.last_design_bounds,
             &self.canvas.layout_bounds_revision,
+            &self.canvas.a11y_simulation,
             &self.toasts,
             Some(Rc::new(clone!([self => ws], move |screen_idx, node_id| {
                 ws.switch_mode(WorkspaceMode::Screens);

@@ -622,7 +622,7 @@ struct NodeBoundsPoseKey {
 }
 
 struct CachedLintBadges {
-    key: (u64, usize, u64),
+    key: (u64, usize, u64, bool),
     badges: std::collections::HashMap<String, (crate::design_lint::LintSeverity, usize)>,
 }
 

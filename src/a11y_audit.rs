@@ -32,7 +32,9 @@ use crate::design_lint::{
     LayoutGeometry, LintIssue, LintRuleId, LintSeverity, LintTarget, evaluate_node_contrast,
     evaluate_project,
 };
-use crate::focus_overlay::{FocusStopKind, analyze_screen_focus, is_reading_order_backtrack};
+use crate::focus_overlay::{
+    FocusStopKind, analyze_screen_focus_with_direction, is_reading_order_backtrack,
+};
 
 // =============================================================================
 // Color Vision Deficiency Simulation (Linear RGB)
@@ -1019,7 +1021,7 @@ pub fn rule_wcag_and_remediation(rule: LintRuleId, detail: &str) -> (&'static st
         ),
         LintRuleId::FocusOrderBacktrack => (
             "2.4.3 Focus Order",
-            "Reorder sibling nodes in the Layers panel so Tab traversal flows top-to-bottom, left-to-right matching visual reading order.".to_string(),
+            "Reorder sibling nodes in the Layers panel so Tab traversal flows top-to-bottom along the active reading direction matching visual reading order.".to_string(),
         ),
         LintRuleId::IconButtonMissingTooltip => (
             "1.3.1 Info and Relationships / 3.3.2 Labels or Instructions",
@@ -1139,6 +1141,7 @@ pub fn generate_audit_report_headless(
         project,
         &lint_report,
         |idx| bounds_by_screen.get(&idx),
+        |_| false,
         options,
     )
 }
@@ -1155,6 +1158,7 @@ pub fn generate_audit_report(
         geometry.as_ref().map(|g| LayoutGeometry {
             active_screen: g.active_screen,
             design_bounds: g.design_bounds,
+            rtl_preview: g.rtl_preview,
         }),
     );
     build_audit_report_from_lint(
@@ -1166,6 +1170,11 @@ pub fn generate_audit_report(
                 .filter(|g| g.active_screen == idx)
                 .map(|g| g.design_bounds)
         },
+        |idx| {
+            geometry
+                .as_ref()
+                .is_some_and(|g| g.active_screen == idx && g.rtl_preview)
+        },
         options,
     )
 }
@@ -1174,6 +1183,7 @@ fn build_audit_report_from_lint<'a>(
     project: &Project,
     lint_report: &crate::design_lint::LintReport,
     bounds_for_screen: impl Fn(usize) -> Option<&'a std::collections::HashMap<String, lumina::Rect>>,
+    rtl_preview_for_screen: impl Fn(usize) -> bool,
     options: AuditReportOptions,
 ) -> AccessibilityAuditReport {
     let active_states = BTreeMap::new();
@@ -1215,7 +1225,14 @@ fn build_audit_report_from_lint<'a>(
 
     for (screen_idx, screen) in project.screens.iter().enumerate() {
         let size_class = project.breakpoints.classify(screen.width);
-        let focus_map = analyze_screen_focus(project, screen, size_class, &active_states);
+        let base_dir = project.resolved_direction(rtl_preview_for_screen(screen_idx));
+        let focus_map = analyze_screen_focus_with_direction(
+            project,
+            screen,
+            size_class,
+            &active_states,
+            base_dir,
+        );
         let total_stops = focus_map.stops.len();
         let stop_by_id: BTreeMap<&str, (usize, FocusStopKind)> = focus_map
             .stops
@@ -1226,13 +1243,13 @@ fn build_audit_report_from_lint<'a>(
         // Compute reading-order backtracks if layout bounds are available for this screen.
         let mut backtrack_count = 0usize;
         if let Some(bounds) = bounds_for_screen(screen_idx) {
-            let rects: Vec<(&str, lumina::Rect)> = focus_map
+            let rects: Vec<(&crate::focus_overlay::FocusStop, lumina::Rect)> = focus_map
                 .stops
                 .iter()
-                .filter_map(|s| bounds.get(&s.node_id).map(|r| (s.node_id.as_str(), *r)))
+                .filter_map(|s| bounds.get(&s.node_id).map(|r| (s, *r)))
                 .collect();
             for pair in rects.windows(2) {
-                if is_reading_order_backtrack(pair[0].1, pair[1].1) {
+                if is_reading_order_backtrack(pair[0].1, pair[1].1, pair[1].0.reading_direction) {
                     backtrack_count += 1;
                 }
             }
