@@ -20,6 +20,10 @@ exclude = [
     "docs/",
 ]
 
+[lib]
+name = "lumina_builder"
+path = "src/lib.rs"
+
 [[bin]]
 name = "lumina-builder"
 path = "src/main.rs"
@@ -93,6 +97,7 @@ strip = "symbols"
 # `forbid`, not `deny`: no `#[allow]` inside the crate can lift it, and the
 # table covers every target (examples, tests, benches), not just the library.
 unsafe_code = "forbid"
+missing_docs = "warn"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

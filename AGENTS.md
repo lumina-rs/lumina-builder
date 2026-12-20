@@ -67,7 +67,7 @@ Rust edition 2024, minimum toolchain version 1.94.
 ## Architecture
 
 ```
-lumina-builder (this crate — application binary)
+lumina-builder (this crate — application binary + thin `run()` library entry point)
 ├── lumina-ui   (widget toolkit — crates.io)
 ├── lumina      (rendering, layout, events — crates.io)
 └── cargo-ship  (build/bundle/sign/distribute — crates.io library dep)
@@ -200,7 +200,7 @@ When adding or modifying a workspace view, `after_layout` hook, canvas/inspector
 
 ## Git Worktrees
 
-**Worktrees must be created in `<workspace>/` as siblings to the real project directories.** The projects depend on each other by relative path: `lumina` needs `../fontdf`, `lumina-ui` needs `../lumina` and `../lumina-devtools`, `lumina-builder` needs `../lumina` and `../lumina-ui`, `lumina-devtools` needs `../lumina`, and `lumina-website/demo` reaches two levels up for `lumina` and `lumina-ui`. A worktree in a nested or unrelated directory breaks those paths and the project won't compile.
+**Worktrees must be created in `<workspace>/` as siblings to the real project directories** (e.g. `git worktree add ../lumina-builder-<branch> -b <branch>`). Keeping worktrees as siblings preserves `[patch.crates-io]` workspace overrides and keeps the main checkout clean for parallel work.
 
 ## Commits
 
