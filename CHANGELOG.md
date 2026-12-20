@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
+### Changed
+- Updated `lumina-engine`, `lumina-ui`, and `lumina-devtools` dependencies (and exported project `Cargo.toml` dependency requirements) to `0.2` (lockstep core stack `0.2` release).
+
 ### Added
 - **`Combobox` widget (single- and multi-select):** Added `Widget::Combobox` (searchable dropdown with live fuzzy filtering, optional multi-select token/chip mode with `+N` overflow collapse or wrapping, optional custom value entry, inline clear button, form validation rules, `on_change`, and `on_query_change`) across the Palette (`Input` category), Canvas rendering (`combobox_static` / `multi_combobox_static`), live Inspector, artboard Live Preview, Accessibility Audit, Design Lint, Focus Map, and standalone Rust codegen (automatically enabling `lumina-ui/overlays` and emitting `ComboboxState` / `MultiComboboxState` on `UiState`).
 - **`DatePicker` and `Calendar` widgets:** Added `Widget::DatePicker` (direct-entry or read-only button trigger with anchored calendar popover, form validation rules, `clearable`, `show_today`, `monday_first`, `min_date`/`max_date`, and `on_change`) and `Widget::Calendar` (inline single-date and start–end date-range grid with `show_today`, `show_clear`, `monday_first`, `min_date`/`max_date`, `on_change`, and `on_range_change`) across the Palette (`Input` category), Canvas rendering, live Inspector (with interactive `date_picker` property editors), artboard Live Preview, Accessibility Audit, project validation, and standalone Rust codegen (automatically enabling `lumina-ui/overlays` for `DatePicker` while keeping standalone `Calendar` overlay-free).

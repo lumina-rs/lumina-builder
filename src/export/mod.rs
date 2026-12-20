@@ -2990,8 +2990,14 @@ mod tests {
         std::fs::write(standalone.join("Cargo.toml"), original).unwrap();
         assert!(repair_broken_sibling_paths_with_ws(&standalone, None).unwrap());
         let upgraded = std::fs::read_to_string(standalone.join("Cargo.toml")).unwrap();
-        assert!(upgraded.contains("lumina = { package = \"lumina-engine\", version = \"0.1\" }"));
-        assert!(upgraded.contains("lumina-ui = { version = \"0.1\" }"));
+        assert!(upgraded.contains(&format!(
+            "lumina = {{ package = \"lumina-engine\", version = \"{}\" }}",
+            codegen::lumina_dep_version_req()
+        )));
+        assert!(upgraded.contains(&format!(
+            "lumina-ui = {{ version = \"{}\" }}",
+            codegen::lumina_dep_version_req()
+        )));
         assert!(!repair_broken_sibling_paths_with_ws(&standalone, None).unwrap());
 
         let _ = std::fs::remove_dir_all(&root);
@@ -3115,10 +3121,12 @@ mod tests {
                 generated.theme_file,
                 Some((expected_rel.to_string(), source.to_string()))
             );
+            let expected_dep = format!(
+                "lumina-ui = {{ version = \"{}\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\", \"serde\"] }}",
+                codegen::lumina_dep_version_req()
+            );
             assert!(
-                generated.cargo_toml.contains(
-                    "lumina-ui = { version = \"0.1\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\", \"serde\"] }"
-                ),
+                generated.cargo_toml.contains(&expected_dep),
                 "unexpected Cargo.toml:\n{}",
                 generated.cargo_toml
             );

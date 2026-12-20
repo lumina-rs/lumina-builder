@@ -3538,12 +3538,13 @@ mod tests {
         assert!(toml.contains("description = \"Tracks \\\"all\\\" orders\""));
         assert!(toml.contains("authors = [\"Ada <ada@example.com>\"]"));
         assert!(toml.contains("[workspace]"));
-        assert!(toml.contains(
-            "lumina = { package = \"lumina-engine\", version = \"0.1\", default-features = false }"
-        ));
-        assert!(toml.contains(
-            "lumina-ui = { version = \"0.1\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\"] }"
-        ));
+        let ver = lumina_dep_version_req();
+        assert!(toml.contains(&format!(
+            "lumina = {{ package = \"lumina-engine\", version = \"{ver}\", default-features = false }}"
+        )));
+        assert!(toml.contains(&format!(
+            "lumina-ui = {{ version = \"{ver}\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\"] }}"
+        )));
         assert!(toml.contains("[features]\ndevtools = [\"lumina-ui/devtools\"]"));
         assert!(toml.contains("opt-level = \"z\""));
     }
