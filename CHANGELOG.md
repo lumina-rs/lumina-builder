@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-21
+
 ### Added
+- **End-to-end CPU `TestHarness` suites (`src/test_harness_e2e.rs`):** drives real Builder Inspector, Preferences, and shortcut flows through `lumina_ui::testing::TestHarness` pointer and keyboard input on CPU.
 - **Project-file fuzz target & stable corpus replay (`fuzz/fuzz_targets/fuzz_project_file.rs`, `tests/fuzz_corpus_replay.rs`, `.github/workflows/fuzz.yml`):** isolated `cargo-fuzz` target (excluded from crates.io tarballs) exercising `.lumina` JSON deserialization and `validation::validate`, checked-in seed corpus replayed on stable CI, and nightly ASan fuzz workflow.
 - **Stateful `Project` & codegen `proptest` suite (`proptest_project`):** drives randomized widget-tree mutations, screen additions, renames, and `UndoStack` undo/redo sequences through `validation::validate`, `.lumina` JSON round-tripping, and deterministic `export::generate`, plus structured rejection of invalid dimensions and schema versions (configurable via `PROPTEST_CASES`).
 
