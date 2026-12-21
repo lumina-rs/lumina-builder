@@ -1329,12 +1329,34 @@ impl Settings {
 #[cfg(target_arch = "wasm32")]
 const WEB_SETTINGS_KEY: &str = "lumina_builder.settings.v1";
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    static TEST_CONFIG_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Overrides [`config_dir`] for the current test thread so tests that exercise
+/// settings or recent-project persistence never touch the user's real config.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn set_test_config_dir(dir: Option<PathBuf>) -> Option<PathBuf> {
+    TEST_CONFIG_DIR.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), dir))
+}
+
 /// Returns the platform config directory for Lumina Builder (`settings.json`, `keybindings.json`).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn config_dir() -> PathBuf {
-    let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    path.push("lumina-builder");
-    path
+    #[cfg(test)]
+    {
+        if let Some(dir) = TEST_CONFIG_DIR.with(|slot| slot.borrow().clone()) {
+            return dir;
+        }
+        std::env::temp_dir().join(format!("lumina-builder-test-config-{}", std::process::id()))
+    }
+    #[cfg(not(test))]
+    {
+        let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+        path.push("lumina-builder");
+        path
+    }
 }
 
 /// Returns the path to `settings.json` inside the platform config directory.

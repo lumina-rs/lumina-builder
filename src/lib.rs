@@ -569,6 +569,90 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    let app = build_workspace_app(WorkspaceAppContext {
+        ws,
+        appearance,
+        actions,
+        prefs_state,
+        kbd_state,
+        shared_settings,
+        widget_icons,
+    });
+
+    app.run()?;
+
+    Ok(())
+}
+
+struct WorkspaceAppContext {
+    ws: Workspace,
+    appearance: LiveAppearance,
+    actions: lumina_ui::ActionRegistry,
+    prefs_state: PreferencesState,
+    kbd_state: KeyboardDirectoryState,
+    shared_settings: Rc<RefCell<Settings>>,
+    widget_icons: Rc<Cell<Option<WidgetIcons>>>,
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn build_test_workspace_app(
+    project: description::Project,
+    width: u32,
+    height: u32,
+    recovery_dir: std::path::PathBuf,
+) -> (Workspace, lumina_ui::AppBuilder) {
+    let mut settings = Settings::default();
+    settings.project.show_welcome_on_startup = false;
+    settings.layout.window_width = width;
+    settings.layout.window_height = height;
+    settings.layout.window_maximized = false;
+
+    let appearance = LiveAppearance::from_settings(&settings);
+    let widget_icons = Rc::new(Cell::new(Some(WidgetIcons::builtin())));
+    let shared_settings = Rc::new(RefCell::new(settings.clone()));
+    let settings_revision = Signal::new(0u64);
+    let prefs_state = PreferencesState::with_shared(
+        shared_settings.clone(),
+        settings_revision,
+        appearance.clone(),
+    );
+    let actions = keybindings::default_registry();
+    let kbd_state = KeyboardDirectoryState::with_actions(actions.clone());
+    let ws = Workspace::new_with_recovery_store(
+        project,
+        prefs_state.clone(),
+        kbd_state.clone(),
+        settings,
+        crate::autosave::RecoveryStore::new(recovery_dir),
+    );
+    // Match `on_setup` viewport centering (CPU `TestHarness` skips GPU `on_setup`).
+    let est_viewport_w = width as f32 * (1.0 - 0.15) * 0.75;
+    let est_viewport_h = height as f32 - 60.0;
+    ws.canvas.center_in_viewport(est_viewport_w, est_viewport_h);
+
+    let app = build_workspace_app(WorkspaceAppContext {
+        ws: ws.clone(),
+        appearance,
+        actions,
+        prefs_state,
+        kbd_state,
+        shared_settings,
+        widget_icons,
+    });
+    (ws, app)
+}
+
+fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
+    let WorkspaceAppContext {
+        ws,
+        appearance,
+        actions,
+        prefs_state,
+        kbd_state,
+        shared_settings,
+        widget_icons,
+    } = ctx;
+
     // ── App ─────────────────────────────────────────────────────────────
     let saved_layout = shared_settings.borrow().layout.clamped();
     let last_window_geometry = Rc::new(std::cell::Cell::new((
@@ -1541,11 +1625,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // On web, guard tab close / navigation with the browser's native
     // `beforeunload` prompt whenever unsaved edits exist (no-op on native).
-    let app = app.on_before_unload(move || ws.before_unload_decision());
-
-    app.run()?;
-
-    Ok(())
+    app.on_before_unload(move || ws.before_unload_decision())
 }
 
 #[cfg(test)]
