@@ -4268,20 +4268,23 @@ mod tests {
             }
         }
 
-        let ltr_audit = crate::a11y_audit::generate_audit_report_headless(
-            &ltr_project,
-            crate::a11y_audit::AuditReportOptions::default(),
-        );
-        let rtl_audit = crate::a11y_audit::generate_audit_report_headless(
-            &rtl_project,
-            crate::a11y_audit::AuditReportOptions::default(),
-        );
-        for (ltr_s, rtl_s) in ltr_audit.screens.iter().zip(rtl_audit.screens.iter()) {
-            assert_eq!(
-                rtl_s.backtrack_count, ltr_s.backtrack_count,
-                "RTL audit backtrack count for screen {} must match LTR baseline",
-                rtl_s.screen_name
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let ltr_audit = crate::a11y_audit::generate_audit_report_headless(
+                &ltr_project,
+                crate::a11y_audit::AuditReportOptions::default(),
             );
+            let rtl_audit = crate::a11y_audit::generate_audit_report_headless(
+                &rtl_project,
+                crate::a11y_audit::AuditReportOptions::default(),
+            );
+            for (ltr_s, rtl_s) in ltr_audit.screens.iter().zip(rtl_audit.screens.iter()) {
+                assert_eq!(
+                    rtl_s.backtrack_count, ltr_s.backtrack_count,
+                    "RTL audit backtrack count for screen {} must match LTR baseline",
+                    rtl_s.screen_name
+                );
+            }
         }
     }
 
