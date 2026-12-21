@@ -58,6 +58,9 @@ mod welcome;
 mod widget_render;
 mod workspace;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_harness_e2e;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
