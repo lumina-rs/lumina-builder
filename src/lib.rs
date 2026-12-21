@@ -72,6 +72,15 @@ use crate::preferences_dialog::PreferencesState;
 use crate::theme::{Scheme, SizePreset, StudioTheme};
 use crate::workspace::Workspace;
 
+/// Fuzzing & regression-corpus entry point exercising `.lumina` project JSON
+/// deserialization and `validation::validate`.
+#[doc(hidden)]
+pub fn fuzz_parse_and_validate_project(data: &[u8]) {
+    if let Ok(project) = serde_json::from_slice::<description::Project>(data) {
+        let _ = validation::validate(&project);
+    }
+}
+
 // =============================================================================
 // Theme & Preferences Helpers
 // =============================================================================
