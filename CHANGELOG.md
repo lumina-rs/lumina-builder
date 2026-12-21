@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Stateful `Project` & codegen `proptest` suite (`proptest_project`):** drives randomized widget-tree mutations, screen additions, renames, and `UndoStack` undo/redo sequences through `validation::validate`, `.lumina` JSON round-tripping, and deterministic `export::generate`, plus structured rejection of invalid dimensions and schema versions (configurable via `PROPTEST_CASES`).
+
 ### Fixed
 - Made Design Lint, Accessibility Audit reports, Focus Order overlay, and headless CLI audit measurement respect RTL layout direction (`Project::direction`, per-node `NodeStyle::direction`, and live `RTL Layout` preview): `FocusOrderBacktrack` now checks horizontal reading order along each transition's lowest common ancestor direction (avoiding false positives on RTL rows and leaf LTR overrides while catching true left-to-right jumps in RTL), and `ScrollView` `ShadowClipped` now accounts for `ScrollbarGutter::Stable` shifting to the physical left edge in RTL.
 

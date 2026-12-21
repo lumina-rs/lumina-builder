@@ -66,6 +66,8 @@ tungstenite = "0.28"
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # Spin up an in-process DevToolsServer for Live Connect loopback tests.
 lumina-devtools = { version = "0.2", features = ["websocket"] }
+# Stateful property testing for Project mutations, validation, JSON round-trip, and export codegen.
+proptest = "1.11"
 
 # Web-only dependencies
 [target.'cfg(target_arch = "wasm32")'.dependencies]

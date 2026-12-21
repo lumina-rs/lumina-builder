@@ -36,6 +36,8 @@ mod preferences;
 mod preferences_dialog;
 mod preview;
 mod project_file;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod proptest_project;
 mod recovery_dialog;
 mod ship;
 mod shortcuts;
