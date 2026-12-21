@@ -59,7 +59,7 @@ dirs = "6"
 # Safe local timezone offset for Version History / Recovery timestamps
 time = { version = "0.3", features = ["local-offset"] }
 # Native build & distribution pipeline
-cargo-ship = { package = "cargo-ship-cli", version = "0.1", default-features = false }
+cargo-ship = { package = "cargo-ship-cli", version = "0.2", default-features = false }
 # Wire protocol types and WebSocket client for Live Connect (§5)
 lumina-devtools = { version = "0.2.2", default-features = false }
 tungstenite = "0.28"
