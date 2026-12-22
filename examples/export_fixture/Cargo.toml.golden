@@ -11,8 +11,8 @@ name = "demo-app"
 path = "src/main.rs"
 
 [dependencies]
-lumina = { package = "lumina-engine", version = "0.2", default-features = false }
-lumina-ui = { version = "0.2", default-features = false, features = ["a11y", "app-runner", "clipboard", "default-fonts", "overlays", "svg"] }
+lumina = { package = "lumina-engine", version = "0.3", default-features = false }
+lumina-ui = { version = "0.3", default-features = false, features = ["a11y", "app-runner", "clipboard", "default-fonts", "overlays", "svg"] }
 
 # Opt-in live inspection, flight-recorder tracing, and AI-agent automation
 # (`lumina-mcp` / Builder Live Connect / in-app F10 Trace Scope). Omitted from

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
 ### Added
 - **Live Connect Trace Scope tab (`live_connect`):** embedded `lumina_ui::tools::TraceScopePanel` alongside the 3-pane `Inspect` tab, supporting remote flight-recorder capture (`Record Trace` / `Stop & Pull Trace` / `Dump Ring`), offline **Open `.lumina-trace`…** + window drag-and-drop `.lumina-trace` loading, **Compare Baseline…** A/B regression diffing, redacted save/Perfetto JSON export dialogs, and click-through from Spatial Heatmap boxes to Live Inspector.
 - **Exported crate tracing features (`Cargo.toml` codegen):** generated `Cargo.toml` manifests now declare `devtools = ["lumina-ui/devtools", "lumina-ui/trace-capture"]`, `trace-capture = ["lumina-ui/trace-capture"]`, and `trace-viewer = ["lumina-ui/trace-viewer"]`, so exported apps work out of the box with Live Connect **Trace Scope**, `lumina-mcp` `capture_trace`, and the in-app `F10` Trace Scope overlay with zero impact on default or release builds.
