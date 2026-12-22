@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-21
+
 ### Changed
+- Updated `lumina-engine` and `lumina-ui` dependency floors to `0.2.2`, picking up the `PublishedNodeId` AccessKit collision fix, `SceneCache` `parent_z` and `ContentCacheQuiescence` fixes, scroll container eviction and overscroll glow key fixes, and GPU staging/VRAM reductions.
 - Updated `cargo-ship-cli` dependency from `0.1` to `0.2`, bringing App Store Connect API Key notarization (`SHIP_APPLE_API_KEY_PATH`, `SHIP_APPLE_API_KEY_ID`, `SHIP_APPLE_API_ISSUER`), automatic default macOS hardened-runtime entitlements, `.cargo/config.toml` `build.target-dir` resolution via `cargo metadata`, Windows ARM64 host-architecture detection, and macOS env-var resolution even when `[macos]` is omitted.
 
 ## [0.2.2] - 2026-12-21
