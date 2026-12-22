@@ -1299,8 +1299,24 @@ fn live_connect_trace_tab_loads_binary_capture_and_lays_out() {
     let state = LiveConnectState::new();
     assert_eq!(state.active_tab.get_untracked(), LiveConnectTab::Inspect);
 
+    // Regression: synchronously rebuilding the Live Connect workspace from an
+    // Effect observing `active_tab` must not panic with `RefCell already mutably
+    // borrowed` when `load_trace_bytes` transitions from `Inspect` to `Trace`.
+    let rebuilt_on_trace = std::rc::Rc::new(std::cell::Cell::new(false));
+    let _guard = {
+        let s = state.clone();
+        let flag = std::rc::Rc::clone(&rebuilt_on_trace);
+        lumina::Effect::new(move || {
+            if s.active_tab.get() == LiveConnectTab::Trace {
+                let _ = s.build_workspace_view();
+                flag.set(true);
+            }
+        })
+    };
+
     state.load_trace_bytes(&bytes, Some("test.lumina-trace".into()));
     assert_eq!(state.active_tab.get_untracked(), LiveConnectTab::Trace);
+    assert!(rebuilt_on_trace.get());
     assert!(state.trace_panel.borrow().has_session());
 
     let host = View::new()

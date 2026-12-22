@@ -797,7 +797,13 @@ impl LiveConnectState {
     /// Live Connect to the `Trace` tab.
     pub fn load_trace_bytes(&self, bytes: &[u8], source_label: Option<String>) {
         self.configure_trace_panel_callbacks();
-        match self.trace_panel.borrow_mut().load_bytes(bytes) {
+        // Drop the RefMut guard before updating reactive signals (which may
+        // synchronously rebuild the Live Connect workspace and borrow `trace_panel`).
+        let decode_result = {
+            let mut panel = self.trace_panel.borrow_mut();
+            panel.load_bytes(bytes)
+        };
+        match decode_result {
             Ok(()) => {
                 self.active_tab.set(LiveConnectTab::Trace);
                 self.view_active.set(true);

@@ -110,11 +110,12 @@ impl LiveConnectState {
         });
 
         let body = match active_tab {
-            LiveConnectTab::Trace => self
-                .trace_panel
-                .borrow()
-                .build_embedded_view()
-                .with_style(|s| s.flex_grow(1.0).min_width(0.0).min_height(0.0)),
+            LiveConnectTab::Trace => {
+                let panel = self.trace_panel.borrow().clone();
+                panel
+                    .build_embedded_view()
+                    .with_style(|s| s.flex_grow(1.0).min_width(0.0).min_height(0.0))
+            }
             LiveConnectTab::Inspect => {
                 let left_pane = component(
                     "live_tree_pane",
