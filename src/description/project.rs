@@ -434,6 +434,13 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<super::LayoutDirection>,
 
+    /// When `true`, configure the exported app for transparent window
+    /// compositing (`AppBuilder::transparent(true)` and transparent `index.html`
+    /// backdrop) and render artboards over a transparency checkerboard in Canvas
+    /// and Live Preview.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub transparent_window: bool,
+
     /// Remembered export settings (output crate directory).
     #[serde(default, skip_serializing_if = "ExportSettings::is_empty")]
     pub export: ExportSettings,
@@ -550,6 +557,20 @@ pub struct ShipSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub macos_team_id: Option<String>,
 
+    /// Non-secret App Store Connect API Key ID for macOS notarization
+    /// (the `.p8` private key path stays in `SHIP_APPLE_API_KEY_PATH`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macos_api_key_id: Option<String>,
+
+    /// Non-secret App Store Connect API Issuer UUID for macOS notarization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macos_api_issuer: Option<String>,
+
+    /// Mark the macOS bundle as a background/agent app (`LSUIElement = true`,
+    /// hidden from the Dock and Force Quit window).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub macos_background_app: bool,
+
     /// Non-secret Windows signing certificate thumbprint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub windows_certificate_thumbprint: Option<String>,
@@ -583,6 +604,9 @@ impl Default for ShipSettings {
             macos_signing_identity: None,
             macos_apple_id: None,
             macos_team_id: None,
+            macos_api_key_id: None,
+            macos_api_issuer: None,
+            macos_background_app: false,
             windows_certificate_thumbprint: None,
             windows_timestamp_url: None,
             web_optimize: true,
@@ -672,6 +696,7 @@ impl Project {
             high_contrast_mode: HighContrastMode::BuiltIn,
             high_contrast_theme: None,
             direction: None,
+            transparent_window: false,
             export: ExportSettings::default(),
             ship: ShipSettings::default(),
             materials: BTreeMap::new(),

@@ -3171,7 +3171,9 @@ fn extract_widget_text(node: &WidgetNode, repeater: Option<&RepeaterBinding>) ->
             .and_then(|i| options.get(i).cloned())
             .or_else(|| Some(placeholder.clone())),
         Widget::NumberInput { value, .. } => Some(format!("{value}")),
-        Widget::RadioGroup { options, .. } => options.first().cloned(),
+        Widget::RadioGroup { options, .. } | Widget::SegmentedControl { options, .. } => {
+            options.first().cloned()
+        }
         Widget::Tabs { labels, .. } | Widget::MenuBar { labels } => labels.first().cloned(),
         Widget::Breadcrumb { segments, .. } => segments.first().cloned(),
         Widget::Menu { items, .. }

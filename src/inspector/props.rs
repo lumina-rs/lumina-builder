@@ -544,6 +544,64 @@ pub(super) fn build_property_editors(
                 ),
             ]
         }
+        Widget::SegmentedControl {
+            options,
+            selected,
+            full_width,
+            label,
+        } => {
+            vec![
+                option_index_editor(
+                    ctx,
+                    "Selected",
+                    options,
+                    Some(*selected),
+                    false,
+                    |w, idx| {
+                        if let Widget::SegmentedControl { selected, .. } = w
+                            && let Some(i) = idx
+                        {
+                            *selected = i;
+                        }
+                    },
+                ),
+                bool_editor(ctx, "Full Width", *full_width, |w, val| {
+                    if let Widget::SegmentedControl { full_width, .. } = w {
+                        *full_width = val;
+                    }
+                }),
+                text_editor(
+                    ctx,
+                    "Accessible Label",
+                    label.as_deref().unwrap_or(""),
+                    |w, val| {
+                        if let Widget::SegmentedControl { label, .. } = w {
+                            let trimmed = val.trim().to_string();
+                            *label = (!trimmed.is_empty()).then_some(trimmed);
+                        }
+                    },
+                ),
+                string_list_editor(
+                    ctx,
+                    "Options",
+                    "segmented_opt",
+                    options,
+                    1,
+                    "Option",
+                    |w, list| {
+                        if let Widget::SegmentedControl {
+                            options, selected, ..
+                        } = w
+                        {
+                            *options = list;
+                            if !options.is_empty() && *selected >= options.len() {
+                                *selected = options.len() - 1;
+                            }
+                        }
+                    },
+                ),
+            ]
+        }
         Widget::Slider {
             min,
             max,

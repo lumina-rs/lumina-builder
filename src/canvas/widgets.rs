@@ -373,6 +373,7 @@ fn render_widget_with_validation_inner(
         | Widget::Checkbox { .. }
         | Widget::Toggle { .. }
         | Widget::RadioGroup { .. }
+        | Widget::SegmentedControl { .. }
         | Widget::Slider { .. }
         | Widget::TextInput { .. }
         | Widget::TextArea { .. }
@@ -559,6 +560,22 @@ fn render_input_widget(
             widgets::radio_group(&option_refs, &sig)
                 .theme(theme)
                 .build()
+        }
+        Widget::SegmentedControl {
+            options,
+            selected,
+            full_width,
+            label,
+        } => {
+            let option_refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
+            let active = (!options.is_empty()).then(|| (*selected).min(options.len() - 1));
+            let mut sc = widgets::segmented_control_static(&option_refs, active)
+                .full_width(*full_width)
+                .theme(theme);
+            if let Some(lbl) = label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                sc = sc.label(lbl);
+            }
+            sc.build()
         }
         Widget::Slider {
             min,

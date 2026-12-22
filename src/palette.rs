@@ -114,6 +114,10 @@ const CATEGORIES: &[WidgetCategory] = &[
                 description: "Mutually exclusive option set",
             },
             WidgetEntry {
+                name: "SegmentedControl",
+                description: "Compact horizontal segmented option picker",
+            },
+            WidgetEntry {
                 name: "Slider",
                 description: "Drag handle for numeric range input",
             },

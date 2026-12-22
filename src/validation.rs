@@ -1221,6 +1221,7 @@ impl Checker<'_> {
             | Widget::Checkbox { .. }
             | Widget::Toggle { .. }
             | Widget::RadioGroup { .. }
+            | Widget::SegmentedControl { .. }
             | Widget::TextInput { .. }
             | Widget::ColorPicker
             | Widget::Select { .. }

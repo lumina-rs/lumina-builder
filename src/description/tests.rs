@@ -622,6 +622,7 @@ fn screen_start_screen_falls_back_to_first() {
         high_contrast_mode: HighContrastMode::BuiltIn,
         high_contrast_theme: None,
         direction: None,
+        transparent_window: false,
         export: ExportSettings::default(),
         ship: ShipSettings::default(),
         materials: BTreeMap::new(),

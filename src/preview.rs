@@ -1250,12 +1250,13 @@ impl PreviewState {
                     let live_sim = preview_state.simulation.get();
                     let live_theme = resolve_simulated_theme(&live_proj, live_dark, &live_sim);
                     let live_scheme = live_proj.color_scheme_for_preview(live_dark);
+                    let screen_bg = if live_proj.transparent_window {
+                        Color::TRANSPARENT
+                    } else {
+                        live_theme.colors().background
+                    };
                     let Some(screen) = live_proj.screens.get(route_idx) else {
-                        return View::new().style(
-                            Style::new()
-                                .fill()
-                                .background(live_theme.colors().background),
-                        );
+                        return View::new().style(Style::new().fill().background(screen_bg));
                     };
                     let body = preview_state.render_interactive_node(
                         &screen.root,
@@ -1269,7 +1270,7 @@ impl PreviewState {
                             Style::new()
                                 .column()
                                 .fill()
-                                .background(live_theme.colors().background)
+                                .background(screen_bg)
                                 .overflow(Overflow::Hidden),
                         )
                         .child(body)
@@ -1304,7 +1305,11 @@ impl PreviewState {
             .corner_radius(Radius::Px(10.0))
             .border(1.0, stc.border)
             .overflow(Overflow::Hidden)
-            .background(app_theme.colors().background);
+            .background(if proj.transparent_window {
+                Color::TRANSPARENT
+            } else {
+                app_theme.colors().background
+            });
         frame_style.max_width = Dimension::Percent(96.0);
         frame_style.max_height = Dimension::Percent(94.0);
         if let Some(chain) = sim.color_vision.to_filter_chain() {
@@ -1344,7 +1349,16 @@ impl PreviewState {
             nav_stack
         };
 
-        let mut frame_children = vec![root_content, overlay_host];
+        let mut frame_children = Vec::with_capacity(if proj.transparent_window { 3 } else { 2 });
+        if proj.transparent_window {
+            frame_children.push(crate::canvas::build_transparent_checkerboard(
+                artboard_w,
+                artboard_h,
+                app_scheme == lumina::ColorScheme::Dark,
+            ));
+        }
+        frame_children.push(root_content);
+        frame_children.push(overlay_host);
         // Keyboard-only pointer shield while Screen Reader simulation is active (§4.3).
         if sim.screen_reader {
             frame_children.push(
@@ -3239,6 +3253,32 @@ impl PreviewState {
                     rg = rg.on_change(move |_| f());
                 }
                 rg.build()
+            }
+            Widget::SegmentedControl {
+                options,
+                selected,
+                full_width,
+                label,
+            } => {
+                let clamped = if options.is_empty() {
+                    0
+                } else {
+                    (*selected).min(options.len() - 1)
+                };
+                let sig = self.widget_state.usize(id, clamped);
+                let cb = self.make_event_callback(node, "on_change", item_ctx);
+                let refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
+                let mut sc = widgets::segmented_control(&refs, &sig)
+                    .full_width(*full_width)
+                    .disabled(matches!(style.disabled, Some(true)))
+                    .theme(theme);
+                if let Some(lbl) = label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    sc = sc.label(lbl);
+                }
+                if let Some(f) = cb {
+                    sc = sc.on_change(move |_| f());
+                }
+                sc.build()
             }
             Widget::Slider {
                 min,

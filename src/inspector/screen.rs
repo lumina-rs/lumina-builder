@@ -607,6 +607,24 @@ pub(super) fn build_screen_inspector(
         doc.update_project(|proj| proj.export.logical_edges = !proj.export.logical_edges);
     }));
 
+    let transparent_window_toggle =
+        widgets::checkbox(proj.transparent_window, "Transparent window")
+            .build()
+            .key("inspector-transparent-window")
+            .on_click(clone!([doc], move || {
+                doc.update_project(|proj| proj.transparent_window = !proj.transparent_window);
+            }));
+    let transparent_window_row = vstack(vec![
+        transparent_window_toggle,
+        label("Clears window backdrop for glass/HUD apps (AppBuilder::transparent).")
+            .caption()
+            .tertiary()
+            .build(),
+    ])
+    .gap(Space::Px(2.0))
+    .build()
+    .fill_width();
+
     let mut artboard_items = vec![
         size_class_row,
         dims_row,
@@ -617,6 +635,7 @@ pub(super) fn build_screen_inspector(
         bezel_toggle,
         project_dir_row,
         logical_edges_toggle,
+        transparent_window_row,
     ];
     let target_w = screen.width;
     let target_h = screen.height;

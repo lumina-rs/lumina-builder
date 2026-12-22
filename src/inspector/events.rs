@@ -41,9 +41,10 @@ pub(super) fn available_events_for_project(widget: &Widget, proj: &Project) -> V
 pub(super) fn available_events(widget: &Widget) -> &'static [&'static str] {
     match widget {
         Widget::Button { .. } | Widget::Chip { .. } | Widget::IconButton { .. } => &["on_click"],
-        Widget::Checkbox { .. } | Widget::Toggle { .. } | Widget::RadioGroup { .. } => {
-            &["on_change"]
-        }
+        Widget::Checkbox { .. }
+        | Widget::Toggle { .. }
+        | Widget::RadioGroup { .. }
+        | Widget::SegmentedControl { .. } => &["on_change"],
         Widget::Select { .. } => &["on_change"],
         Widget::Combobox { .. } => &["on_change", "on_query_change"],
         // Only the single-line field has a submit: a text area's Return inserts

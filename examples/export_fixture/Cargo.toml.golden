@@ -14,11 +14,13 @@ path = "src/main.rs"
 lumina = { package = "lumina-engine", version = "0.2", default-features = false }
 lumina-ui = { version = "0.2", default-features = false, features = ["a11y", "app-runner", "clipboard", "default-fonts", "overlays", "svg"] }
 
-# Opt-in live inspection, screenshots, and AI-agent automation (`lumina-mcp` /
-# Builder Live Connect). Run with `cargo run --features devtools`; omitted
-# from default and release builds.
+# Opt-in live inspection, flight-recorder tracing, and AI-agent automation
+# (`lumina-mcp` / Builder Live Connect / in-app F10 Trace Scope). Omitted from
+# default and release builds to keep release binaries lean.
 [features]
-devtools = ["lumina-ui/devtools"]
+devtools = ["lumina-ui/devtools", "lumina-ui/trace-capture"]
+trace-capture = ["lumina-ui/trace-capture"]
+trace-viewer = ["lumina-ui/trace-viewer"]
 
 # Cargo ignores [profile.release] in dependencies, so every app crate sets its
 # own flags for lean native and WebAssembly release bundles.

@@ -97,6 +97,8 @@ pub struct PreferencesState {
     default_macos_signing_identity: TextFieldState,
     default_macos_apple_id: TextFieldState,
     default_macos_team_id: TextFieldState,
+    default_macos_api_key_id: TextFieldState,
+    default_macos_api_issuer: TextFieldState,
     default_windows_timestamp_url: TextFieldState,
     default_live_connect_address: TextFieldState,
 
@@ -214,6 +216,12 @@ impl PreferencesState {
             ),
             default_macos_apple_id: TextFieldState::new(&settings.project.default_macos_apple_id),
             default_macos_team_id: TextFieldState::new(&settings.project.default_macos_team_id),
+            default_macos_api_key_id: TextFieldState::new(
+                &settings.project.default_macos_api_key_id,
+            ),
+            default_macos_api_issuer: TextFieldState::new(
+                &settings.project.default_macos_api_issuer,
+            ),
             default_windows_timestamp_url: TextFieldState::new(
                 &settings.project.default_windows_timestamp_url,
             ),
@@ -322,6 +330,8 @@ impl PreferencesState {
             self.default_macos_signing_identity.get_untracked();
         target.project.default_macos_apple_id = self.default_macos_apple_id.get_untracked();
         target.project.default_macos_team_id = self.default_macos_team_id.get_untracked();
+        target.project.default_macos_api_key_id = self.default_macos_api_key_id.get_untracked();
+        target.project.default_macos_api_issuer = self.default_macos_api_issuer.get_untracked();
         target.project.default_windows_timestamp_url =
             self.default_windows_timestamp_url.get_untracked();
         target.project.default_live_connect_address =
@@ -1711,6 +1721,10 @@ impl PreferencesState {
             self.default_macos_apple_id.get() != defaults.project.default_macos_apple_id;
         let mac_team_modified =
             self.default_macos_team_id.get() != defaults.project.default_macos_team_id;
+        let mac_api_key_modified =
+            self.default_macos_api_key_id.get() != defaults.project.default_macos_api_key_id;
+        let mac_api_issuer_modified =
+            self.default_macos_api_issuer.get() != defaults.project.default_macos_api_issuer;
         let win_ts_modified = self.default_windows_timestamp_url.get()
             != defaults.project.default_windows_timestamp_url;
         let live_addr_modified = self.default_live_connect_address.get()
@@ -1807,6 +1821,44 @@ impl PreferencesState {
                     "macOS Team ID",
                     mac_team_modified,
                     clone!([self.default_macos_team_id => field], move || {
+                        field.set("");
+                    }),
+                ),
+            ),
+            pref_row_resettable_tipped(
+                "macOS API Key ID",
+                "Default App Store Connect API Key ID (non-secret) prefilled for macOS notarization.",
+                "prefs-tip-macos-api-key-id",
+                widgets::text_input(&self.default_macos_api_key_id)
+                    .key("prefs-macos-api-key-id")
+                    .placeholder("ABC123DEF4")
+                    .build(),
+                tc.text_secondary,
+                small,
+                field_reset_btn(
+                    "macos-api-key-id",
+                    "macOS API Key ID",
+                    mac_api_key_modified,
+                    clone!([self.default_macos_api_key_id => field], move || {
+                        field.set("");
+                    }),
+                ),
+            ),
+            pref_row_resettable_tipped(
+                "macOS API Issuer",
+                "Default App Store Connect API Issuer UUID (non-secret) prefilled for macOS notarization.",
+                "prefs-tip-macos-api-issuer",
+                widgets::text_input(&self.default_macos_api_issuer)
+                    .key("prefs-macos-api-issuer")
+                    .placeholder("00000000-0000-0000-0000-000000000000")
+                    .build(),
+                tc.text_secondary,
+                small,
+                field_reset_btn(
+                    "macos-api-issuer",
+                    "macOS API Issuer",
+                    mac_api_issuer_modified,
+                    clone!([self.default_macos_api_issuer => field], move || {
                         field.set("");
                     }),
                 ),
@@ -1947,6 +1999,10 @@ impl PreferencesState {
             .set(&s.project.default_macos_apple_id);
         self.default_macos_team_id
             .set(&s.project.default_macos_team_id);
+        self.default_macos_api_key_id
+            .set(&s.project.default_macos_api_key_id);
+        self.default_macos_api_issuer
+            .set(&s.project.default_macos_api_issuer);
         self.default_windows_timestamp_url
             .set(&s.project.default_windows_timestamp_url);
         self.default_live_connect_address

@@ -423,6 +423,23 @@ pub fn synthesize_announcement(
             }
             adjacent_label.map(str::to_string)
         }
+        Widget::SegmentedControl {
+            options,
+            selected,
+            label,
+            ..
+        } => {
+            if let Some(opt) = options.get(*selected) {
+                states.push(format!("{opt} selected"));
+            }
+            if !options.is_empty() {
+                states.push(format!("{} options", options.len()));
+            }
+            label
+                .as_deref()
+                .and_then(non_empty)
+                .or_else(|| adjacent_label.map(str::to_string))
+        }
         Widget::Slider {
             min, max, value, ..
         } => {

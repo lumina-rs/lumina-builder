@@ -132,6 +132,7 @@ pub(crate) fn apply_outer_layout_to_style(
         | Widget::Checkbox { .. }
         | Widget::Toggle { .. }
         | Widget::RadioGroup { .. }
+        | Widget::SegmentedControl { .. }
         | Widget::Slider { .. }
         | Widget::TextInput { .. }
         | Widget::TextArea { .. }
@@ -1143,6 +1144,12 @@ mod tests {
             Widget::RadioGroup {
                 options: vec!["A".into(), "B".into()],
                 selected: 0,
+            },
+            Widget::SegmentedControl {
+                options: vec!["Day".into(), "Week".into()],
+                selected: 0,
+                full_width: false,
+                label: None,
             },
             Widget::Slider {
                 min: 0.0,

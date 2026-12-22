@@ -934,6 +934,14 @@ pub struct ProjectSettings {
     #[serde(default)]
     pub default_macos_team_id: String,
 
+    /// Default App Store Connect API Key ID used for macOS notarization.
+    #[serde(default)]
+    pub default_macos_api_key_id: String,
+
+    /// Default App Store Connect API Issuer UUID used for macOS notarization.
+    #[serde(default)]
+    pub default_macos_api_issuer: String,
+
     /// Default Authenticode timestamp server URL for Windows signing.
     #[serde(default)]
     pub default_windows_timestamp_url: String,
@@ -1137,6 +1145,8 @@ impl Default for ProjectSettings {
             default_macos_signing_identity: String::new(),
             default_macos_apple_id: String::new(),
             default_macos_team_id: String::new(),
+            default_macos_api_key_id: String::new(),
+            default_macos_api_issuer: String::new(),
             default_windows_timestamp_url: String::new(),
             default_live_connect_address: default_live_connect_address(),
             default_theme_format: ThemeFileFormat::Toml,

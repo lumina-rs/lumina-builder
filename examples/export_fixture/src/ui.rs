@@ -48,6 +48,7 @@ pub struct UiState {
     pub settings_checkbox: Signal<bool>,
     pub settings_dark_mode: Signal<bool>,
     pub settings_size: Signal<usize>,
+    pub settings_range: Signal<usize>,
     pub settings_volume: Signal<f32>,
     pub settings_search: TextFieldState,
     pub validation: ValidationState,
@@ -74,6 +75,7 @@ impl UiState {
             settings_checkbox: Signal::new(false),
             settings_dark_mode: Signal::new(false),
             settings_size: Signal::new(1),
+            settings_range: Signal::new(1),
             settings_volume: Signal::new(7.5),
             settings_search: TextFieldState::new("draft"),
             validation: ValidationState::new(),
@@ -261,6 +263,10 @@ fn settings_view(state: &AppState) -> View {
             })
             .build(),
         radio_group(&["Small", "Medium", "Large"], &state.ui.settings_size).build(),
+        segmented_control(&["Day", "Week", "Month"], &state.ui.settings_range)
+            .full_width(true)
+            .label("Time range")
+            .build(),
         slider(&state.ui.settings_volume)
             .range(0.0, 11.0)
             .step(0.5)

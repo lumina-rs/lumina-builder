@@ -1928,6 +1928,41 @@ impl<'a> Lowerer<'a> {
                 }
                 e.method0("build")
             }
+            Widget::SegmentedControl {
+                options,
+                selected,
+                full_width,
+                label,
+            } => {
+                let clamped = if options.is_empty() {
+                    0
+                } else {
+                    (*selected).min(options.len() - 1)
+                };
+                let field = self.claim(
+                    node,
+                    ctx,
+                    "Signal<usize>",
+                    &format!("Signal::new({clamped})"),
+                );
+                let mut e = Expr::call(
+                    "segmented_control",
+                    vec![options_slice(options), Expr::atom(format!("&{field}"))],
+                );
+                if *full_width {
+                    e = e.method("full_width", vec![Expr::atom("true")]);
+                }
+                if let Some(lbl) = label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    e = e.method("label", vec![string(lbl)]);
+                }
+                if disabled {
+                    e = e.method("disabled", vec![Expr::atom("true")]);
+                }
+                if let Some(event) = wired.take("on_change") {
+                    e = e.method("on_change", vec![handler(&event, "move |_|")]);
+                }
+                e.method0("build")
+            }
             Widget::Slider {
                 min,
                 max,
@@ -4189,6 +4224,7 @@ fn takes_disabled(widget: &Widget) -> bool {
             | Widget::Checkbox { .. }
             | Widget::Toggle { .. }
             | Widget::RadioGroup { .. }
+            | Widget::SegmentedControl { .. }
             | Widget::Slider { .. }
             | Widget::TextInput { .. }
             | Widget::TextArea { .. }

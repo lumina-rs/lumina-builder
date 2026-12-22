@@ -156,11 +156,17 @@ pub struct DistributeViewState {
     #[cfg(not(target_arch = "wasm32"))]
     macos_team_id: TextFieldState,
     #[cfg(not(target_arch = "wasm32"))]
+    macos_api_key_id: TextFieldState,
+    #[cfg(not(target_arch = "wasm32"))]
+    macos_api_issuer: TextFieldState,
+    #[cfg(not(target_arch = "wasm32"))]
     windows_thumbprint: TextFieldState,
     #[cfg(not(target_arch = "wasm32"))]
     windows_timestamp_url: TextFieldState,
     #[cfg(not(target_arch = "wasm32"))]
     universal_toggle: Signal<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    macos_background_app_toggle: Signal<bool>,
     #[cfg(not(target_arch = "wasm32"))]
     linux_desktop_toggle: Signal<bool>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -192,6 +198,8 @@ pub struct DistributeSigningDefaults {
     pub macos_signing_identity: String,
     pub macos_apple_id: String,
     pub macos_team_id: String,
+    pub macos_api_key_id: String,
+    pub macos_api_issuer: String,
     pub windows_timestamp_url: String,
 }
 
@@ -230,9 +238,12 @@ impl DistributeViewState {
             macos_signing_identity: TextFieldState::new(""),
             macos_apple_id: TextFieldState::new(""),
             macos_team_id: TextFieldState::new(""),
+            macos_api_key_id: TextFieldState::new(""),
+            macos_api_issuer: TextFieldState::new(""),
             windows_thumbprint: TextFieldState::new(""),
             windows_timestamp_url: TextFieldState::new(""),
             universal_toggle: Signal::new(false),
+            macos_background_app_toggle: Signal::new(false),
             linux_desktop_toggle: Signal::new(true),
             linux_cat: widgets::SelectState::new(Some(0)),
             web_optimize_toggle: Signal::new(true),
@@ -419,6 +430,52 @@ impl DistributeViewState {
         self.preflight_loaded.set(true);
     }
 
+    /// Returns a copy of `proj` with empty author / signing / notarization fields
+    /// filled from Preferences → Developer defaults so both Dry Run and Ship use
+    /// the exact values shown in the Distribute inputs.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn project_with_signing_defaults(&self, proj: &Project) -> Project {
+        let mut effective = proj.clone();
+        let Some(defaults) = self.default_ship_fields.as_ref().map(|f| f()) else {
+            return effective;
+        };
+        let fill = |slot: &mut Option<String>, fallback: &str| {
+            let empty = slot.as_deref().is_none_or(|s| s.trim().is_empty());
+            let fb = fallback.trim();
+            if empty && !fb.is_empty() {
+                *slot = Some(fb.to_string());
+            }
+        };
+        if effective.metadata.authors.is_empty() && !defaults.author.trim().is_empty() {
+            effective.metadata.authors = defaults
+                .author
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect();
+        }
+        fill(
+            &mut effective.ship.macos_signing_identity,
+            &defaults.macos_signing_identity,
+        );
+        fill(&mut effective.ship.macos_apple_id, &defaults.macos_apple_id);
+        fill(&mut effective.ship.macos_team_id, &defaults.macos_team_id);
+        fill(
+            &mut effective.ship.macos_api_key_id,
+            &defaults.macos_api_key_id,
+        );
+        fill(
+            &mut effective.ship.macos_api_issuer,
+            &defaults.macos_api_issuer,
+        );
+        fill(
+            &mut effective.ship.windows_timestamp_url,
+            &defaults.windows_timestamp_url,
+        );
+        effective
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn sync_fields_from_project(&self, resolved_dir: Option<&str>) {
         let proj = self.project.get_untracked();
@@ -474,6 +531,20 @@ impl DistributeViewState {
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or(defaults.macos_team_id.as_str()),
         );
+        self.macos_api_key_id.sync(
+            proj.ship
+                .macos_api_key_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(defaults.macos_api_key_id.as_str()),
+        );
+        self.macos_api_issuer.sync(
+            proj.ship
+                .macos_api_issuer
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(defaults.macos_api_issuer.as_str()),
+        );
         self.windows_thumbprint.sync(
             proj.ship
                 .windows_certificate_thumbprint
@@ -488,6 +559,8 @@ impl DistributeViewState {
                 .unwrap_or(defaults.windows_timestamp_url.as_str()),
         );
         self.universal_toggle.set(proj.ship.universal_binary);
+        self.macos_background_app_toggle
+            .set(proj.ship.macos_background_app);
         self.linux_desktop_toggle.set(proj.ship.linux_desktop_entry);
         self.web_optimize_toggle.set(proj.ship.web_optimize);
         self.web_sw_toggle.set(proj.ship.web_service_worker);
@@ -993,6 +1066,18 @@ impl DistributeViewState {
                         }))
                         .build(),
                 );
+                fmt_items.push(
+                    widgets::toggle(
+                        &self.macos_background_app_toggle,
+                        "Background app (LSUIElement \u{2014} hide from Dock)",
+                    )
+                    .on_change(clone!([self => st], move |enabled| {
+                        edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                            p.ship.macos_background_app = enabled;
+                        });
+                    }))
+                    .build(),
+                );
             }
 
             if platform == Platform::Linux {
@@ -1173,63 +1258,128 @@ impl DistributeViewState {
 
         // ── Signing (macOS / Windows only; secrets stay in env vars) ────
         if platform == Platform::Macos {
-            sections.push(section_card(
-                "Signing & Notarization (macOS)",
-                vec![
+            let effective_proj = self.project_with_signing_defaults(proj);
+            let has_api_key_meta = effective_proj
+                .ship
+                .macos_api_key_id
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+                || effective_proj
+                    .ship
+                    .macos_api_issuer
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty());
+            let missing_api_key_path = has_api_key_meta
+                && std::env::var_os("SHIP_APPLE_API_KEY_PATH")
+                    .is_none_or(|v| v.to_string_lossy().trim().is_empty());
+            let mut macos_sign_items = vec![
+                labeled_input(
+                    "Signing Identity (optional, \"-\" for ad-hoc)",
+                    widgets::text_input(&self.macos_signing_identity)
+                        .key("dist-macos-sign-id")
+                        .placeholder("Developer ID Application: Name (TEAMID)")
+                        .on_change(clone!([self => st], move |val| {
+                            let trimmed = val.trim().to_string();
+                            edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                                p.ship.macos_signing_identity =
+                                    (!trimmed.is_empty()).then(|| trimmed.clone());
+                            });
+                        }))
+                        .build(),
+                ),
+                hstack(vec![
                     labeled_input(
-                        "Signing Identity (optional, \"-\" for ad-hoc)",
-                        widgets::text_input(&self.macos_signing_identity)
-                            .key("dist-macos-sign-id")
-                            .placeholder("Developer ID Application: Name (TEAMID)")
+                        "API Key ID (recommended)",
+                        widgets::text_input(&self.macos_api_key_id)
+                            .key("dist-macos-api-key-id")
+                            .placeholder("ABC123DEF4")
                             .on_change(clone!([self => st], move |val| {
                                 let trimmed = val.trim().to_string();
                                 edit::commit(&st.project, &st.undo, &st.toasts, |p| {
-                                    p.ship.macos_signing_identity =
+                                    p.ship.macos_api_key_id =
                                         (!trimmed.is_empty()).then(|| trimmed.clone());
                                 });
                             }))
                             .build(),
-                    ),
-                    hstack(vec![
-                        labeled_input(
-                            "Apple ID",
-                            widgets::text_input(&self.macos_apple_id)
-                                .key("dist-macos-apple-id")
-                                .placeholder("you@example.com")
-                                .on_change(clone!([self => st], move |val| {
-                                    let trimmed = val.trim().to_string();
-                                    edit::commit(&st.project, &st.undo, &st.toasts, |p| {
-                                        p.ship.macos_apple_id =
-                                            (!trimmed.is_empty()).then(|| trimmed.clone());
-                                    });
-                                }))
-                                .build(),
-                        )
-                        .with_style(|s| s.flex_grow(1.5).min_width(0.0)),
-                        labeled_input(
-                            "Team ID",
-                            widgets::text_input(&self.macos_team_id)
-                                .key("dist-macos-team-id")
-                                .placeholder("TEAMID")
-                                .on_change(clone!([self => st], move |val| {
-                                    let trimmed = val.trim().to_string();
-                                    edit::commit(&st.project, &st.undo, &st.toasts, |p| {
-                                        p.ship.macos_team_id =
-                                            (!trimmed.is_empty()).then(|| trimmed.clone());
-                                    });
-                                }))
-                                .build(),
-                        )
-                        .flex_fill(),
-                    ])
-                    .gap(Space::Sm)
-                    .build()
-                    .fill_width(),
-                    label(
-                        "Secrets are never saved to .lumina files. Set SHIP_APPLE_PASSWORD (and optionally SHIP_MACOS_SIGNING_IDENTITY, SHIP_APPLE_ID, SHIP_APPLE_TEAM_ID) in your environment.",
-                    ).caption().tertiary()
-                    .build(),
-                ],
+                    )
+                    .flex_fill(),
+                    labeled_input(
+                        "API Issuer UUID",
+                        widgets::text_input(&self.macos_api_issuer)
+                            .key("dist-macos-api-issuer")
+                            .placeholder("00000000-0000-0000-0000-000000000000")
+                            .on_change(clone!([self => st], move |val| {
+                                let trimmed = val.trim().to_string();
+                                edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                                    p.ship.macos_api_issuer =
+                                        (!trimmed.is_empty()).then(|| trimmed.clone());
+                                });
+                            }))
+                            .build(),
+                    )
+                    .with_style(|s| s.flex_grow(1.8).min_width(0.0)),
+                ])
+                .gap(Space::Sm)
+                .build()
+                .fill_width(),
+            ];
+            if missing_api_key_path {
+                macos_sign_items.push(
+                    label("Set SHIP_APPLE_API_KEY_PATH in your environment before shipping — cargo-ship fails fast on partial API Key notarization credentials.")
+                        .caption()
+                        .color(tc.warning)
+                        .build()
+                        .key("dist-macos-api-key-path-warning"),
+                );
+            }
+            macos_sign_items.push(
+                hstack(vec![
+                    labeled_input(
+                        "Apple ID",
+                        widgets::text_input(&self.macos_apple_id)
+                            .key("dist-macos-apple-id")
+                            .placeholder("you@example.com")
+                            .on_change(clone!([self => st], move |val| {
+                                let trimmed = val.trim().to_string();
+                                edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                                    p.ship.macos_apple_id =
+                                        (!trimmed.is_empty()).then(|| trimmed.clone());
+                                });
+                            }))
+                            .build(),
+                    )
+                    .with_style(|s| s.flex_grow(1.5).min_width(0.0)),
+                    labeled_input(
+                        "Team ID",
+                        widgets::text_input(&self.macos_team_id)
+                            .key("dist-macos-team-id")
+                            .placeholder("TEAMID")
+                            .on_change(clone!([self => st], move |val| {
+                                let trimmed = val.trim().to_string();
+                                edit::commit(&st.project, &st.undo, &st.toasts, |p| {
+                                    p.ship.macos_team_id =
+                                        (!trimmed.is_empty()).then(|| trimmed.clone());
+                                });
+                            }))
+                            .build(),
+                    )
+                    .flex_fill(),
+                ])
+                .gap(Space::Sm)
+                .build()
+                .fill_width(),
+            );
+            macos_sign_items.push(
+                label(
+                    "Secrets are never saved to .lumina files. For App Store Connect API Key notarization set SHIP_APPLE_API_KEY_PATH (and optionally SHIP_APPLE_API_KEY_ID, SHIP_APPLE_API_ISSUER); for Apple ID notarization set SHIP_APPLE_PASSWORD (and optionally SHIP_MACOS_SIGNING_IDENTITY, SHIP_APPLE_ID, SHIP_APPLE_TEAM_ID).",
+                )
+                .caption()
+                .tertiary()
+                .build(),
+            );
+            sections.push(section_card(
+                "Signing & Notarization (macOS)",
+                macos_sign_items,
                 heading,
                 tc,
             ));
@@ -1684,7 +1834,8 @@ impl DistributeViewState {
             build_state
         } {
             BuildState::Idle => {
-                let preview_cfg = build_ship_config(proj, None, platform, proj_dir);
+                let effective_proj = self.project_with_signing_defaults(proj);
+                let preview_cfg = build_ship_config(&effective_proj, None, platform, proj_dir);
                 let steps = ShipPipeline::new(preview_cfg).dry_run(platform);
                 let icon_name = proj
                     .ship
@@ -2236,8 +2387,13 @@ impl DistributeViewState {
 
         // 5. Read back user-owned Cargo.toml (handles renamed bin/version) and launch.
         let crate_meta = read_exported_crate_meta(&dir);
-        let ship_config =
-            build_ship_config(&project, crate_meta.as_ref(), platform, proj_dir.as_deref());
+        let effective_project = self.project_with_signing_defaults(&project);
+        let ship_config = build_ship_config(
+            &effective_project,
+            crate_meta.as_ref(),
+            platform,
+            proj_dir.as_deref(),
+        );
         self.log_expanded.set(true);
         self.log_scroll.set(ScrollState::new());
 
@@ -2610,6 +2766,71 @@ mod tests {
             (repinned.offset() - fourth_max).abs() < 0.5,
             "returning to bottom should re-pin build log at {fourth_max}, got {}",
             repinned.offset()
+        );
+    }
+
+    #[test]
+    fn macos_signing_card_with_api_key_and_background_app_lays_out_cleanly() {
+        let mut proj = Project::new("MacNotarizeTest");
+        proj.ship.macos_signing_identity = Some("-".into());
+        proj.ship.macos_api_key_id = Some("KEY1234567".into());
+        proj.ship.macos_api_issuer = Some("11111111-2222-3333-4444-555555555555".into());
+        proj.ship.macos_background_app = true;
+
+        let project = Signal::new(proj);
+        let state = make_state(project);
+        state.selected_platform.set(Platform::Macos);
+        state.sync_fields_from_project(None);
+        let actions = make_actions(None);
+
+        let root = View::new()
+            .style(Style::new().size(1280.0, 900.0).column())
+            .child(state.build(&actions));
+        let mut tree = lumina::ViewTree::new(root).expect("view tree");
+        tree.compute_layout_with_text(1280.0, 900.0, &mut CharMeasurer)
+            .expect("layout");
+
+        let api_key_id = tree
+            .find_view_by_key("dist-macos-api-key-id")
+            .expect("API Key ID input");
+        let api_issuer = tree
+            .find_view_by_key("dist-macos-api-issuer")
+            .expect("API Issuer input");
+        let key_rect = tree.get_bounds(api_key_id).expect("key bounds");
+        let issuer_rect = tree.get_bounds(api_issuer).expect("issuer bounds");
+        assert!(
+            key_rect.width > 40.0 && key_rect.height >= 20.0,
+            "API Key ID input collapsed: {key_rect:?}"
+        );
+        assert!(
+            issuer_rect.width > 40.0 && issuer_rect.height >= 20.0,
+            "API Issuer input collapsed: {issuer_rect:?}"
+        );
+        assert!(
+            issuer_rect.x >= key_rect.x + key_rect.width,
+            "API Issuer ({issuer_rect:?}) must not overlap API Key ID ({key_rect:?})"
+        );
+        assert!(state.macos_background_app_toggle.get_untracked());
+
+        // Preferences -> Developer signing defaults merge into empty project fields for Dry Run / Ship.
+        let empty_proj = Signal::new(Project::new("DefaultsMergeTest"));
+        let default_state =
+            make_state(empty_proj.clone()).with_signing_defaults(|| DistributeSigningDefaults {
+                author: "Acme Studio".into(),
+                macos_signing_identity: "-".into(),
+                macos_api_key_id: "DEFKEY9876".into(),
+                macos_api_issuer: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee".into(),
+                ..Default::default()
+            });
+        let merged = default_state.project_with_signing_defaults(&empty_proj.get_untracked());
+        let merged_cfg = build_ship_config(&merged, None, Platform::Macos, None);
+        let merged_mac = merged_cfg.macos.expect("merged macos config");
+        assert_eq!(merged_cfg.package.authors, vec!["Acme Studio"]);
+        assert_eq!(merged_mac.signing_identity.as_deref(), Some("-"));
+        assert_eq!(merged_mac.api_key_id.as_deref(), Some("DEFKEY9876"));
+        assert_eq!(
+            merged_mac.api_issuer.as_deref(),
+            Some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
         );
     }
 }

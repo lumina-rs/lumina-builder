@@ -382,6 +382,9 @@ pub fn build_ship_config(
         cfg.signing_identity = non_empty(project.ship.macos_signing_identity.as_deref());
         cfg.apple_id = non_empty(project.ship.macos_apple_id.as_deref());
         cfg.team_id = non_empty(project.ship.macos_team_id.as_deref());
+        cfg.api_key_id = non_empty(project.ship.macos_api_key_id.as_deref());
+        cfg.api_issuer = non_empty(project.ship.macos_api_issuer.as_deref());
+        cfg.background_app = project.ship.macos_background_app;
         cfg
     });
 
@@ -740,5 +743,38 @@ path = "src/main.rs"
             } => assert!(w.contains("Small icon")),
             other => panic!("expected small-icon warning, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn build_ship_config_maps_macos_api_key_notarization_and_background_app() {
+        let mut project = Project::new("MenuAgent");
+        let default_json = serde_json::to_string(&project).expect("serialize default");
+        assert!(
+            !default_json.contains("macos_api_key_id")
+                && !default_json.contains("macos_api_issuer")
+                && !default_json.contains("macos_background_app"),
+            "default ShipSettings must omit unset macOS API key / background_app fields"
+        );
+
+        project.ship.macos_signing_identity = Some("-".into());
+        project.ship.macos_api_key_id = Some("ABC123DEF4".into());
+        project.ship.macos_api_issuer = Some("11111111-2222-3333-4444-555555555555".into());
+        project.ship.macos_background_app = true;
+
+        let round_trip: Project = serde_json::from_str(
+            &serde_json::to_string(&project).expect("serialize macos ship settings"),
+        )
+        .expect("deserialize macos ship settings");
+        assert_eq!(round_trip.ship, project.ship);
+
+        let cfg = build_ship_config(&round_trip, None, Platform::Macos, None);
+        let mac = cfg.macos.expect("macos config");
+        assert_eq!(mac.signing_identity.as_deref(), Some("-"));
+        assert_eq!(mac.api_key_id.as_deref(), Some("ABC123DEF4"));
+        assert_eq!(
+            mac.api_issuer.as_deref(),
+            Some("11111111-2222-3333-4444-555555555555")
+        );
+        assert!(mac.background_app);
     }
 }

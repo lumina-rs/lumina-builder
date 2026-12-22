@@ -98,6 +98,16 @@ pub enum Widget {
         #[serde(default)]
         selected: usize,
     },
+    /// Compact horizontal track of mutually exclusive options.
+    SegmentedControl {
+        options: Vec<String>,
+        #[serde(default)]
+        selected: usize,
+        #[serde(default, skip_serializing_if = "is_false")]
+        full_width: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
     /// Range slider.
     Slider {
         #[serde(default)]
@@ -447,6 +457,7 @@ impl Widget {
             | Widget::Checkbox { .. }
             | Widget::Toggle { .. }
             | Widget::RadioGroup { .. }
+            | Widget::SegmentedControl { .. }
             | Widget::Slider { .. }
             | Widget::TextInput { .. }
             | Widget::TextArea { .. }
@@ -501,6 +512,7 @@ impl Widget {
             | Widget::Checkbox { .. }
             | Widget::Toggle { .. }
             | Widget::RadioGroup { .. }
+            | Widget::SegmentedControl { .. }
             | Widget::Slider { .. }
             | Widget::ColorPicker
             | Widget::Calendar { .. }
@@ -545,6 +557,7 @@ impl Widget {
             | Widget::Checkbox { .. }
             | Widget::Toggle { .. }
             | Widget::RadioGroup { .. }
+            | Widget::SegmentedControl { .. }
             | Widget::Slider { .. }
             | Widget::TextInput { .. }
             | Widget::TextArea { .. }
@@ -584,6 +597,7 @@ impl Widget {
             | Widget::Checkbox { .. }
             | Widget::Toggle { .. }
             | Widget::RadioGroup { .. }
+            | Widget::SegmentedControl { .. }
             | Widget::TextInput { .. }
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
@@ -649,6 +663,7 @@ impl Widget {
             | Widget::Checkbox { .. }
             | Widget::Toggle { .. }
             | Widget::RadioGroup { .. }
+            | Widget::SegmentedControl { .. }
             | Widget::TextInput { .. }
             | Widget::TextArea { .. }
             | Widget::NumberInput { .. }
@@ -685,6 +700,7 @@ impl Widget {
             | Widget::Checkbox { .. }
             | Widget::Toggle { .. }
             | Widget::RadioGroup { .. }
+            | Widget::SegmentedControl { .. }
             | Widget::Slider { .. }
             | Widget::TextInput { .. }
             | Widget::TextArea { .. }
@@ -748,6 +764,9 @@ impl Widget {
             Widget::Tabs { labels, .. } | Widget::MenuBar { labels } => {
                 (!labels.is_empty()).then_some(WidgetFocusKind::CompositeHorizontal)
             }
+            Widget::SegmentedControl { options, .. } => {
+                (!options.is_empty()).then_some(WidgetFocusKind::CompositeHorizontal)
+            }
             // The final breadcrumb segment is a static label; only preceding segments are links.
             Widget::Breadcrumb { segments, .. } => {
                 (segments.len() > 1).then_some(WidgetFocusKind::CompositeHorizontal)
@@ -793,7 +812,7 @@ impl Widget {
             Widget::Button { .. } | Widget::IconButton { .. } | Widget::Chip { .. } => "button",
             Widget::Checkbox { .. } => "checkbox",
             Widget::Toggle { .. } => "switch",
-            Widget::RadioGroup { .. } => "radio group",
+            Widget::RadioGroup { .. } | Widget::SegmentedControl { .. } => "radio group",
             Widget::Slider { .. } => "slider",
             Widget::TextInput { .. } => "text field",
             Widget::TextArea { .. } => "multiline text field",
@@ -852,6 +871,7 @@ impl Widget {
             | Widget::Image { .. }
             | Widget::Chip { .. } => true,
             Widget::RadioGroup { .. }
+            | Widget::SegmentedControl { .. }
             | Widget::Calendar { .. }
             | Widget::Label { .. }
             | Widget::RichLabel { .. }
@@ -905,6 +925,7 @@ impl Widget {
             | Widget::Checkbox { .. }
             | Widget::Toggle { .. }
             | Widget::RadioGroup { .. }
+            | Widget::SegmentedControl { .. }
             | Widget::Slider { .. }
             | Widget::ColorPicker
             | Widget::Calendar { .. }
@@ -953,6 +974,7 @@ impl Widget {
             | Widget::Checkbox { .. }
             | Widget::Toggle { .. }
             | Widget::RadioGroup { .. }
+            | Widget::SegmentedControl { .. }
             | Widget::Tabs { .. }
             | Widget::Breadcrumb { .. }
             | Widget::MenuBar { .. }
@@ -1020,6 +1042,12 @@ impl Widget {
             "RadioGroup" => Widget::RadioGroup {
                 options: vec!["Option 1".into(), "Option 2".into()],
                 selected: 0,
+            },
+            "SegmentedControl" => Widget::SegmentedControl {
+                options: vec!["Option 1".into(), "Option 2".into(), "Option 3".into()],
+                selected: 0,
+                full_width: false,
+                label: None,
             },
             "Slider" => Widget::Slider {
                 min: 0.0,
@@ -1174,6 +1202,7 @@ impl Widget {
             Widget::Checkbox { .. } => "Checkbox",
             Widget::Toggle { .. } => "Toggle",
             Widget::RadioGroup { .. } => "RadioGroup",
+            Widget::SegmentedControl { .. } => "SegmentedControl",
             Widget::Slider { .. } => "Slider",
             Widget::TextInput { .. } => "TextInput",
             Widget::TextArea { .. } => "TextArea",
@@ -1222,6 +1251,14 @@ impl Widget {
             Widget::Checkbox { label, .. } => parts.push(label),
             Widget::Toggle { label, .. } => parts.push(label),
             Widget::RadioGroup { options, .. } => {
+                for o in options {
+                    parts.push(o);
+                }
+            }
+            Widget::SegmentedControl { options, label, .. } => {
+                if let Some(lbl) = label {
+                    parts.push(lbl);
+                }
                 for o in options {
                     parts.push(o);
                 }

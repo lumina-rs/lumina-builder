@@ -451,6 +451,8 @@ impl Workspace {
                 macos_signing_identity: p.default_macos_signing_identity.clone(),
                 macos_apple_id: p.default_macos_apple_id.clone(),
                 macos_team_id: p.default_macos_team_id.clone(),
+                macos_api_key_id: p.default_macos_api_key_id.clone(),
+                macos_api_issuer: p.default_macos_api_issuer.clone(),
                 windows_timestamp_url: p.default_windows_timestamp_url.clone(),
             }
         }));

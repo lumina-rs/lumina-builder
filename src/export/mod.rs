@@ -1837,6 +1837,15 @@ mod tests {
                     selected: 1,
                 },
             ),
+            named(
+                "Range",
+                Widget::SegmentedControl {
+                    options: vec!["Day".to_string(), "Week".to_string(), "Month".to_string()],
+                    selected: 1,
+                    full_width: true,
+                    label: Some("Time range".to_string()),
+                },
+            ),
             wired(
                 named(
                     "Volume",
@@ -5551,6 +5560,99 @@ mod tests {
             assert_eq!(
                 mcb_gen.ui_rs, formatted,
                 "MultiCombobox ui.rs must be rustfmt-clean"
+            );
+        }
+    }
+
+    #[test]
+    fn transparent_window_project_round_trips_and_exports_rustfmt_clean() {
+        let mut proj = Project::new("GlassHUD");
+        let default_json = serde_json::to_string(&proj).expect("serialize default");
+        assert!(
+            !default_json.contains("transparent_window"),
+            "default project JSON must omit transparent_window when false"
+        );
+
+        proj.transparent_window = true;
+        let json = serde_json::to_string(&proj).expect("serialize transparent");
+        let round_trip: Project = serde_json::from_str(&json).expect("deserialize transparent");
+        assert!(round_trip.transparent_window);
+
+        let gen_proj = generate(&round_trip).expect("transparent export succeeds");
+        assert!(
+            gen_proj.main_rs.contains(".transparent(true)"),
+            "main.rs must emit AppBuilder::transparent(true):\n{}",
+            gen_proj.main_rs
+        );
+        assert!(
+            gen_proj.index_html.contains("background: transparent;"),
+            "index.html must use transparent background:\n{}",
+            gen_proj.index_html
+        );
+        assert!(
+            !gen_proj.index_html.contains("prefers-color-scheme: dark"),
+            "transparent index.html must not force an opaque dark-mode background:\n{}",
+            gen_proj.index_html
+        );
+        if let Some(formatted) = rustfmt(&gen_proj.main_rs) {
+            assert_eq!(
+                gen_proj.main_rs, formatted,
+                "transparent main.rs must be rustfmt-clean"
+            );
+        }
+    }
+
+    #[test]
+    fn segmented_control_export_codegen_and_feature_selection() {
+        let mut proj = Project::new("SegmentApp");
+        proj.screens[0].root.children.push(wired(
+            named(
+                "ViewMode",
+                Widget::SegmentedControl {
+                    options: vec!["List".into(), "Grid".into(), "Board".into()],
+                    selected: 2,
+                    full_width: true,
+                    label: Some("View mode".into()),
+                },
+            )
+            .with_style(NodeStyle {
+                disabled: Some(true),
+                ..Default::default()
+            }),
+            "on_change",
+            EventAction::handler("ViewModeChanged"),
+        ));
+        let sc_gen = generate(&proj).expect("segmented_control export succeeds");
+        assert!(
+            sc_gen.ui_rs.contains("pub main_view_mode: Signal<usize>"),
+            "ui.rs:\n{}",
+            sc_gen.ui_rs
+        );
+        assert!(
+            sc_gen.ui_rs.contains("main_view_mode: Signal::new(2)"),
+            "ui.rs:\n{}",
+            sc_gen.ui_rs
+        );
+        assert!(
+            sc_gen.ui_rs.contains(
+                "segmented_control(&[\"List\", \"Grid\", \"Board\"], &state.ui.main_view_mode)"
+            ),
+            "ui.rs:\n{}",
+            sc_gen.ui_rs
+        );
+        assert!(sc_gen.ui_rs.contains(".full_width(true)"));
+        assert!(sc_gen.ui_rs.contains(".label(\"View mode\")"));
+        assert!(sc_gen.ui_rs.contains(".disabled(true)"));
+        assert!(sc_gen.ui_rs.contains("crate::app::view_mode_changed"));
+        assert!(
+            !sc_gen.cargo_toml.contains("\"overlays\""),
+            "SegmentedControl must not pull in overlays feature:\n{}",
+            sc_gen.cargo_toml
+        );
+        if let Some(formatted) = rustfmt(&sc_gen.ui_rs) {
+            assert_eq!(
+                sc_gen.ui_rs, formatted,
+                "SegmentedControl ui.rs must be rustfmt-clean"
             );
         }
     }

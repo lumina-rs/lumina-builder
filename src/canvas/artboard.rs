@@ -216,6 +216,8 @@ impl CanvasState {
                 py,
                 content,
                 artboard_bg,
+                proj.transparent_window,
+                scheme == lumina::ColorScheme::Dark,
                 pasteboard,
                 theme_transition,
                 wrap_shell.map(|(si, s)| (si, s.name.as_str())),
@@ -245,6 +247,8 @@ impl CanvasState {
         pos_y: f32,
         content: View,
         artboard_bg: Color,
+        transparent_window: bool,
+        dark_checker: bool,
         pasteboard: Color,
         theme_transition: lumina::Transition,
         shell_target: Option<(usize, &str)>,
@@ -452,7 +456,11 @@ impl CanvasState {
         let mut ab_style = Style::new()
             .width(ab.width)
             .height(ab.height)
-            .background(artboard_bg)
+            .background(if transparent_window {
+                Color::TRANSPARENT
+            } else {
+                artboard_bg
+            })
             .corner_radius(Radius::Px(if ab.show_bezel { 24.0 } else { 12.0 }))
             .border(border_width, border_color)
             .overflow(Overflow::Hidden)
@@ -460,11 +468,20 @@ impl CanvasState {
         if let Some(chain) = self.a11y_simulation.get().color_vision.to_filter_chain() {
             ab_style = ab_style.filter(chain);
         }
+        let mut ab_children = Vec::with_capacity(if transparent_window { 2 } else { 1 });
+        if transparent_window {
+            ab_children.push(build_transparent_checkerboard(
+                ab.width,
+                ab.height,
+                dark_checker,
+            ));
+        }
+        ab_children.push(content);
         let artboard_frame = View::new()
             .key(artboard_key)
             .style(ab_style)
             .style_transition(theme_transition)
-            .child(content);
+            .children(ab_children);
 
         let mut layers = Vec::with_capacity(6);
         if ab.show_bezel {
@@ -1211,6 +1228,56 @@ impl CanvasState {
 // =============================================================================
 // Canvas Chrome Helpers
 // =============================================================================
+
+/// Subtle bounded-node checkerboard rendered behind artboard content when
+/// `Project::transparent_window` is enabled so translucent fills and glass
+/// surfaces read visually on Canvas and Live Preview.
+#[inline(never)]
+pub(crate) fn build_transparent_checkerboard(width: f32, height: f32, dark: bool) -> View {
+    let w = width.max(1.0);
+    let h = height.max(1.0);
+    let cell = (w.max(h) / 32.0).clamp(16.0, 32.0);
+    let cols = (w / cell).ceil().clamp(1.0, 36.0) as usize;
+    let rows = (h / cell).ceil().clamp(1.0, 36.0) as usize;
+    let (base, alt) = if dark {
+        (Color::hex(0x262830), Color::hex(0x1C1E24))
+    } else {
+        (Color::hex(0xFFFFFF), Color::hex(0xE5E7EC))
+    };
+    let mut tiles = Vec::with_capacity(cols * rows / 2 + 1);
+    for r in 0..rows {
+        for c in 0..cols {
+            if (r + c) % 2 == 1 {
+                tiles.push(
+                    View::new().style(
+                        Style::new()
+                            .absolute()
+                            .left(c as f32 * cell)
+                            .top(r as f32 * cell)
+                            .width(cell)
+                            .height(cell)
+                            .background(alt)
+                            .pointer_events_none(),
+                    ),
+                );
+            }
+        }
+    }
+    View::new()
+        .key("transparent-checkerboard")
+        .style(
+            Style::new()
+                .absolute()
+                .left(0.0)
+                .top(0.0)
+                .width(w)
+                .height(h)
+                .background(base)
+                .overflow(Overflow::Hidden)
+                .pointer_events_none(),
+        )
+        .children(tiles)
+}
 
 #[inline(never)]
 pub(super) fn build_artboard(

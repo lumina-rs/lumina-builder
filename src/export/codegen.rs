@@ -2658,6 +2658,9 @@ fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut], has_slots: bool) -
     if let Some(dir) = project.direction {
         let _ = writeln!(out, "        .direction({})", dir.rust_expr());
     }
+    if project.transparent_window {
+        out.push_str("        .transparent(true)\n");
+    }
     out.push_str("        .global_shortcut(Shortcut::key_only(Key::Escape), \"Back\", {\n");
     out.push_str("            let nav = state.nav.clone();\n");
     out.push_str("            move || {\n");
@@ -2964,13 +2967,15 @@ fn cargo_toml(project: &Project, crate_name: &str, ui_features: &[&str]) -> Stri
     );
 
     out.push('\n');
+    out.push_str("# Opt-in live inspection, flight-recorder tracing, and AI-agent automation\n");
     out.push_str(
-        "# Opt-in live inspection, screenshots, and AI-agent automation (`lumina-mcp` /\n",
+        "# (`lumina-mcp` / Builder Live Connect / in-app F10 Trace Scope). Omitted from\n",
     );
-    out.push_str("# Builder Live Connect). Run with `cargo run --features devtools`; omitted\n");
-    out.push_str("# from default and release builds.\n");
+    out.push_str("# default and release builds to keep release binaries lean.\n");
     out.push_str("[features]\n");
-    out.push_str("devtools = [\"lumina-ui/devtools\"]\n");
+    out.push_str("devtools = [\"lumina-ui/devtools\", \"lumina-ui/trace-capture\"]\n");
+    out.push_str("trace-capture = [\"lumina-ui/trace-capture\"]\n");
+    out.push_str("trace-viewer = [\"lumina-ui/trace-viewer\"]\n");
 
     out.push('\n');
     out.push_str(
@@ -3045,71 +3050,76 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
     } else {
         None
     };
-    let bg = custom_bg
-        .as_deref()
-        .unwrap_or(app_theme_bg_hex(&project.app_theme));
-    let dark_bg_rule: String = if project.is_adaptive() {
-        if project.app_theme == AppTheme::Custom
-            && let Some(ref ct) = project.custom_theme
-            && let Some(ref dark_src) = ct.dark_source
-            && let Some(hex) = custom_source_bg_hex(dark_src, ct.format)
-        {
-            format!(
-                "\n        @media (prefers-color-scheme: dark) {{ html, body {{ background: {hex}; }} }}"
-            )
-        } else if project.app_theme != AppTheme::Custom {
-            let dark_hex = app_theme_bg_hex(&project.effective_dark_app_theme());
-            format!(
-                "\n        @media (prefers-color-scheme: dark) {{ html, body {{ background: {dark_hex}; }} }}"
-            )
+    let (bg, dark_bg_rule, hc_bg_rules) = if project.transparent_window {
+        ("transparent", String::new(), String::new())
+    } else {
+        let bg = custom_bg
+            .as_deref()
+            .unwrap_or(app_theme_bg_hex(&project.app_theme));
+        let dark_bg_rule: String = if project.is_adaptive() {
+            if project.app_theme == AppTheme::Custom
+                && let Some(ref ct) = project.custom_theme
+                && let Some(ref dark_src) = ct.dark_source
+                && let Some(hex) = custom_source_bg_hex(dark_src, ct.format)
+            {
+                format!(
+                    "\n        @media (prefers-color-scheme: dark) {{ html, body {{ background: {hex}; }} }}"
+                )
+            } else if project.app_theme != AppTheme::Custom {
+                let dark_hex = app_theme_bg_hex(&project.effective_dark_app_theme());
+                format!(
+                    "\n        @media (prefers-color-scheme: dark) {{ html, body {{ background: {dark_hex}; }} }}"
+                )
+            } else {
+                String::new()
+            }
         } else {
             String::new()
-        }
-    } else {
-        String::new()
-    };
-    let hc_bg_rules: String = match project.high_contrast_mode {
-        HighContrastMode::Off => String::new(),
-        HighContrastMode::BuiltIn => {
-            if project.is_primary_builtin_high_contrast() {
-                String::new()
-            } else if project.is_adaptive() {
-                "\n        @media (prefers-contrast: more) { html, body { background: #ffffff; } }\
-                 \n        @media (prefers-contrast: more) and (prefers-color-scheme: dark) { html, body { background: #000000; } }"
-                    .to_string()
-            } else {
-                let hc_hex = match project.active_color_scheme() {
-                    lumina::ColorScheme::Dark => "#000000",
-                    lumina::ColorScheme::Light => "#ffffff",
-                };
-                format!(
-                    "\n        @media (prefers-contrast: more) {{ html, body {{ background: {hc_hex}; }} }}"
-                )
-            }
-        }
-        HighContrastMode::Custom => {
-            if let Some(ref hc) = project.high_contrast_theme {
-                let mut rules = String::new();
-                if let Some(hex) = custom_source_bg_hex(&hc.source, hc.format) {
-                    let _ = write!(
-                        rules,
-                        "\n        @media (prefers-contrast: more) {{ html, body {{ background: {hex}; }} }}"
-                    );
+        };
+        let hc_bg_rules: String = match project.high_contrast_mode {
+            HighContrastMode::Off => String::new(),
+            HighContrastMode::BuiltIn => {
+                if project.is_primary_builtin_high_contrast() {
+                    String::new()
+                } else if project.is_adaptive() {
+                    "\n        @media (prefers-contrast: more) { html, body { background: #ffffff; } }\
+                     \n        @media (prefers-contrast: more) and (prefers-color-scheme: dark) { html, body { background: #000000; } }"
+                        .to_string()
+                } else {
+                    let hc_hex = match project.active_color_scheme() {
+                        lumina::ColorScheme::Dark => "#000000",
+                        lumina::ColorScheme::Light => "#ffffff",
+                    };
+                    format!(
+                        "\n        @media (prefers-contrast: more) {{ html, body {{ background: {hc_hex}; }} }}"
+                    )
                 }
-                if project.is_adaptive()
-                    && let Some(ref dark_src) = hc.dark_source
-                    && let Some(hex) = custom_source_bg_hex(dark_src, hc.format)
-                {
-                    let _ = write!(
-                        rules,
-                        "\n        @media (prefers-contrast: more) and (prefers-color-scheme: dark) {{ html, body {{ background: {hex}; }} }}"
-                    );
-                }
-                rules
-            } else {
-                String::new()
             }
-        }
+            HighContrastMode::Custom => {
+                if let Some(ref hc) = project.high_contrast_theme {
+                    let mut rules = String::new();
+                    if let Some(hex) = custom_source_bg_hex(&hc.source, hc.format) {
+                        let _ = write!(
+                            rules,
+                            "\n        @media (prefers-contrast: more) {{ html, body {{ background: {hex}; }} }}"
+                        );
+                    }
+                    if project.is_adaptive()
+                        && let Some(ref dark_src) = hc.dark_source
+                        && let Some(hex) = custom_source_bg_hex(dark_src, hc.format)
+                    {
+                        let _ = write!(
+                            rules,
+                            "\n        @media (prefers-contrast: more) and (prefers-color-scheme: dark) {{ html, body {{ background: {hex}; }} }}"
+                        );
+                    }
+                    rules
+                } else {
+                    String::new()
+                }
+            }
+        };
+        (bg, dark_bg_rule, hc_bg_rules)
     };
     format!(
         "<!DOCTYPE html>\n\
@@ -3545,7 +3555,9 @@ mod tests {
         assert!(toml.contains(&format!(
             "lumina-ui = {{ version = \"{ver}\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\"] }}"
         )));
-        assert!(toml.contains("[features]\ndevtools = [\"lumina-ui/devtools\"]"));
+        assert!(toml.contains(
+            "[features]\ndevtools = [\"lumina-ui/devtools\", \"lumina-ui/trace-capture\"]\ntrace-capture = [\"lumina-ui/trace-capture\"]\ntrace-viewer = [\"lumina-ui/trace-viewer\"]"
+        ));
         assert!(toml.contains("opt-level = \"z\""));
     }
 

@@ -31,6 +31,7 @@ mod tests;
 mod viewport;
 mod widgets;
 
+pub(crate) use artboard::build_transparent_checkerboard;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) use render::measure_screen_bounds_headless;
 pub use render::render_screen_backdrop;

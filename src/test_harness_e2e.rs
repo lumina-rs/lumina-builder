@@ -977,3 +977,83 @@ fn design_lint_export_gate_handoff_to_lint_panel_and_canvas_jump() -> Result<(),
     );
     Ok(())
 }
+
+#[test]
+fn segmented_control_and_transparent_window_authoring_and_preview_flow() -> Result<(), TestError> {
+    let _config_dir = TestConfigDirGuard::new("lumina-builder-03-parity-config")?;
+    let recovery_dir = TempDirGuard::new("lumina-builder-03-parity-recovery")?;
+
+    let mut proj = Project::new("Parity Studio");
+    proj.appearance_mode = AppearanceMode::Single;
+    proj.screens[0].name = "Home".to_owned();
+
+    let (ws, app) =
+        crate::build_test_workspace_app(proj, 1440, 900, recovery_dir.path().to_path_buf());
+    let mut harness = TestHarness::from_app(app)?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+
+    // 1. Toggle Transparent Window in Screen Inspector and verify Canvas checkerboard mounts.
+    assert!(!ws.project.get_untracked().transparent_window);
+    assert!(harness.find(&by_key("transparent-checkerboard")).is_err());
+    harness.click(&by_key("inspector-transparent-window"))?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    assert!(
+        ws.project.get_untracked().transparent_window,
+        "Clicking Transparent window checkbox must enable Project::transparent_window"
+    );
+    assert!(
+        harness.find(&by_key("transparent-checkerboard")).is_ok(),
+        "Canvas artboard must mount transparency checkerboard when transparent_window is enabled"
+    );
+
+    // 2. Insert SegmentedControl via Palette search and verify it lays out on Canvas.
+    harness.click(&by_key("palette-search"))?;
+    harness.type_text("SegmentedControl")?;
+    harness.press_key(Key::Enter, Modifiers::none())?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+
+    let sc_id = ws.project.with(|p| {
+        assert_eq!(p.screens[0].root.children.len(), 1);
+        assert!(matches!(
+            p.screens[0].root.children[0].widget,
+            Widget::SegmentedControl { .. }
+        ));
+        p.screens[0].root.children[0].id.0.clone()
+    });
+    let canvas_key = format!("canvas-node-{sc_id}");
+    assert!(
+        harness.find(&by_key(&canvas_key)).is_ok(),
+        "Inserted SegmentedControl must lay out on the canvas"
+    );
+
+    // 3. Move focus off the palette search input, open Live Preview (Cmd+P),
+    //    and verify checkerboard + pointer click + keyboard ArrowRight stepping.
+    harness.click(&by_key(&canvas_key))?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    harness.press_key(Key::P, primary_modifiers())?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    assert!(ws.preview.active.get_untracked());
+    assert!(
+        harness.find(&by_key("preview-artboard")).is_ok(),
+        "Live Preview artboard must be visible"
+    );
+    let opt1_before = harness.find(&by_role_and_label(Role::RadioButton, "Option 1"))?;
+    assert_eq!(opt1_before.checked, Some(true));
+    harness.click(&by_role_and_label(Role::RadioButton, "Option 2"))?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    let opt2_after = harness.find(&by_role_and_label(Role::RadioButton, "Option 2"))?;
+    assert_eq!(
+        opt2_after.checked,
+        Some(true),
+        "Clicking the second segment in Live Preview must select Option 2"
+    );
+    harness.press_key(Key::Right, Modifiers::none())?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    let opt3_after = harness.find(&by_role_and_label(Role::RadioButton, "Option 3"))?;
+    assert_eq!(
+        opt3_after.checked,
+        Some(true),
+        "Pressing ArrowRight on focused SegmentedControl in Live Preview must advance to Option 3"
+    );
+    Ok(())
+}
