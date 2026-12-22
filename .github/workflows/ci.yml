@@ -10,6 +10,12 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
 
+# Back-to-back pushes cancel the run they superseded so stacked runs don't
+# waste runner time testing superseded commits.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     name: Check & Clippy
@@ -35,9 +41,6 @@ jobs:
       # own output: checking them compiles generated code against the real
       # lumina-ui, so an upstream API change cannot quietly break every
       # exported project while the builder itself still builds.
-      - name: cargo check
-        run: cargo check --all-targets
-
       - name: cargo clippy
         run: cargo lint
 
@@ -62,9 +65,6 @@ jobs:
       # drift behind a `cfg(target_arch = "wasm32")`. --all-targets reaches
       # the test and example targets too, which is what keeps a desktop-only
       # API from being tested unconditionally.
-      - name: cargo check (wasm32)
-        run: cargo check --target wasm32-unknown-unknown --all-targets
-
       - name: cargo clippy (wasm32)
         run: cargo lint-web
 
@@ -84,10 +84,15 @@ jobs:
 
       # lumina-builder sits at the top of the dependency stack (lumina +
       # lumina-ui + lumina-devtools + cargo-ship), so its restored test cache
-      # (~1.9 GiB compressed, ~9 GB unpacked) plus freshly linked test binaries
-      # exhausts a stock ubuntu-latest runner's ~14 GB free root disk.
+      # (~2 GiB compressed, ~9 GB unpacked) plus freshly linked test binaries
+      # exhausts a stock ubuntu-latest runner's ~14 GB free root disk. Removing
+      # dotnet + Android SDK in parallel frees ~13 GB in ~12s (skipping
+      # /opt/ghc and .ghcup whose tiny files made serial `rm -rf` take ~108s).
       - name: Free runner disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+        run: |
+          sudo rm -rf /usr/share/dotnet &
+          sudo rm -rf /usr/local/lib/android &
+          wait
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -112,5 +117,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - run: cargo deny check
