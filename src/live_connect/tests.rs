@@ -1217,3 +1217,102 @@ fn listen_dialog_layout_with_listening_and_error_banners_has_non_overlapping_reg
         }
     }
 }
+
+#[test]
+fn live_connect_trace_tab_loads_binary_capture_and_lays_out() {
+    ensure_test_theme();
+
+    use lumina_devtools::trace::{
+        CallsiteInfo, CallsiteKind, FieldEntry, FieldValue, FrameChunk, TraceCapture,
+        TraceCaptureMetadata, TraceLevel, TraceRecord, WireframeNode,
+    };
+
+    let capture = TraceCapture {
+        metadata: TraceCaptureMetadata::default(),
+        strings: vec![
+            "lumina.frame".into(),
+            "lumina::engine".into(),
+            "Damage region marked".into(),
+            "rect".into(),
+            "Root".into(),
+        ],
+        callsites: vec![
+            CallsiteInfo {
+                id: 0,
+                name: 0,
+                target: 1,
+                level: TraceLevel::Trace,
+                kind: CallsiteKind::Span,
+                file: None,
+                line: None,
+            },
+            CallsiteInfo {
+                id: 1,
+                name: 2,
+                target: 1,
+                level: TraceLevel::Trace,
+                kind: CallsiteKind::Event,
+                file: None,
+                line: None,
+            },
+        ],
+        frames: vec![FrameChunk {
+            frame_number: 1,
+            start_us: 0,
+            end_us: 4_200,
+            viewport: (1280, 720),
+            dropped_before: 0,
+            records: vec![
+                TraceRecord::SpanOpen {
+                    wire_id: 1,
+                    parent_id: None,
+                    callsite_id: 0,
+                    ts_us: 0,
+                    fields: Vec::new(),
+                },
+                TraceRecord::Event {
+                    span_id: Some(1),
+                    callsite_id: 1,
+                    ts_us: 1_000,
+                    message: Some(2),
+                    fields: vec![FieldEntry {
+                        name: 3,
+                        value: FieldValue::Rect([20.0, 30.0, 200.0, 50.0]),
+                    }],
+                },
+                TraceRecord::SpanClose {
+                    wire_id: 1,
+                    duration_us: 4_200,
+                },
+            ],
+            wireframe: Some(vec![WireframeNode {
+                view_id: 1,
+                parent_id: None,
+                key: None,
+                role: 4,
+                bounds: [0.0, 0.0, 1280.0, 720.0],
+            }]),
+        }],
+    };
+
+    let bytes = capture.encode_bytes();
+    let state = LiveConnectState::new();
+    assert_eq!(state.active_tab.get_untracked(), LiveConnectTab::Inspect);
+
+    state.load_trace_bytes(&bytes, Some("test.lumina-trace".into()));
+    assert_eq!(state.active_tab.get_untracked(), LiveConnectTab::Trace);
+    assert!(state.trace_panel.borrow().has_session());
+
+    let host = View::new()
+        .style(Style::new().width(1280.0).height(800.0).column())
+        .child(state.build_workspace_view());
+    let mut tree = ViewTree::new(host).expect("live connect trace workspace tree");
+    tree.compute_layout(1280.0, 800.0)
+        .expect("live connect trace workspace layout");
+    let ws = &tree.root().child_views()[0];
+    let bounds = tree.get_bounds(ws.id()).expect("workspace bounds");
+    assert!(
+        bounds.width >= 1200.0 && bounds.height >= 760.0,
+        "expected Live Connect Trace workspace to fill host pane, got {bounds:?}"
+    );
+}

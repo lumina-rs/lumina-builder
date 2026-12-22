@@ -15,17 +15,18 @@ use lumina::{
 };
 use lumina_devtools::WidgetSnapshot;
 use lumina_ui::icons::WidgetIcons;
-use lumina_ui::layout::{divider, hstack, label, spacer};
+use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant, ControlSize, ScrollAxis, TreeNode, panel, scroll_view, split_view,
+    self, ButtonVariant, ControlSize, ScrollAxis, TreeNode, button, panel, scroll_view, split_view,
     text_input, tree_view, with_control_size,
 };
 use lumina_ui::{Radius, component};
 
 use super::inspector::build_live_inspector_pane;
 use super::{
-    ConnectionStatus, LiveConnectState, count_nodes, find_node_by_id, hash_path, node_short_name,
+    ConnectionStatus, LiveConnectState, LiveConnectTab, count_nodes, find_node_by_id, hash_path,
+    node_short_name,
 };
 
 /// Upper cap on individual wireframe boxes rendered simultaneously so extreme
@@ -37,45 +38,124 @@ const MAX_WIREFRAME_BOXES: usize = 500;
 const WIREFRAME_PADDING: f32 = 24.0;
 
 impl LiveConnectState {
-    /// Builds the 3-pane Live Connect workspace body.
+    /// Builds the Live Connect workspace body (`Inspect` 3-pane view or `Trace Scope` tab).
     pub fn build_workspace_view(&self) -> View {
-        with_control_size(ControlSize::Small, || self.build_workspace_view_inner())
+        let state = self.clone();
+        component("live_connect_root", move || {
+            with_control_size(ControlSize::Small, || state.build_workspace_view_inner())
+        })
+        .fill_pane()
     }
 
     fn build_workspace_view_inner(&self) -> View {
-        let left_pane = component(
-            "live_tree_pane",
-            clone!([self => state], move || build_live_tree_pane(&state)),
+        let active_tab = self.active_tab.get();
+        let connected = matches!(self.status.get(), ConnectionStatus::Connected { .. });
+        let recording = self.trace_recording.get();
+        let theme = ThemeContext::current_theme();
+        let tc = theme.colors();
+
+        let mut bar_items = vec![
+            button("Inspect")
+                .variant(ButtonVariant::Ghost)
+                .active(active_tab == LiveConnectTab::Inspect)
+                .on_click(clone!([self => s], move || {
+                    s.active_tab.set(LiveConnectTab::Inspect);
+                }))
+                .build(),
+            button("Trace Scope")
+                .variant(ButtonVariant::Ghost)
+                .active(active_tab == LiveConnectTab::Trace)
+                .on_click(clone!([self => s], move || {
+                    s.active_tab.set(LiveConnectTab::Trace);
+                }))
+                .build(),
+            spacer().into(),
+        ];
+
+        if connected {
+            if recording {
+                bar_items.push(
+                    button("Stop & Pull Trace")
+                        .variant(ButtonVariant::Primary)
+                        .on_click(clone!([self => s], move || s.stop_trace_capture()))
+                        .build(),
+                );
+            } else {
+                bar_items.push(
+                    button("Record Trace")
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(clone!([self => s], move || s.start_trace_capture()))
+                        .build(),
+                );
+                bar_items.push(
+                    button("Dump Ring")
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(clone!([self => s], move || s.dump_trace_ring()))
+                        .build(),
+                );
+            }
+        }
+
+        bar_items.push(
+            button("Open .lumina-trace…")
+                .variant(ButtonVariant::Ghost)
+                .on_click(clone!([self => s], move || s.open_trace_file_dialog()))
+                .build(),
         );
 
-        let center_pane = component(
-            "live_wireframe_pane",
-            clone!([self => state], move || build_live_wireframe_pane(&state)),
-        );
+        let top_bar = hstack(bar_items).gap(Space::Xs).build().with_style(|s| {
+            s.padding_vh(Space::Xs, Space::Sm)
+                .background(tc.surface_elevated)
+                .flex_shrink(0.0)
+        });
 
-        let right_pane = component(
-            "live_inspector_pane",
-            clone!([self => state], move || build_live_inspector_pane(&state)),
-        );
+        let body = match active_tab {
+            LiveConnectTab::Trace => self
+                .trace_panel
+                .borrow()
+                .build_embedded_view()
+                .with_style(|s| s.flex_grow(1.0).min_width(0.0).min_height(0.0)),
+            LiveConnectTab::Inspect => {
+                let left_pane = component(
+                    "live_tree_pane",
+                    clone!([self => state], move || build_live_tree_pane(&state)),
+                );
 
-        let center_and_right = split_view(center_pane, right_pane)
-            .second_size(&self.right_width)
-            .min_first(320.0)
-            .min_second(240.0)
-            .max_second(480.0)
-            .build()
-            .with_style(|s| {
-                s.flex_grow(1.0)
-                    .min_width(0.0)
-                    .min_height(0.0)
-                    .height_percent(100.0)
-            });
+                let center_pane = component(
+                    "live_wireframe_pane",
+                    clone!([self => state], move || build_live_wireframe_pane(&state)),
+                );
 
-        split_view(left_pane, center_and_right)
-            .first_size(&self.left_width)
-            .min_first(220.0)
-            .max_first(460.0)
-            .min_second(520.0)
+                let right_pane = component(
+                    "live_inspector_pane",
+                    clone!([self => state], move || build_live_inspector_pane(&state)),
+                );
+
+                let center_and_right = split_view(center_pane, right_pane)
+                    .second_size(&self.right_width)
+                    .min_first(320.0)
+                    .min_second(240.0)
+                    .max_second(480.0)
+                    .build()
+                    .with_style(|s| {
+                        s.flex_grow(1.0)
+                            .min_width(0.0)
+                            .min_height(0.0)
+                            .height_percent(100.0)
+                    });
+
+                split_view(left_pane, center_and_right)
+                    .first_size(&self.left_width)
+                    .min_first(220.0)
+                    .max_first(460.0)
+                    .min_second(520.0)
+                    .build()
+                    .with_style(|s| s.flex_grow(1.0).min_width(0.0).min_height(0.0))
+            }
+        };
+
+        vstack([top_bar, divider().build(), body])
+            .gap(Space::Px(0.0))
             .build()
             .fill_pane()
     }

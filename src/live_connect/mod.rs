@@ -25,11 +25,13 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use lumina::{Signal, clone};
+use base64::Engine as _;
+use lumina::{FileDialog, FileDialogConfig, FileFilter, Signal, clone};
 use lumina_devtools::{
     InspectorCommand, LiveProperty, LivePropertyField, LiveStyleSnapshot, ProtocolMessage,
     WidgetSnapshot,
 };
+use lumina_ui::tools::{TraceScopeCallbacks, TraceScopePanel};
 use lumina_ui::widgets::{TextFieldState, ToastHost};
 use lumina_ui::{MainThreadSender, ScrollController, StateStore};
 use tungstenite::{Error as WsError, Message};
@@ -49,6 +51,16 @@ pub const DEFAULT_ADDRESS: &str = "localhost:9229";
 
 /// Default local bind address pre-filled in Listen (browser) mode.
 pub const DEFAULT_LISTEN_ADDRESS: &str = "127.0.0.1:9229";
+
+/// Active workspace tab inside Live Connect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LiveConnectTab {
+    /// 3-pane live widget tree, layout wireframe, and style inspector.
+    #[default]
+    Inspect,
+    /// 5-lens binary flight-recorder Trace Scope (remote pull or offline `.lumina-trace`).
+    Trace,
+}
 
 /// Connection direction selected in the Live Connect dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -154,6 +166,19 @@ enum LiveEvent {
         session: u64,
         id: u64,
     },
+    TraceCaptureStarted {
+        session: u64,
+    },
+    TraceDump {
+        session: u64,
+        trace_base64: String,
+        frames: u64,
+        dropped_records: u64,
+    },
+    TraceDumpFailed {
+        session: u64,
+        reason: String,
+    },
     Disconnected {
         session: u64,
     },
@@ -244,6 +269,12 @@ pub struct LiveConnectState {
     pub left_width: Signal<f32>,
     /// Width of the right Live Inspector split pane.
     pub right_width: Signal<f32>,
+    /// Active tab inside Live Connect (`Inspect` vs `Trace`).
+    pub active_tab: Signal<LiveConnectTab>,
+    /// Whether the connected app's remote trace flight recorder is actively recording.
+    pub trace_recording: Signal<bool>,
+    /// Embedded reusable 5-lens Trace Scope panel from `lumina-ui`.
+    pub(crate) trace_panel: Rc<RefCell<TraceScopePanel>>,
     /// Per-selected-node UI editor state cache (inputs, popovers, disclosures).
     editor_cache: StateStore,
     /// Toast host used for clipboard feedback ("Copy Rust").
@@ -277,6 +308,9 @@ impl LiveConnectState {
             inspector_scroll: ScrollController::new(0.0, 0.0).key_prefix("live-inspector"),
             left_width: Signal::new(280.0),
             right_width: Signal::new(320.0),
+            active_tab: Signal::new(LiveConnectTab::Inspect),
+            trace_recording: Signal::new(false),
+            trace_panel: Rc::new(RefCell::new(TraceScopePanel::new())),
             editor_cache: StateStore::new(),
             toasts: ToastHost::new(),
             events: Arc::new(Mutex::new(EventQueue::default())),
@@ -722,6 +756,103 @@ impl LiveConnectState {
         }
     }
 
+    /// Starts a fresh binary flight-recorder trace capture on the connected app.
+    pub fn start_trace_capture(&self) {
+        self.send_command(InspectorCommand::StartTraceCapture);
+    }
+
+    /// Stops remote trace recording and pulls the frozen `.lumina-trace` dump.
+    pub fn stop_trace_capture(&self) {
+        self.send_command(InspectorCommand::StopTraceCapture);
+    }
+
+    /// Pulls a snapshot of the connected app's current flight-recorder ring buffer
+    /// without clearing or disarming it.
+    pub fn dump_trace_ring(&self) {
+        self.send_command(InspectorCommand::DumpTraceRing);
+    }
+
+    /// Opens a native file dialog to load an offline `.lumina-trace` capture.
+    pub fn open_trace_file_dialog(&self) {
+        let cfg = FileDialogConfig::new()
+            .title("Open Lumina Trace Capture")
+            .filter(FileFilter::new("Lumina Trace", &["lumina-trace"]));
+        if let Some(path) = FileDialog::open_file(cfg) {
+            self.load_trace_file(&path);
+        }
+    }
+
+    /// Loads an offline `.lumina-trace` capture from `path` into the Trace Scope tab.
+    pub fn load_trace_file(&self, path: &std::path::Path) {
+        match std::fs::read(path) {
+            Ok(bytes) => self.load_trace_bytes(&bytes, Some(path.display().to_string())),
+            Err(err) => {
+                self.toasts
+                    .error(format!("Failed to read {}: {err}", path.display()));
+            }
+        }
+    }
+
+    /// Decodes `.lumina-trace` bytes into the embedded `TraceScopePanel` and switches
+    /// Live Connect to the `Trace` tab.
+    pub fn load_trace_bytes(&self, bytes: &[u8], source_label: Option<String>) {
+        self.configure_trace_panel_callbacks();
+        match self.trace_panel.borrow_mut().load_bytes(bytes) {
+            Ok(()) => {
+                self.active_tab.set(LiveConnectTab::Trace);
+                self.view_active.set(true);
+                let msg = match source_label {
+                    Some(src) => format!("Loaded trace: {src}"),
+                    None => format!("Loaded remote trace ({} bytes)", bytes.len()),
+                };
+                self.toasts.success(msg);
+            }
+            Err(err) => {
+                self.toasts.error(format!("Invalid .lumina-trace: {err}"));
+            }
+        }
+    }
+
+    fn configure_trace_panel_callbacks(&self) {
+        let state = self.clone();
+        self.trace_panel
+            .borrow()
+            .set_callbacks(TraceScopeCallbacks {
+                on_save_trace: Some(Rc::new(|bytes| {
+                    let cfg = FileDialogConfig::new()
+                        .title("Save Lumina Trace Capture")
+                        .default_name("capture.lumina-trace")
+                        .filter(FileFilter::new("Lumina Trace", &["lumina-trace"]));
+                    match FileDialog::save_file(cfg) {
+                        Some(path) => {
+                            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+                            Ok(format!("Saved {}", path.display()))
+                        }
+                        None => Ok(String::from("Save cancelled")),
+                    }
+                })),
+                on_export_json: Some(Rc::new(|json| {
+                    let cfg = FileDialogConfig::new()
+                        .title("Export Perfetto / Chrome Trace JSON")
+                        .default_name("lumina-trace.json")
+                        .filter(FileFilter::new("JSON Trace", &["json"]));
+                    match FileDialog::save_file(cfg) {
+                        Some(path) => {
+                            std::fs::write(&path, json.as_bytes()).map_err(|e| e.to_string())?;
+                            Ok(format!("Exported {}", path.display()))
+                        }
+                        None => Ok(String::from("Export cancelled")),
+                    }
+                })),
+                on_select_view: Some(Rc::new(move |view_id| {
+                    if state.is_connected() {
+                        state.select_node(Some(view_id));
+                        state.active_tab.set(LiveConnectTab::Inspect);
+                    }
+                })),
+            });
+    }
+
     /// Drains queued events and the latest coalesced snapshot from the worker
     /// thread into reactive signals.
     pub fn poll_events(&self) {
@@ -774,6 +905,36 @@ impl LiveConnectState {
                         self.node_style.set(None);
                         self.node_style_unavailable.set(Some(id));
                     }
+                }
+                LiveEvent::TraceCaptureStarted { session } if session == active_session => {
+                    self.trace_recording.set(true);
+                    self.toasts.info("Trace flight recorder armed");
+                }
+                LiveEvent::TraceDump {
+                    session,
+                    trace_base64,
+                    frames,
+                    dropped_records,
+                } if session == active_session => {
+                    self.trace_recording.set(false);
+                    match base64::engine::general_purpose::STANDARD.decode(&trace_base64) {
+                        Ok(bytes) => {
+                            let note = if dropped_records > 0 {
+                                format!("{frames} frames ({dropped_records} dropped)")
+                            } else {
+                                format!("{frames} frames")
+                            };
+                            self.load_trace_bytes(&bytes, Some(note));
+                        }
+                        Err(err) => {
+                            self.toasts
+                                .error(format!("Failed to decode remote trace base64: {err}"));
+                        }
+                    }
+                }
+                LiveEvent::TraceDumpFailed { session, reason } if session == active_session => {
+                    self.trace_recording.set(false);
+                    self.toasts.error(format!("Trace dump failed: {reason}"));
                 }
                 LiveEvent::Disconnected { session } if session == active_session => {
                     self.clear_runtime_handles();
@@ -1334,6 +1495,36 @@ fn drive_ws_session(
                                     events,
                                     main_sender,
                                     LiveEvent::NodeStyleNotFound { session, id },
+                                );
+                            }
+                            ProtocolMessage::TraceCaptureStarted => {
+                                push_event(
+                                    events,
+                                    main_sender,
+                                    LiveEvent::TraceCaptureStarted { session },
+                                );
+                            }
+                            ProtocolMessage::TraceDump {
+                                trace_base64,
+                                frames,
+                                dropped_records,
+                            } => {
+                                push_event(
+                                    events,
+                                    main_sender,
+                                    LiveEvent::TraceDump {
+                                        session,
+                                        trace_base64,
+                                        frames,
+                                        dropped_records,
+                                    },
+                                );
+                            }
+                            ProtocolMessage::TraceDumpFailed { reason } => {
+                                push_event(
+                                    events,
+                                    main_sender,
+                                    LiveEvent::TraceDumpFailed { session, reason },
                                 );
                             }
                             _ => {}
