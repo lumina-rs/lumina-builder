@@ -2863,19 +2863,19 @@ fn evaluate_reaction_and_shortcut_lints(project: &Project, issues: &mut Vec<Lint
 // =============================================================================
 
 fn composite_over(fg: Color, bg: Color) -> Color {
-    let a = fg.a.clamp(0.0, 1.0);
+    let a = fg.alpha().clamp(0.0, 1.0);
     if a >= 0.999 {
         return fg;
     }
     let inv = 1.0 - a;
-    let out_a = a + bg.a * inv;
+    let out_a = a + bg.alpha() * inv;
     if out_a <= 1e-6 {
         return Color::TRANSPARENT;
     }
     Color::linear(
-        (fg.r * a + bg.r * bg.a * inv) / out_a,
-        (fg.g * a + bg.g * bg.a * inv) / out_a,
-        (fg.b * a + bg.b * bg.a * inv) / out_a,
+        (fg.linear_r() * a + bg.linear_r() * bg.alpha() * inv) / out_a,
+        (fg.linear_g() * a + bg.linear_g() * bg.alpha() * inv) / out_a,
+        (fg.linear_b() * a + bg.linear_b() * bg.alpha() * inv) / out_a,
         out_a,
     )
 }
@@ -2933,7 +2933,7 @@ fn resolve_node_surface_bg(
         .as_ref()
         .and_then(|cv| lint_resolve_color(cv, cfg))
     {
-        return composite_over(bg.with_alpha(bg.a * box_opacity), parent_bg);
+        return composite_over(bg.with_alpha(bg.alpha() * box_opacity), parent_bg);
     }
     if let Some(mat_ref) = &node.style.material {
         let scheme = if cfg.colors.background.luminance() < 0.5 {
@@ -2943,7 +2943,7 @@ fn resolve_node_surface_bg(
         };
         if let Some(mcfg) = mat_ref.resolve_config(&project.materials, scheme)
             && let Some(backdrop) = mcfg.backdrop
-            && backdrop.tint.a > 0.01
+            && backdrop.tint.alpha() > 0.01
         {
             return composite_over(backdrop.tint, parent_bg);
         }
@@ -3049,7 +3049,7 @@ fn resolve_widget_text_pair(
 
     // `NodeStyle.opacity` lowers to `lumina::Style::subtree_opacity`, which
     // fades the entire element including text glyphs and descendants.
-    let fg = raw_fg.with_alpha(raw_fg.a * effective_opacity);
+    let fg = raw_fg.with_alpha(raw_fg.alpha() * effective_opacity);
     let (font_size, is_bold) = resolve_font_metrics(node, cfg);
     // WCAG 2.1 Large Text: >= 18pt (~24px) regular or >= 14pt (~18.66px) bold.
     let is_large = font_size >= 24.0 || (is_bold && font_size >= 18.66);
@@ -3373,7 +3373,7 @@ fn node_outer_shadow_visible_reach(
             if let Some(mcfg) = mat_ref.resolve_config(&project.materials, scheme) {
                 for s in &mcfg.shadows {
                     if !s.inset {
-                        include(s.blur, s.spread, s.offset, s.color.a);
+                        include(s.blur, s.spread, s.offset, s.color.alpha());
                     }
                 }
             }
@@ -3394,7 +3394,7 @@ fn node_outer_shadow_visible_reach(
                 crate::description::ShadowToken::Lg => cfg.shadows.lg,
                 crate::description::ShadowToken::Xl => cfg.shadows.xl,
             };
-            include(p.softness, 0.0, p.offset, p.color.a);
+            include(p.softness, 0.0, p.offset, p.color.alpha());
         }
         return reach;
     }
@@ -3406,7 +3406,7 @@ fn node_outer_shadow_visible_reach(
                 lumina_ui::theme::ElevationStyle::Shadow
             ) && cfg.panel.shadow > 0.0
             {
-                let alpha = cfg.panel.shadow_color.map_or(0.1, |c| c.a);
+                let alpha = cfg.panel.shadow_color.map_or(0.1, |c| c.alpha());
                 include(cfg.panel.shadow, 0.0, [0.0, cfg.panel.shadow / 4.0], alpha);
             }
         }

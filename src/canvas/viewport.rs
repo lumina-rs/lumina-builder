@@ -189,7 +189,9 @@ impl CanvasState {
         let zoom_sig = self.zoom.clone();
 
         // Linear luminance of the pasteboard determines subtle light vs. dark hairlines.
-        let luma = 0.2126 * pasteboard.r + 0.7152 * pasteboard.g + 0.0722 * pasteboard.b;
+        let luma = 0.2126 * pasteboard.linear_r()
+            + 0.7152 * pasteboard.linear_g()
+            + 0.0722 * pasteboard.linear_b();
         let line_color = if luma > 0.25 {
             Color::BLACK.with_alpha(0.065)
         } else {

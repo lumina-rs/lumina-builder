@@ -1141,7 +1141,9 @@ impl FlowViewState {
         } else {
             tc.surface
         };
-        let primary_lum = 0.2126 * tc.primary.r + 0.7152 * tc.primary.g + 0.0722 * tc.primary.b;
+        let primary_lum = 0.2126 * tc.primary.linear_r()
+            + 0.7152 * tc.primary.linear_g()
+            + 0.0722 * tc.primary.linear_b();
         let selected_fg = if primary_lum > 0.42 {
             Color::srgb(0.08, 0.08, 0.09)
         } else {

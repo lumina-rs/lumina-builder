@@ -1005,7 +1005,7 @@ pub(crate) fn apply_node_style(
             s = s.corner_radius(Radius::Px(r));
         }
         if let Some(preset) = shadow {
-            if preset.softness > 0.0 || preset.color.a > 0.0 {
+            if preset.softness > 0.0 || preset.color.alpha() > 0.0 {
                 s = s.shadow(preset.softness, preset.color, preset.offset);
             } else {
                 s.clear_box_shadows();

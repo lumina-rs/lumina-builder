@@ -5539,7 +5539,7 @@ mod tests {
                 .get_style(tree.find_view_by_key("preview-ov-card-1").expect("card 1"))
                 .expect("card 1 style");
             assert!(
-                card_style.background.a == 0.0 && card_style.inline_material.is_none(),
+                card_style.background.alpha() == 0.0 && card_style.inline_material.is_none(),
                 "{app_theme:?}: Panel-rooted modal wrapper must not double-wrap with a second surface"
             );
             assert!(
@@ -5592,7 +5592,7 @@ mod tests {
                 .get_style(tree.find_view_by_key("preview-ov-card-4").expect("card 4"))
                 .expect("card 4 style");
             assert!(
-                drawer_style.background.a == 0.0 && drawer_style.inline_material.is_none(),
+                drawer_style.background.alpha() == 0.0 && drawer_style.inline_material.is_none(),
                 "{app_theme:?}: full-height Panel drawer wrapper must not stack glass-on-glass"
             );
             assert!(

@@ -911,18 +911,30 @@ pub fn fmt_f32(v: f32) -> String {
 /// `Color::WHITE`, `Color::BLACK`, `Color::srgba(...)` when in SDR gamut, or
 /// `Color::linear(...)` when HDR).
 pub fn fmt_color(color: Color) -> String {
-    if color.a == 0.0 && color.r == 0.0 && color.g == 0.0 && color.b == 0.0 {
+    if color.alpha() == 0.0
+        && color.linear_r() == 0.0
+        && color.linear_g() == 0.0
+        && color.linear_b() == 0.0
+    {
         return "Color::TRANSPARENT".to_string();
     }
-    if color.r == 1.0 && color.g == 1.0 && color.b == 1.0 && color.a == 1.0 {
+    if color.linear_r() == 1.0
+        && color.linear_g() == 1.0
+        && color.linear_b() == 1.0
+        && color.alpha() == 1.0
+    {
         return "Color::WHITE".to_string();
     }
-    if color.r == 0.0 && color.g == 0.0 && color.b == 0.0 && color.a == 1.0 {
+    if color.linear_r() == 0.0
+        && color.linear_g() == 0.0
+        && color.linear_b() == 0.0
+        && color.alpha() == 1.0
+    {
         return "Color::BLACK".to_string();
     }
-    let is_sdr = (0.0..=1.0).contains(&color.r)
-        && (0.0..=1.0).contains(&color.g)
-        && (0.0..=1.0).contains(&color.b);
+    let is_sdr = (0.0..=1.0).contains(&color.linear_r())
+        && (0.0..=1.0).contains(&color.linear_g())
+        && (0.0..=1.0).contains(&color.linear_b());
     if is_sdr {
         let [sr, sg, sb, sa] = color.to_srgba();
         if (sr - 1.0).abs() < 0.001 && (sg - 1.0).abs() < 0.001 && (sb - 1.0).abs() < 0.001 {
@@ -950,10 +962,10 @@ pub fn fmt_color(color: Color) -> String {
     } else {
         format!(
             "Color::linear({}, {}, {}, {})",
-            fmt_f32(color.r),
-            fmt_f32(color.g),
-            fmt_f32(color.b),
-            fmt_f32(color.a)
+            fmt_f32(color.linear_r()),
+            fmt_f32(color.linear_g()),
+            fmt_f32(color.linear_b()),
+            fmt_f32(color.alpha())
         )
     }
 }

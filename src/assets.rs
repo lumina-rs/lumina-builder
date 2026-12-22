@@ -104,10 +104,10 @@ pub fn to_lumina_fit(fit: Option<ImageFit>) -> LuminaImageFit {
 /// Full-alpha white (`#FFFFFF`) and zero-alpha colors both yield the identity
 /// matrix so untouched images remain unchanged.
 pub fn tint_color_matrix(color: Color) -> ColorMatrix {
-    let a = color.a.clamp(0.0, 1.0);
-    let r = 1.0 - a + color.r * a;
-    let g = 1.0 - a + color.g * a;
-    let b = 1.0 - a + color.b * a;
+    let a = color.alpha().clamp(0.0, 1.0);
+    let r = 1.0 - a + color.linear_r() * a;
+    let g = 1.0 - a + color.linear_g() * a;
+    let b = 1.0 - a + color.linear_b() * a;
     ColorMatrix {
         matrix: [
             [r, 0.0, 0.0, 0.0],

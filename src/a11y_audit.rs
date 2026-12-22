@@ -124,10 +124,16 @@ impl ColorVisionMode {
             return color;
         }
         let m = self.linear_rgb_matrix();
-        let r = (m[0][0] * color.r + m[0][1] * color.g + m[0][2] * color.b).clamp(0.0, 1.0);
-        let g = (m[1][0] * color.r + m[1][1] * color.g + m[1][2] * color.b).clamp(0.0, 1.0);
-        let b = (m[2][0] * color.r + m[2][1] * color.g + m[2][2] * color.b).clamp(0.0, 1.0);
-        Color::linear(r, g, b, color.a)
+        let r =
+            (m[0][0] * color.linear_r() + m[0][1] * color.linear_g() + m[0][2] * color.linear_b())
+                .clamp(0.0, 1.0);
+        let g =
+            (m[1][0] * color.linear_r() + m[1][1] * color.linear_g() + m[1][2] * color.linear_b())
+                .clamp(0.0, 1.0);
+        let b =
+            (m[2][0] * color.linear_r() + m[2][1] * color.linear_g() + m[2][2] * color.linear_b())
+                .clamp(0.0, 1.0);
+        Color::linear(r, g, b, color.alpha())
     }
 
     /// Computes the WCAG relative-luminance contrast ratio of `(fg, bg)` after
@@ -135,24 +141,24 @@ impl ColorVisionMode {
     /// over `bg` before simulation, just as pixels appear on screen).
     pub fn simulated_contrast_ratio(self, fg: Color, bg: Color) -> f32 {
         let bg_opaque = Color::linear(
-            bg.r.clamp(0.0, 1.0),
-            bg.g.clamp(0.0, 1.0),
-            bg.b.clamp(0.0, 1.0),
+            bg.linear_r().clamp(0.0, 1.0),
+            bg.linear_g().clamp(0.0, 1.0),
+            bg.linear_b().clamp(0.0, 1.0),
             1.0,
         );
-        let eff_fg = if fg.a < 0.9999 {
-            let a = fg.a.clamp(0.0, 1.0);
+        let eff_fg = if fg.alpha() < 0.9999 {
+            let a = fg.alpha().clamp(0.0, 1.0);
             Color::linear(
-                (fg.r * a + bg_opaque.r * (1.0 - a)).clamp(0.0, 1.0),
-                (fg.g * a + bg_opaque.g * (1.0 - a)).clamp(0.0, 1.0),
-                (fg.b * a + bg_opaque.b * (1.0 - a)).clamp(0.0, 1.0),
+                (fg.linear_r() * a + bg_opaque.linear_r() * (1.0 - a)).clamp(0.0, 1.0),
+                (fg.linear_g() * a + bg_opaque.linear_g() * (1.0 - a)).clamp(0.0, 1.0),
+                (fg.linear_b() * a + bg_opaque.linear_b() * (1.0 - a)).clamp(0.0, 1.0),
                 1.0,
             )
         } else {
             Color::linear(
-                fg.r.clamp(0.0, 1.0),
-                fg.g.clamp(0.0, 1.0),
-                fg.b.clamp(0.0, 1.0),
+                fg.linear_r().clamp(0.0, 1.0),
+                fg.linear_g().clamp(0.0, 1.0),
+                fg.linear_b().clamp(0.0, 1.0),
                 1.0,
             )
         };
@@ -2361,11 +2367,15 @@ mod tests {
             let sw = mode.simulate_color(white);
             let sb = mode.simulate_color(black);
             assert!(
-                (sw.r - 1.0).abs() < 0.01 && (sw.g - 1.0).abs() < 0.01 && (sw.b - 1.0).abs() < 0.01,
+                (sw.linear_r() - 1.0).abs() < 0.01
+                    && (sw.linear_g() - 1.0).abs() < 0.01
+                    && (sw.linear_b() - 1.0).abs() < 0.01,
                 "{mode:?} should map white -> white, got {sw:?}"
             );
             assert!(
-                sb.r.abs() < 0.01 && sb.g.abs() < 0.01 && sb.b.abs() < 0.01,
+                sb.linear_r().abs() < 0.01
+                    && sb.linear_g().abs() < 0.01
+                    && sb.linear_b().abs() < 0.01,
                 "{mode:?} should map black -> black, got {sb:?}"
             );
             assert!(
@@ -2383,8 +2393,10 @@ mod tests {
         let sim_red = ColorVisionMode::Deuteranopia.simulate_color(red);
         let sim_green = ColorVisionMode::Deuteranopia.simulate_color(green);
         // Under deuteranopia, the red-green channel difference shrinks dramatically.
-        let orig_rg_diff = (red.r - red.g).abs() + (green.r - green.g).abs();
-        let sim_rg_diff = (sim_red.r - sim_red.g).abs() + (sim_green.r - sim_green.g).abs();
+        let orig_rg_diff =
+            (red.linear_r() - red.linear_g()).abs() + (green.linear_r() - green.linear_g()).abs();
+        let sim_rg_diff = (sim_red.linear_r() - sim_red.linear_g()).abs()
+            + (sim_green.linear_r() - sim_green.linear_g()).abs();
         assert!(
             sim_rg_diff < orig_rg_diff * 0.4,
             "Expected deuteranopia to reduce R-G separation: orig={orig_rg_diff:.3}, sim={sim_rg_diff:.3}"

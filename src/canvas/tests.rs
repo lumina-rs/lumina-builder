@@ -636,7 +636,7 @@ fn all_app_themes_resolve_and_match_color_scheme() {
     for theme in AppTheme::ALL {
         let resolved = resolve_app_theme(theme);
         let bg = resolved.colors().background;
-        let lum = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b;
+        let lum = 0.2126 * bg.linear_r() + 0.7152 * bg.linear_g() + 0.0722 * bg.linear_b();
         match theme.color_scheme() {
             lumina::ColorScheme::Dark => {
                 assert!(
@@ -680,9 +680,9 @@ fn custom_project_theme_and_studio_roundtrip_resolve_cleanly() {
     let resolved = resolve_project_theme(&project);
     assert_eq!(project.active_color_scheme(), lumina::ColorScheme::Dark);
     let bg = resolved.colors().background;
-    assert!((bg.r - studio.colors().background.r).abs() < 0.01);
-    assert!((bg.g - studio.colors().background.g).abs() < 0.01);
-    assert!((bg.b - studio.colors().background.b).abs() < 0.01);
+    assert!((bg.linear_r() - studio.colors().background.linear_r()).abs() < 0.01);
+    assert!((bg.linear_g() - studio.colors().background.linear_g()).abs() < 0.01);
+    assert!((bg.linear_b() - studio.colors().background.linear_b()).abs() < 0.01);
 }
 
 #[test]
@@ -694,7 +694,7 @@ fn resolve_project_theme_for_pole_respects_appearance_mode() {
     assert!(project.is_adaptive());
     let light = resolve_project_theme_for_pole(&project, false);
     let dark = resolve_project_theme_for_pole(&project, true);
-    let lum = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    let lum = |c: Color| 0.2126 * c.linear_r() + 0.7152 * c.linear_g() + 0.0722 * c.linear_b();
     assert!(lum(light.colors().background) > 0.25);
     assert!(lum(dark.colors().background) < 0.25);
     assert_eq!(
@@ -2085,7 +2085,7 @@ fn overlay_artboard_glass_themes_blur_without_glass_on_glass() {
         let chrome_id = tree.find_view_by_key("overlay-chrome").expect("chrome");
         let chrome_style = tree.get_style(chrome_id).expect("chrome style");
         assert!(
-            chrome_style.background.a == 0.0 && chrome_style.inline_material.is_none(),
+            chrome_style.background.alpha() == 0.0 && chrome_style.inline_material.is_none(),
             "{app_theme:?}: Panel-rooted modal chrome must not stack a second glass surface"
         );
         let mut has_panel_blur = false;
@@ -3515,7 +3515,7 @@ fn default_pasteboard_darkens_in_linear_space_without_crushing_dark_themes() {
     let light_bg = FrostedTheme::new().colors().background;
     let light_pb = resolve_pasteboard_color(light_bg, &CanvasBackground::ThemeDefault);
     assert!(light_pb.luminance() < light_bg.luminance());
-    assert!((light_pb.r - light_bg.r * 0.65).abs() < 1e-5);
+    assert!((light_pb.linear_r() - light_bg.linear_r() * 0.65).abs() < 1e-5);
 }
 
 #[test]

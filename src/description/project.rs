@@ -918,7 +918,7 @@ impl Project {
         if let Ok(theme) = lumina_ui::CustomTheme::from_str_auto(source, Some(format.ext())) {
             use lumina_ui::theme::Theme as _;
             let bg = theme.colors().background;
-            let lum = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b;
+            let lum = 0.2126 * bg.linear_r() + 0.7152 * bg.linear_g() + 0.0722 * bg.linear_b();
             return if lum < 0.25 {
                 lumina::ColorScheme::Dark
             } else {

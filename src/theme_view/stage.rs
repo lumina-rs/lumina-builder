@@ -1337,11 +1337,11 @@ impl ThemeViewState {
         };
 
         let composite_over = |fg: Color, bg: Color| -> Color {
-            let a = fg.a.clamp(0.0, 1.0);
+            let a = fg.alpha().clamp(0.0, 1.0);
             Color::linear(
-                fg.r * a + bg.r * (1.0 - a),
-                fg.g * a + bg.g * (1.0 - a),
-                fg.b * a + bg.b * (1.0 - a),
+                fg.linear_r() * a + bg.linear_r() * (1.0 - a),
+                fg.linear_g() * a + bg.linear_g() * (1.0 - a),
+                fg.linear_b() * a + bg.linear_b() * (1.0 - a),
                 1.0,
             )
         };

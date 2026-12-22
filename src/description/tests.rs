@@ -27,16 +27,16 @@ fn color_value_hex_parses() {
     let c = ColorValue::hex("#FF0000");
     assert!(c.is_hex());
     let color = c.to_color().unwrap();
-    assert!((color.r - 1.0).abs() < 0.01);
-    assert!(color.g.abs() < 0.01);
-    assert!(color.b.abs() < 0.01);
+    assert!((color.linear_r() - 1.0).abs() < 0.01);
+    assert!(color.linear_g().abs() < 0.01);
+    assert!(color.linear_b().abs() < 0.01);
 }
 
 #[test]
 fn color_value_hex_with_alpha() {
     let c = ColorValue::hex("#FF550080");
     let color = c.to_color().unwrap();
-    assert!((color.a - 0.502).abs() < 0.01);
+    assert!((color.alpha() - 0.502).abs() < 0.01);
 }
 
 #[test]

@@ -897,10 +897,10 @@ impl Checker<'_> {
     }
 
     fn linear_color(&mut self, field: &str, color: Color) {
-        self.number(&format!("{field}.r"), color.r, NUMBER);
-        self.number(&format!("{field}.g"), color.g, NUMBER);
-        self.number(&format!("{field}.b"), color.b, NUMBER);
-        self.number(&format!("{field}.a"), color.a, UNIT);
+        self.number(&format!("{field}.r"), color.linear_r(), NUMBER);
+        self.number(&format!("{field}.g"), color.linear_g(), NUMBER);
+        self.number(&format!("{field}.b"), color.linear_b(), NUMBER);
+        self.number(&format!("{field}.a"), color.alpha(), UNIT);
     }
 
     fn material_config(&mut self, prefix: &str, cfg: &MaterialConfig) {

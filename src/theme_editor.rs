@@ -1912,10 +1912,10 @@ enum ContrastFixTarget {
 
 /// Returns `true` when two colors are effectively identical in linear RGBA.
 fn colors_match(a: Color, b: Color) -> bool {
-    (a.r - b.r).abs() < 1e-3
-        && (a.g - b.g).abs() < 1e-3
-        && (a.b - b.b).abs() < 1e-3
-        && (a.a - b.a).abs() < 1e-3
+    (a.linear_r() - b.linear_r()).abs() < 1e-3
+        && (a.linear_g() - b.linear_g()).abs() < 1e-3
+        && (a.linear_b() - b.linear_b()).abs() < 1e-3
+        && (a.alpha() - b.alpha()).abs() < 1e-3
 }
 
 /// Human-readable token label for [`ThemeColorRole`] in Fix button tooltips.
@@ -1959,7 +1959,12 @@ fn surface_mid_fill(stops: &[(Color, f32)], backdrop: Color) -> Option<Color> {
     let raw = if !at_mid.is_empty() {
         let n = at_mid.len() as f32;
         let (r, g, b, a) = at_mid.iter().fold((0.0, 0.0, 0.0, 0.0), |acc, c| {
-            (acc.0 + c.r, acc.1 + c.g, acc.2 + c.b, acc.3 + c.a)
+            (
+                acc.0 + c.linear_r(),
+                acc.1 + c.linear_g(),
+                acc.2 + c.linear_b(),
+                acc.3 + c.alpha(),
+            )
         });
         Color::linear(r / n, g / n, b / n, a / n)
     } else {
@@ -1975,17 +1980,17 @@ fn surface_mid_fill(stops: &[(Color, f32)], backdrop: Color) -> Option<Color> {
             (Some(&(c0, p0)), Some(&(c1, p1))) if (p1 - p0).abs() > 1e-6 => {
                 let t = ((mid - p0) / (p1 - p0)).clamp(0.0, 1.0);
                 Color::linear(
-                    c0.r + (c1.r - c0.r) * t,
-                    c0.g + (c1.g - c0.g) * t,
-                    c0.b + (c1.b - c0.b) * t,
-                    c0.a + (c1.a - c0.a) * t,
+                    c0.linear_r() + (c1.linear_r() - c0.linear_r()) * t,
+                    c0.linear_g() + (c1.linear_g() - c0.linear_g()) * t,
+                    c0.linear_b() + (c1.linear_b() - c0.linear_b()) * t,
+                    c0.alpha() + (c1.alpha() - c0.alpha()) * t,
                 )
             }
             (Some(&(c, _)), _) | (_, Some(&(c, _))) => c,
             (None, None) => stops[0].0,
         }
     };
-    if raw.a < 0.9999 {
+    if raw.alpha() < 0.9999 {
         Some(composite_over(raw, backdrop.with_alpha(1.0)))
     } else {
         Some(raw)
@@ -2044,7 +2049,7 @@ impl ContrastCheck {
         match self.fix_target {
             ContrastFixTarget::ForegroundRole(role) => {
                 let name = color_role_display_name(role);
-                if self.fg.a < 0.9999
+                if self.fg.alpha() < 0.9999
                     && contrast_ratio(self.fg.with_alpha(1.0), self.bg) >= self.target
                 {
                     format!("Raises {name} opacity to reach {:.1}:1", self.target)
@@ -2645,7 +2650,7 @@ mod tests {
         // Focus ring kept its blue accent hue rather than collapsing to gray/black.
         let fixed_ring = resolved_after.focus_ring.color;
         assert!(
-            fixed_ring.b > fixed_ring.r + 0.5,
+            fixed_ring.linear_b() > fixed_ring.linear_r() + 0.5,
             "fixed focus ring should remain blue, got {fixed_ring:?}"
         );
     }

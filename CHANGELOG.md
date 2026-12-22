@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Adapted `lumina-builder` to `lumina-engine` `0.3` core API hygiene (`Color` linear field accessors `alpha()` / `linear_{r,g,b}()` / `to_linear_rgba()` and CSS-inherited `View::text_color`).
+
 ## [0.2.3] - 2026-12-21
 
 ### Changed

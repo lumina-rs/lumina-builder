@@ -2169,7 +2169,7 @@ impl MaterialsViewState {
             for (idx, (edge_name, slider_key, swatch_key)) in EDGES.into_iter().enumerate() {
                 let edge_w = cfg.border.map_or(0.0, |b| b.widths[idx]);
                 let edge_c = cfg.border.map_or(bc, |b| {
-                    if b.widths[idx] > 0.0 || b.colors[idx].a > 0.0 {
+                    if b.widths[idx] > 0.0 || b.colors[idx].alpha() > 0.0 {
                         b.colors[idx]
                     } else {
                         bc
@@ -2187,7 +2187,7 @@ impl MaterialsViewState {
                         let fallback_color = sw.color();
                         st.mutate_active(|c| {
                             let mut b = c.border.unwrap_or_default();
-                            if w > 0.0 && b.widths[idx] <= 0.0 && b.colors[idx].a <= 0.0 {
+                            if w > 0.0 && b.widths[idx] <= 0.0 && b.colors[idx].alpha() <= 0.0 {
                                 b.colors[idx] = fallback_color;
                             }
                             b.widths[idx] = w;
@@ -2706,10 +2706,10 @@ fn install_card_move(
 /// Chooses legible preview card text ink for `cfg`: dark ink on light opaque
 /// surfaces and bright frosted fills, crisp light ink on dark or clear glass.
 fn preview_card_text_color(cfg: &MaterialConfig) -> Color {
-    let luma = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    let luma = |c: Color| 0.2126 * c.linear_r() + 0.7152 * c.linear_g() + 0.0722 * c.linear_b();
 
     if let Some(grad) = cfg.fill_gradient.filter(|g| !g.is_empty()) {
-        let avg_alpha = (grad.start.a + grad.end.a) * 0.5;
+        let avg_alpha = (grad.start.alpha() + grad.end.alpha()) * 0.5;
         if avg_alpha >= 0.45 {
             let avg_luma = (luma(grad.start) + luma(grad.end)) * 0.5;
             return if avg_luma > 0.32 {
@@ -2721,7 +2721,7 @@ fn preview_card_text_color(cfg: &MaterialConfig) -> Color {
     }
 
     if let Some(bc) = &cfg.backdrop {
-        if bc.glass_fill_color.a >= 0.45 && luma(bc.glass_fill_color) > 0.42 {
+        if bc.glass_fill_color.alpha() >= 0.45 && luma(bc.glass_fill_color) > 0.42 {
             return Color::srgba(0.08, 0.10, 0.14, 0.92);
         }
         return Color::WHITE.with_alpha(0.94);
@@ -2751,9 +2751,9 @@ fn material_mini_swatch(cfg: &MaterialConfig, fallback_border: Color) -> View {
             _ => style,
         };
     } else if let Some(bc) = &cfg.backdrop {
-        if bc.tint.a > 0.08 {
+        if bc.tint.alpha() > 0.08 {
             style = style.background(bc.tint);
-        } else if bc.glass_fill_color.a > 0.08 {
+        } else if bc.glass_fill_color.alpha() > 0.08 {
             style = style.background(bc.glass_fill_color);
         } else if bc.displacement_shape != 0 {
             style = style
@@ -2781,7 +2781,7 @@ fn material_mini_swatch(cfg: &MaterialConfig, fallback_border: Color) -> View {
     if let Some(b) = cfg.border.filter(|b| !b.is_empty()) {
         // Highlight prominent accent edges (like AccentCallout's left bar) on the swatch.
         if border_is_uniform(&b) {
-            let c = if b.colors[0].a > 0.18 {
+            let c = if b.colors[0].alpha() > 0.18 {
                 b.colors[0]
             } else {
                 fallback_border
@@ -3289,10 +3289,13 @@ mod tests {
         let neon_ink = preview_card_text_color(&neon);
         let brushed_ink = preview_card_text_color(&brushed);
 
-        assert!(light_ink.r < 0.2, "light card should use dark ink");
-        assert!(brushed_ink.r < 0.2, "brushed metal should use dark ink");
-        assert!(dark_ink.r > 0.8, "dark card should use light ink");
-        assert!(neon_ink.r > 0.8, "neon glow should use light ink");
+        assert!(light_ink.linear_r() < 0.2, "light card should use dark ink");
+        assert!(
+            brushed_ink.linear_r() < 0.2,
+            "brushed metal should use dark ink"
+        );
+        assert!(dark_ink.linear_r() > 0.8, "dark card should use light ink");
+        assert!(neon_ink.linear_r() > 0.8, "neon glow should use light ink");
     }
 
     #[test]
@@ -3580,7 +3583,7 @@ mod tests {
             st.controls
                 .swatch_draft("border_edge:3", Color::TRANSPARENT)
                 .color()
-                .a
+                .alpha()
                 > 0.0,
             "zero-width edge swatch must seed a visible fallback color"
         );

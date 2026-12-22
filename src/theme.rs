@@ -48,9 +48,9 @@ pub fn accent_ink(accent: Color, surface: Color) -> Color {
 /// foreground ink contrast across light, dark, and high-contrast themes.
 pub fn accent_pill(accent: Color, surface: Color, base_alpha: f32) -> (Color, Color) {
     let opaque_surface = Color::linear(
-        surface.r.clamp(0.0, 1.0),
-        surface.g.clamp(0.0, 1.0),
-        surface.b.clamp(0.0, 1.0),
+        surface.linear_r().clamp(0.0, 1.0),
+        surface.linear_g().clamp(0.0, 1.0),
+        surface.linear_b().clamp(0.0, 1.0),
         1.0,
     );
     let mut alpha = base_alpha.clamp(0.0, 1.0);
@@ -886,9 +886,9 @@ impl StudioTheme {
         ) = if let Some(c) = custom_accent {
             let mix = |a: Color, b: Color, t: f32| -> Color {
                 Color::linear(
-                    a.r + (b.r - a.r) * t,
-                    a.g + (b.g - a.g) * t,
-                    a.b + (b.b - a.b) * t,
+                    a.linear_r() + (b.linear_r() - a.linear_r()) * t,
+                    a.linear_g() + (b.linear_g() - a.linear_g()) * t,
+                    a.linear_b() + (b.linear_b() - a.linear_b()) * t,
                     1.0,
                 )
             };
@@ -1952,21 +1952,21 @@ mod tests {
         for t in all_themes() {
             let tc = t.colors();
             assert_eq!(
-                tc.text.a,
+                tc.text.alpha(),
                 1.0,
                 "text alpha for {:?}/{:?}",
                 t.scheme(),
                 t.size_preset()
             );
             assert_eq!(
-                tc.text_secondary.a,
+                tc.text_secondary.alpha(),
                 1.0,
                 "text_secondary alpha for {:?}/{:?}",
                 t.scheme(),
                 t.size_preset()
             );
             assert_eq!(
-                tc.text_tertiary.a,
+                tc.text_tertiary.alpha(),
                 1.0,
                 "text_tertiary alpha for {:?}/{:?}",
                 t.scheme(),
@@ -1992,10 +1992,10 @@ mod tests {
     #[test]
     fn trueblack_canvas_is_pure_black() {
         let c = StudioTheme::trueblack().canvas_color();
-        assert_eq!(c.r, 0.0);
-        assert_eq!(c.g, 0.0);
-        assert_eq!(c.b, 0.0);
-        assert_eq!(c.a, 1.0);
+        assert_eq!(c.linear_r(), 0.0);
+        assert_eq!(c.linear_g(), 0.0);
+        assert_eq!(c.linear_b(), 0.0);
+        assert_eq!(c.alpha(), 1.0);
     }
 
     #[test]
@@ -2028,10 +2028,10 @@ mod tests {
         let hc = StudioTheme::highcontrast();
         let normal = StudioTheme::light();
         assert!(
-            hc.focus_ring().color.a > normal.focus_ring().color.a,
+            hc.focus_ring().color.alpha() > normal.focus_ring().color.alpha(),
             "high contrast focus ring alpha ({}) should exceed light ({})",
-            hc.focus_ring().color.a,
-            normal.focus_ring().color.a,
+            hc.focus_ring().color.alpha(),
+            normal.focus_ring().color.alpha(),
         );
     }
 
@@ -2132,10 +2132,10 @@ mod tests {
             // Colors — primary fields are non-zero (not all black)
             let tc = t.colors();
             assert!(
-                tc.text.r > 0.0 || tc.text.g > 0.0 || tc.text.b > 0.0,
+                tc.text.linear_r() > 0.0 || tc.text.linear_g() > 0.0 || tc.text.linear_b() > 0.0,
                 "text black for {desc}"
             );
-            assert!(tc.primary.a > 0.0, "primary transparent for {desc}");
+            assert!(tc.primary.alpha() > 0.0, "primary transparent for {desc}");
 
             // Spacing
             let sp = t.spacing();
@@ -2326,9 +2326,9 @@ mod tests {
             }
             if let Some(tc) = v.text_content() {
                 if tc.text == "Cut" {
-                    label_color = tc.color;
+                    label_color = v.get_style().text_color;
                 } else if tc.text == shortcut_str {
-                    shortcut_color = tc.color;
+                    shortcut_color = v.get_style().text_color;
                 }
             }
         });

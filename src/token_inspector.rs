@@ -1120,7 +1120,7 @@ impl TokenInspectorState {
             let preset = resolved.resolve_shadow(lvl);
             let tok_ref = TokenRef::new(TokenCategory::Shadows, name);
             shadow_usages += usage_index.count(&tok_ref);
-            let val_str = if preset.softness <= 0.01 && preset.color.a <= 0.01 {
+            let val_str = if preset.softness <= 0.01 && preset.color.alpha() <= 0.01 {
                 "flat".to_string()
             } else {
                 format!("{:.0}px / y{:.0}", preset.softness, preset.offset[1])
@@ -1897,7 +1897,7 @@ impl TokenInspectorState {
                                     let pole = st.active_pole.get_untracked();
                                     let mut next = cur_preset;
                                     next.softness = blur.max(0.0);
-                                    if next.softness > 0.0 && next.color.a <= 0.01 {
+                                    if next.softness > 0.0 && next.color.alpha() <= 0.01 {
                                         next.color = Color::BLACK.with_alpha(0.18);
                                     }
                                     if edit::commit(

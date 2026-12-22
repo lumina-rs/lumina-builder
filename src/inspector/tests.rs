@@ -1525,9 +1525,9 @@ fn inspector_color_well_alpha_slider_persists_across_rebuild() {
     );
     let parsed = bg.to_color().expect("valid #RRGGBBAA");
     assert!(
-        (parsed.a - 0.25).abs() < 0.03,
+        (parsed.alpha() - 0.25).abs() < 0.03,
         "stored alpha should be ~0.25, got {} ({})",
-        parsed.a,
+        parsed.alpha(),
         bg.0
     );
     assert_eq!(validate(&proj), Ok(()));

@@ -590,7 +590,9 @@ impl FocusOverlayPalette {
         let tc = theme.colors();
         // Relative luminance chooses crisp dark ink on warm/light accents (e.g. Studio amber)
         // and white ink on deep accents so active badge digits always hit high contrast.
-        let lum = 0.2126 * tc.primary.r + 0.7152 * tc.primary.g + 0.0722 * tc.primary.b;
+        let lum = 0.2126 * tc.primary.linear_r()
+            + 0.7152 * tc.primary.linear_g()
+            + 0.0722 * tc.primary.linear_b();
         let accent_text = if lum > 0.42 {
             Color::srgb(0.08, 0.08, 0.09)
         } else {
