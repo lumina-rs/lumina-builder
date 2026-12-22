@@ -696,11 +696,19 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
                 ws.distribute_view.set_file_drop_hover(None);
             }
             lumina_ui::FileDropEvent::Dropped { path } => {
-                handler.on_drop(0.0, 0.0, vec![path]);
                 ws.canvas.file_drop_hover.set(None);
                 ws.distribute_view.set_file_drop_hover(None);
-                if let Some((_, _, paths)) = handler.take_dropped() {
-                    ws.handle_dropped_images(paths);
+                if path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("lumina-trace"))
+                {
+                    ws.live_connect.load_trace_file(&path);
+                } else {
+                    handler.on_drop(0.0, 0.0, vec![path]);
+                    if let Some((_, _, paths)) = handler.take_dropped() {
+                        ws.handle_dropped_images(paths);
+                    }
                 }
             }
             _ => {}

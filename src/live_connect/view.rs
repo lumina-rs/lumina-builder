@@ -102,6 +102,14 @@ impl LiveConnectState {
                 .on_click(clone!([self => s], move || s.open_trace_file_dialog()))
                 .build(),
         );
+        if active_tab == LiveConnectTab::Trace && self.has_trace_session() {
+            bar_items.push(
+                button("Compare Baseline…")
+                    .variant(ButtonVariant::Ghost)
+                    .on_click(clone!([self => s], move || s.open_baseline_trace_file_dialog()))
+                    .build(),
+            );
+        }
 
         let top_bar = hstack(bar_items).gap(Space::Xs).build().with_style(|s| {
             s.padding_vh(Space::Xs, Space::Sm)

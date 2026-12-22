@@ -782,6 +782,48 @@ impl LiveConnectState {
         }
     }
 
+    /// Opens a native file dialog to pick a second `.lumina-trace` capture as
+    /// the A/B comparison baseline.
+    pub fn open_baseline_trace_file_dialog(&self) {
+        let cfg = FileDialogConfig::new()
+            .title("Compare Against Baseline .lumina-trace")
+            .filter(FileFilter::new("Lumina Trace", &["lumina-trace"]));
+        if let Some(path) = FileDialog::open_file(cfg) {
+            self.load_baseline_trace_file(&path);
+        }
+    }
+
+    /// Loads a baseline `.lumina-trace` file for A/B diffing against the active capture.
+    pub fn load_baseline_trace_file(&self, path: &std::path::Path) {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let res = {
+                    let mut panel = self.trace_panel.borrow_mut();
+                    panel.set_baseline_bytes(&bytes)
+                };
+                match res {
+                    Ok(()) => {
+                        self.toasts
+                            .success(format!("Comparing against baseline: {}", path.display()));
+                    }
+                    Err(err) => {
+                        self.toasts
+                            .error(format!("Invalid baseline .lumina-trace: {err}"));
+                    }
+                }
+            }
+            Err(err) => {
+                self.toasts
+                    .error(format!("Failed to read {}: {err}", path.display()));
+            }
+        }
+    }
+
+    /// Returns whether a trace capture is currently loaded in the Trace Scope tab.
+    pub fn has_trace_session(&self) -> bool {
+        self.trace_panel.borrow().has_session()
+    }
+
     /// Loads an offline `.lumina-trace` capture from `path` into the Trace Scope tab.
     pub fn load_trace_file(&self, path: &std::path::Path) {
         match std::fs::read(path) {
