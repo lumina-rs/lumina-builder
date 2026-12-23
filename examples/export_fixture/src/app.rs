@@ -6,7 +6,7 @@
 //! reports changes here (new or removed events, a moved start screen); it
 //! never edits your code.
 
-use lumina_ui::NavPath;
+use lumina_ui::{NavPath, SetupContext};
 
 use crate::ui::{Screen, UiState};
 
@@ -34,6 +34,12 @@ impl AppState {
         }
     }
 }
+
+/// Runs once when the window and GPU device are ready, before the first frame.
+///
+/// Use `ctx` to register foreign textures, attach `on_pre_render` callbacks,
+/// load custom fonts, or initialize GPU resources on `state`.
+pub fn on_setup(_state: &AppState, _ctx: &mut SetupContext) {}
 
 // Event handlers: one per named event, called from the generated view.
 // Mutate `state` (its signals or `state.nav`) and the view rebuilds; drop

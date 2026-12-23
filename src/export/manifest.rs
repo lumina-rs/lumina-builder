@@ -65,6 +65,9 @@ pub struct ExportManifest {
     /// Whether `UiState` (and `AppState::ui`) is present in this export.
     #[serde(default, skip_serializing_if = "is_false")]
     pub has_reaction_state: bool,
+    /// Whether generated `main.rs` delegates `.on_setup(...)` to `app::on_setup`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub has_setup_hook: bool,
     /// Reachable events that have a configured toast reaction.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub toasted_events: Vec<String>,
@@ -159,6 +162,7 @@ impl ExportManifest {
                 })
                 .collect(),
             has_reaction_state: has_ui_state,
+            has_setup_hook: true,
             toasted_events,
             guarded_events,
             shortcuts,
@@ -208,6 +212,10 @@ pub enum ExportChange {
     /// `UiState` was introduced to a project previously exported without it.
     /// The user must add `pub ui: UiState` to `AppState` in `app.rs` once.
     ReactionStateIntroduced,
+    /// `app::on_setup` was introduced to a project previously exported before
+    /// `main.rs` wired `.on_setup(...)`. The user must add `pub fn on_setup`
+    /// to `app.rs` once.
+    SetupHookIntroduced,
     /// A toast reaction was added for an event (regenerated in `ui.rs`).
     ToastReactionAdded(String),
     /// A toast reaction was removed for an event (regenerated in `ui.rs`).
@@ -276,6 +284,9 @@ impl ExportChange {
             ExportChange::ReactionStateIntroduced => {
                 "UI/reaction state added - add `pub ui: UiState` to `AppState` and `ui: UiState::new()` to `AppState::new` in app.rs.".to_string()
             }
+            ExportChange::SetupHookIntroduced => {
+                "Setup hook added - add `use lumina_ui::SetupContext;` and `pub fn on_setup(_state: &AppState, _ctx: &mut SetupContext) {}` to app.rs.".to_string()
+            }
             ExportChange::ToastReactionAdded(event) => {
                 format!("Toast reaction added for `{event}` (regenerated in ui.rs).")
             }
@@ -340,6 +351,7 @@ impl ExportChange {
                 | ExportChange::EventAdded { .. }
                 | ExportChange::EventRemoved { .. }
                 | ExportChange::ReactionStateIntroduced
+                | ExportChange::SetupHookIntroduced
                 | ExportChange::NodeStateRemoved { .. }
                 | ExportChange::SlotAdded { .. }
                 | ExportChange::SlotRemoved { .. }
@@ -391,6 +403,9 @@ pub fn diff(previous: &ExportManifest, current: &ExportManifest) -> Vec<ExportCh
 
     if !previous.has_reaction_state && current.has_reaction_state {
         changes.push(ExportChange::ReactionStateIntroduced);
+    }
+    if !previous.has_setup_hook && current.has_setup_hook {
+        changes.push(ExportChange::SetupHookIntroduced);
     }
 
     for event in &current.toasted_events {
@@ -502,6 +517,7 @@ mod tests {
             start_screen: start.map(|s| s.to_string()),
             events,
             has_reaction_state: false,
+            has_setup_hook: true,
             toasted_events: Vec::new(),
             guarded_events: Vec::new(),
             shortcuts: Vec::new(),
@@ -616,5 +632,16 @@ mod tests {
         assert!(changes.contains(&ExportChange::OrphanedReaction {
             event: "Stale".to_string()
         }));
+    }
+
+    #[test]
+    fn detects_setup_hook_introduction_from_legacy_manifest() {
+        let mut prev = manifest(&["Home"], Some("Home"), vec![]);
+        prev.has_setup_hook = false;
+        let next = manifest(&["Home"], Some("Home"), vec![]);
+        let changes = diff(&prev, &next);
+        assert_eq!(changes, vec![ExportChange::SetupHookIntroduced]);
+        assert!(ExportChange::SetupHookIntroduced.needs_action());
+        assert!(changes[0].message().contains("pub fn on_setup"));
     }
 }

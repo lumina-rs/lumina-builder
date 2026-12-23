@@ -299,6 +299,8 @@ impl IdentMap {
         }
 
         let mut handler_dedup = Deduper::new();
+        // Reserved for the generated `app::on_setup(&AppState, &mut SetupContext)` hook.
+        handler_dedup.unique("on_setup");
         let mut handlers = Vec::with_capacity(ordered_names.len());
         let mut handler_by_name = HashMap::new();
         for name in ordered_names {

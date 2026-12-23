@@ -2371,6 +2371,9 @@ impl DistributeViewState {
                     if n == 1 { "" } else { "s" }
                 ));
             }
+            if sync.added_setup_hook {
+                parts.push("added on_setup hook".to_string());
+            }
             if !sync.added_repeaters.is_empty() {
                 let n = sync.added_repeaters.len();
                 parts.push(format!(

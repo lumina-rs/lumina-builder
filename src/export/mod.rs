@@ -835,6 +835,8 @@ pub struct AppRsSyncReport {
     pub updated_handler_stubs: Vec<String>,
     /// Newly added repeater collections inserted into `AppState`.
     pub added_repeaters: Vec<String>,
+    /// Whether `pub fn on_setup(&AppState, &mut SetupContext)` was added.
+    pub added_setup_hook: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -844,6 +846,7 @@ impl AppRsSyncReport {
         self.added_handlers.is_empty()
             && self.updated_handler_stubs.is_empty()
             && self.added_repeaters.is_empty()
+            && !self.added_setup_hook
     }
 }
 
@@ -914,6 +917,11 @@ fn ensure_app_rs_import(source: &mut String, needs_prelude: bool) {
         if source.contains("use lumina_ui::prelude::*;") {
             return;
         }
+        let target_brace = format!("use lumina_ui::{{NavPath, SetupContext}};{eol}");
+        if let Some(pos) = source.find(&target_brace) {
+            source.insert_str(pos, &format!("use lumina_ui::prelude::*;{eol}"));
+            return;
+        }
         let target = format!("use lumina_ui::NavPath;{eol}");
         if let Some(pos) = source.find(&target) {
             let insert_at = pos + target.len();
@@ -924,10 +932,14 @@ fn ensure_app_rs_import(source: &mut String, needs_prelude: bool) {
         if source.contains("use lumina::Signal;") || source.contains("use lumina_ui::prelude::*;") {
             return;
         }
-        let target = format!("use lumina_ui::NavPath;{eol}");
-        if let Some(pos) = source.find(&target) {
-            source.insert_str(pos, &format!("use lumina::Signal;{eol}"));
-            return;
+        for target in [
+            format!("use lumina_ui::{{NavPath, SetupContext}};{eol}"),
+            format!("use lumina_ui::NavPath;{eol}"),
+        ] {
+            if let Some(pos) = source.find(&target) {
+                source.insert_str(pos, &format!("use lumina::Signal;{eol}"));
+                return;
+            }
         }
     }
 
@@ -936,6 +948,32 @@ fn ensure_app_rs_import(source: &mut String, needs_prelude: bool) {
     } else {
         format!("use lumina::Signal;{eol}")
     };
+    if let Some(pos) = source.find("use ") {
+        source.insert_str(pos, &import_line);
+    } else {
+        source.insert_str(0, &import_line);
+    }
+}
+
+/// Ensures `src/app.rs` brings `lumina_ui::SetupContext` into scope when
+/// scaffolding `pub fn on_setup` into a pre-existing `app.rs`.
+#[cfg(not(target_arch = "wasm32"))]
+fn ensure_app_rs_setup_context_import(source: &mut String) {
+    if source.contains("SetupContext") {
+        return;
+    }
+    let eol = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let nav_only = format!("use lumina_ui::NavPath;{eol}");
+    if let Some(pos) = source.find(&nav_only) {
+        let replacement = format!("use lumina_ui::{{NavPath, SetupContext}};{eol}");
+        source.replace_range(pos..pos + nav_only.len(), &replacement);
+        return;
+    }
+    let import_line = format!("use lumina_ui::SetupContext;{eol}");
     if let Some(pos) = source.find("use ") {
         source.insert_str(pos, &import_line);
     } else {
@@ -1121,6 +1159,16 @@ pub fn sync_app_rs_scaffolding(
         if insert_missing_repeater_collection(&mut existing, rep) {
             report.added_repeaters.push(rep.field_name.clone());
         }
+    }
+
+    if !rust_source_defines_fn(&existing, "on_setup") {
+        ensure_app_rs_setup_context_import(&mut existing);
+        if !existing.ends_with('\n') {
+            existing.push('\n');
+        }
+        existing.push('\n');
+        existing.push_str(codegen::setup_hook_stub());
+        report.added_setup_hook = true;
     }
 
     for (fn_name, stub) in &generated.handler_stubs {
@@ -5655,5 +5703,147 @@ mod tests {
                 "SegmentedControl ui.rs must be rustfmt-clean"
             );
         }
+    }
+
+    #[test]
+    fn on_setup_hook_exported_rustfmt_clean_and_avoids_event_name_collision() {
+        let mut proj = Project::new("ViewportHost");
+        proj.screens[0].root.children.push(wired(
+            node(Widget::Button {
+                text: "Run".into(),
+                variant: ButtonVariant::Primary,
+                icon: None,
+            }),
+            "on_click",
+            EventAction::handler("On Setup"),
+        ));
+
+        let gen_proj = generate(&proj).expect("export succeeds");
+        assert!(gen_proj.manifest.has_setup_hook);
+        assert!(
+            gen_proj
+                .main_rs
+                .contains(".on_setup({\n            let state = state.clone();\n            move |ctx| crate::app::on_setup(&state, ctx)\n        })"),
+            "main.rs must wire app::on_setup:\n{}",
+            gen_proj.main_rs
+        );
+        assert!(
+            gen_proj
+                .app_rs
+                .contains("use lumina_ui::{NavPath, SetupContext};"),
+            "app.rs must import SetupContext:\n{}",
+            gen_proj.app_rs
+        );
+        assert!(
+            gen_proj
+                .app_rs
+                .contains("pub fn on_setup(_state: &AppState, _ctx: &mut SetupContext) {}"),
+            "app.rs must scaffold on_setup:\n{}",
+            gen_proj.app_rs
+        );
+        assert!(
+            gen_proj
+                .app_rs
+                .contains("pub fn on_setup2(_state: &AppState)"),
+            "event named 'On Setup' must deduplicate away from reserved on_setup:\n{}",
+            gen_proj.app_rs
+        );
+        assert!(
+            gen_proj.ui_rs.contains("crate::app::on_setup2(&state)"),
+            "ui.rs must call deduplicated handler:\n{}",
+            gen_proj.ui_rs
+        );
+        for (name, src) in [("main.rs", &gen_proj.main_rs), ("app.rs", &gen_proj.app_rs)] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(src, &formatted, "{name} must be rustfmt-clean");
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn sync_app_rs_scaffolding_backfills_on_setup_for_legacy_exports() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumina-builder-sync-legacy-on-setup-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let proj = minimal_project();
+        let gen_proj = generate(&proj).expect("export succeeds");
+
+        write_to_dir(&dir, &gen_proj).expect("initial write");
+
+        // Simulate a pre-on_setup crate: legacy app.rs without on_setup/SetupContext
+        // and a manifest lacking `has_setup_hook`.
+        let legacy_app = "\
+use lumina_ui::NavPath;
+
+use crate::ui::Screen;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub nav: NavPath<Screen>,
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        Self {
+            nav: NavPath::new(Screen::Main),
+        }
+    }
+}
+
+// user helper must stay intact
+pub fn custom_helper() -> usize {
+    42
+}
+";
+        std::fs::write(dir.join("src/app.rs"), legacy_app).expect("write legacy app.rs");
+        let legacy_manifest = serde_json::json!({
+            "screens": ["Main"],
+            "start_screen": "Main",
+            "events": []
+        });
+        std::fs::write(
+            dir.join(MANIFEST_FILENAME),
+            serde_json::to_string_pretty(&legacy_manifest).unwrap(),
+        )
+        .expect("write legacy manifest");
+
+        let reexport = write_to_dir(&dir, &gen_proj).expect("re-export");
+        assert!(
+            reexport
+                .changes
+                .contains(&ExportChange::SetupHookIntroduced),
+            "re-export over legacy manifest must flag SetupHookIntroduced: {:?}",
+            reexport.changes
+        );
+
+        let sync = sync_app_rs_scaffolding(&dir, &gen_proj).expect("sync legacy app.rs");
+        assert!(sync.added_setup_hook);
+        let synced = std::fs::read_to_string(dir.join("src/app.rs")).expect("read synced app.rs");
+        assert!(
+            synced.contains("use lumina_ui::{NavPath, SetupContext};"),
+            "SetupContext import missing:\n{synced}"
+        );
+        assert!(
+            synced.contains("pub fn on_setup(_state: &AppState, _ctx: &mut SetupContext) {}"),
+            "on_setup stub missing:\n{synced}"
+        );
+        assert!(
+            synced.contains("pub fn custom_helper() -> usize"),
+            "user helper must be preserved:\n{synced}"
+        );
+        if let Some(formatted) = rustfmt(&synced) {
+            assert_eq!(synced, formatted, "synced app.rs must be rustfmt-clean");
+        }
+        assert!(
+            sync_app_rs_scaffolding(&dir, &gen_proj)
+                .expect("second sync")
+                .is_empty(),
+            "second sync pass must be a no-op"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

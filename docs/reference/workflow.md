@@ -40,7 +40,7 @@ my-app/
     │   ├── enum Screen          # route enum (one variant per screen)
     │   ├── struct UiState       # Signal fields for inputs & Node State enums
     │   └── fn view(&AppState)   # navigation stack, overlays, and screen trees
-    ├── main.rs                  # GENERATED — window setup, theme, shortcuts, run loop
+    ├── main.rs                  # GENERATED — window setup, theme, shortcuts, on_setup, run loop
     ├── theme.toml / theme.json  # GENERATED — written when using a custom theme
     ├── app.rs                   # USER-OWNED — scaffolded once, never overwritten
     └── slots.rs                 # USER-OWNED — scaffolded once when custom slots exist
@@ -50,7 +50,7 @@ When exporting an unsaved project (including the built-in Taskflow sample), Buil
 
 ### 4. Implement Logic
 
-Open `src/app.rs` and fill in each scaffolded handler. Handlers take `&AppState` (plus value or repeater `item_args` arguments) and read/write signals on `state.ui`, scaffolded repeater collections (`pub tasks: Signal<Vec<TaskItem>>`), or your own fields:
+Open `src/app.rs` and fill in `on_setup` (called once when the window and GPU device are ready, for registering foreign textures, `on_pre_render` hooks, custom fonts, or GPU resources) and each scaffolded handler. Handlers take `&AppState` (plus value or repeater `item_args` arguments) and read/write signals on `state.ui`, scaffolded repeater collections (`pub tasks: Signal<Vec<TaskItem>>`), or your own fields:
 
 ```rust
 pub fn create_task(state: &AppState) {

@@ -30,6 +30,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
+        .on_setup({
+            let state = state.clone();
+            move |ctx| crate::app::on_setup(&state, ctx)
+        })
         .build({
             let state = state.clone();
             move |_cx| view(&state)

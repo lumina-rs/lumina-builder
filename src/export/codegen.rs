@@ -2301,13 +2301,13 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     out.push_str("//! reports changes here (new or removed events, a moved start screen); it\n");
     out.push_str("//! never edits your code.\n\n");
     if needs_prelude {
-        out.push_str("use lumina_ui::NavPath;\n");
-        out.push_str("use lumina_ui::prelude::*;\n\n");
+        out.push_str("use lumina_ui::prelude::*;\n");
+        out.push_str("use lumina_ui::{NavPath, SetupContext};\n\n");
     } else if needs_signal {
         out.push_str("use lumina::Signal;\n");
-        out.push_str("use lumina_ui::NavPath;\n\n");
+        out.push_str("use lumina_ui::{NavPath, SetupContext};\n\n");
     } else {
-        out.push_str("use lumina_ui::NavPath;\n\n");
+        out.push_str("use lumina_ui::{NavPath, SetupContext};\n\n");
     }
     if has_ui_state {
         out.push_str("use crate::ui::{Screen, UiState};\n\n");
@@ -2389,7 +2389,8 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     }
     out.push_str("        }\n");
     out.push_str("    }\n");
-    out.push_str("}\n");
+    out.push_str("}\n\n");
+    out.push_str(setup_hook_stub());
 
     let handlers = idents.handlers();
     if !handlers.is_empty() {
@@ -2406,6 +2407,17 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
     }
 
     out
+}
+
+/// Formats the `src/app.rs` startup setup hook stub (`app::on_setup`).
+pub(super) fn setup_hook_stub() -> &'static str {
+    concat!(
+        "/// Runs once when the window and GPU device are ready, before the first frame.\n",
+        "///\n",
+        "/// Use `ctx` to register foreign textures, attach `on_pre_render` callbacks,\n",
+        "/// load custom fonts, or initialize GPU resources on `state`.\n",
+        "pub fn on_setup(_state: &AppState, _ctx: &mut SetupContext) {}\n",
+    )
 }
 
 /// Formats one `src/app.rs` event handler stub function (doc comment + empty body).
@@ -2692,6 +2704,10 @@ fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut], has_slots: bool) -
             out.push_str("        )\n");
         }
     }
+    out.push_str("        .on_setup({\n");
+    out.push_str("            let state = state.clone();\n");
+    out.push_str("            move |ctx| crate::app::on_setup(&state, ctx)\n");
+    out.push_str("        })\n");
     out.push_str("        .build({\n");
     out.push_str("            let state = state.clone();\n");
     out.push_str("            move |_cx| view(&state)\n");
