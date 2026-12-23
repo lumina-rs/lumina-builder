@@ -4746,9 +4746,14 @@ mod tests {
         let generated = generate(&project).unwrap();
         assert!(generated.ui_rs.contains(".parameters"));
         assert!(generated.ui_rs.contains(".get()"));
-        assert!(generated.ui_rs.contains(".iter()"));
+        assert!(generated.ui_rs.contains(".into_iter()"));
         assert!(generated.ui_rs.contains(".map(|param|"));
         assert!(generated.ui_rs.contains(".collect::<Vec<_>>()"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("component(format!(\"main.param.{}\", param.id),")
+        );
         assert!(generated.ui_rs.contains("label(&param.name)"));
         assert!(generated.ui_rs.contains("slider(&param.value)"));
         assert!(generated.ui_rs.contains(".range(param.min, param.max)"));
@@ -4757,7 +4762,6 @@ mod tests {
                 .ui_rs
                 .contains("checkbox(param.enabled, &param.name)")
         );
-        assert!(generated.ui_rs.contains(".key(format!(\"{}\", param.id))"));
         assert!(generated.ui_rs.contains("let id = param.id.clone();"));
         assert!(
             generated
@@ -5845,5 +5849,568 @@ pub fn custom_helper() -> usize {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repeater_component_wrapping_edge_cases_and_rustfmt() {
+        use crate::description::{
+            RepeaterBinding, ResponsiveOverride, ResponsiveSizeClass, Screen, ScreenPresentation,
+            StackDirection, TextTier as DescTextTier, Widget, WidgetNode,
+        };
+
+        let mut project = Project::new("RepeaterEdgeCases");
+
+        // 1. Unkeyed repeater where item_var == "idx" (index var must deduplicate to `idx2`)
+        //    and child does not reference `idx` (must prefix `_idx`).
+        let static_unkeyed = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "state.slots".into(),
+                item_var: "idx".into(),
+                key: None,
+                sample_data: None,
+                sample_count: 2,
+            })
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "Static card".into(),
+            }));
+
+        // 2. Multi-child repeater (`flat_map`) with a bound row + static Divider
+        //    (Divider must not capture unused `row` or `state`).
+        let multi_child = WidgetNode::new(Widget::VStack { gap: Some(6.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "state.rows".into(),
+                item_var: "row".into(),
+                key: Some("id".into()),
+                sample_data: Some(vec![serde_json::json!({ "id": "r1", "label": "Alpha" })]),
+                sample_count: 2,
+            })
+            .with_child(
+                WidgetNode::new(Widget::Chip {
+                    text: "Tag".into(),
+                    selected: false,
+                })
+                .with_binding("text", "row.label")
+                .with_style(crate::description::NodeStyle {
+                    text_tier: Some(DescTextTier::Footnote),
+                    ..Default::default()
+                }),
+            )
+            .with_child(WidgetNode::new(Widget::Divider {
+                vertical: false,
+                thickness: None,
+                color: None,
+            }));
+
+        // 3. Two repeaters on the same screen with the same `item_var = "item"`
+        //    must get distinct component key prefixes (`main.item.` vs `main.item2.`).
+        let dup_a = WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "state.primary_items".into(),
+                item_var: "item".into(),
+                key: Some("id".into()),
+                sample_data: Some(vec![serde_json::json!({ "id": "1", "name": "A" })]),
+                sample_count: 1,
+            })
+            .with_child(
+                WidgetNode::new(Widget::Label { text: "A".into() })
+                    .with_binding("text", "item.name"),
+            );
+        let dup_b = WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "state.secondary_items".into(),
+                item_var: "item".into(),
+                key: Some("id".into()),
+                sample_data: Some(vec![serde_json::json!({ "id": "1", "name": "B" })]),
+                sample_count: 1,
+            })
+            .with_child(
+                WidgetNode::new(Widget::Label { text: "B".into() })
+                    .with_binding("text", "item.name"),
+            );
+
+        // 4. Nested repeaters (`state.groups` -> `group.entries`) referencing outer
+        //    `group.title` and inner `entry.name` inside the inner component closure.
+        let inner_rep = WidgetNode::new(Widget::VStack { gap: Some(4.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "group.entries".into(),
+                item_var: "entry".into(),
+                key: Some("id".into()),
+                sample_data: None,
+                sample_count: 1,
+            })
+            .with_child(
+                WidgetNode::new(Widget::HStack { gap: Some(4.0) })
+                    .with_child(
+                        WidgetNode::new(Widget::Label { text: "G".into() })
+                            .with_binding("text", "group.title"),
+                    )
+                    .with_child(
+                        WidgetNode::new(Widget::Label { text: "E".into() })
+                            .with_binding("text", "entry.name"),
+                    ),
+            );
+        let outer_rep = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "state.groups".into(),
+                item_var: "group".into(),
+                key: Some("id".into()),
+                sample_data: None,
+                sample_count: 1,
+            })
+            .with_child(inner_rep);
+
+        // 5. Responsive repeater container (switches direction on Compact).
+        let responsive_rep = WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+            .with_responsive(
+                ResponsiveSizeClass::Compact,
+                ResponsiveOverride {
+                    direction: Some(StackDirection::Vertical),
+                    ..Default::default()
+                },
+            )
+            .with_repeater(RepeaterBinding {
+                collection: "state.cards".into(),
+                item_var: "card".into(),
+                key: None,
+                sample_data: Some(vec![serde_json::json!({ "title": "Card" })]),
+                sample_count: 2,
+            })
+            .with_child(
+                WidgetNode::new(Widget::Label { text: "C".into() })
+                    .with_binding("text", "card.title"),
+            );
+
+        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(12.0) })
+            .with_child(static_unkeyed)
+            .with_child(multi_child)
+            .with_child(dup_a)
+            .with_child(dup_b)
+            .with_child(outer_rep)
+            .with_child(responsive_rep);
+
+        // 6. Overlay screen with its own repeater gets overlay-namespaced keys.
+        let mut sheet = Screen::new_overlay("Filter Sheet", ScreenPresentation::sheet());
+        sheet.root = WidgetNode::new(Widget::VStack { gap: Some(6.0) })
+            .with_repeater(RepeaterBinding {
+                collection: "state.filters".into(),
+                item_var: "item".into(),
+                key: Some("id".into()),
+                sample_data: Some(vec![serde_json::json!({ "id": "f1", "label": "Open" })]),
+                sample_count: 1,
+            })
+            .with_child(
+                WidgetNode::new(Widget::Label { text: "F".into() })
+                    .with_binding("text", "item.label"),
+            );
+        project.screens.push(sheet);
+
+        let generated = generate(&project).expect("edge-case repeater export succeeds");
+        let ui = &generated.ui_rs;
+
+        // Deduplicated index var & unused item prefix.
+        assert!(
+            ui.contains(".map(|(idx2, _idx)|")
+                && ui.contains("component(format!(\"main.idx.{idx2}\"),"),
+            "expected idx2 + _idx:\n{ui}"
+        );
+        // Multi-child keyed format + inner theme lookup (outer main_view must NOT bind unused theme).
+        assert!(
+            ui.contains("component(format!(\"main.row.{}-0\", row.id),"),
+            "expected multi-child key -0:\n{ui}"
+        );
+        assert!(
+            ui.contains("component(format!(\"main.row.{}-1\", row.id), move ||"),
+            "static Divider sibling must not emit unnecessary capture block:\n{ui}"
+        );
+        assert!(
+            ui.contains("let theme = ThemeContext::current_theme();"),
+            "themed repeater child must bind theme inside component closure:\n{ui}"
+        );
+        let main_fn_start = ui.find("fn main_view(").expect("main_view emitted");
+        let after_main_sig = &ui[main_fn_start..main_fn_start + 120];
+        assert!(
+            !after_main_sig.contains("let theme ="),
+            "outer main_view must not emit unused `let theme` when only repeater child needs it:\n{after_main_sig}"
+        );
+        // Distinct prefixes for two repeaters sharing item_var = "item".
+        assert!(
+            ui.contains("format!(\"main.item.{}\", item.id)")
+                && ui.contains("format!(\"main.item2.{}\", item.id)"),
+            "two repeaters on same screen must deduplicate key prefix:\n{ui}"
+        );
+        // Nested repeater composite key + outer `group` clone.
+        assert!(
+            ui.contains("format!(\"main.group.{}.entry.{}\", group.id, entry.id)"),
+            "nested repeater must compose outer + inner keys:\n{ui}"
+        );
+        assert!(
+            ui.contains("let group = group.clone();"),
+            "inner repeater child referencing outer item must clone outer item:\n{ui}"
+        );
+        // Responsive repeater container hoists iterator into `children`.
+        assert!(
+            ui.contains("let children = state") && ui.contains("format!(\"main.card.{idx}\")"),
+            "responsive repeater container must lower repeater children:\n{ui}"
+        );
+        // Overlay screen repeater uses overlay screen slug.
+        assert!(
+            ui.contains("format!(\"filter_sheet.item.{}\", item.id)"),
+            "overlay repeater must namespace keys by overlay screen slug:\n{ui}"
+        );
+
+        // Re-export key stability: renaming a repeater container node must not
+        // change item component keys.
+        let mut renamed = project.clone();
+        renamed.screens[0].root.children[2].name = Some("Renamed Primary List".into());
+        let regenerated = generate(&renamed).expect("re-export succeeds");
+        assert!(
+            regenerated
+                .ui_rs
+                .contains("format!(\"main.item.{}\", item.id)"),
+            "renaming repeater container must preserve stable component key"
+        );
+
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(src, &formatted, "edge-case {name} must be rustfmt-clean");
+            }
+        }
+    }
+
+    #[test]
+    fn app_shell_chrome_wraps_reactive_siblings_and_passes_borrowed_state_to_slots() {
+        use std::collections::BTreeMap;
+
+        use crate::description::{Screen, Widget, WidgetNode};
+
+        let mut project = Project::new("ShellChromeApp");
+        let mut home = Screen::start("Home");
+        home.root = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(WidgetNode::new(
+            Widget::Label {
+                text: "Home".into(),
+            },
+        ));
+
+        let mut shell = Screen::new_shell("App Shell");
+        shell.root = WidgetNode::new(Widget::VStack { gap: Some(0.0) })
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "Static Header".into(),
+            }))
+            .with_child(WidgetNode::new(Widget::Divider {
+                vertical: false,
+                thickness: None,
+                color: None,
+            }))
+            .with_child(WidgetNode::new(Widget::RouteOutlet))
+            .with_child(
+                WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+                    .with_name("Status Bar")
+                    .with_child(WidgetNode::new(Widget::Custom {
+                        type_name: "LiveClock".into(),
+                        properties: BTreeMap::new(),
+                    })),
+            );
+        project.screens = vec![home, shell];
+
+        let generated = generate(&project).expect("shell chrome export succeeds");
+        let ui = &generated.ui_rs;
+
+        assert!(
+            ui.contains("component(\"shell.status_bar\", {"),
+            "reactive shell chrome with custom slot must wrap in component():\n{ui}"
+        );
+        assert!(
+            ui.contains("crate::slots::live_clock(&state)"),
+            "slot inside owned-state component closure must pass `&state`:\n{ui}"
+        );
+        assert!(
+            !ui.contains("component(\"shell.label\""),
+            "static shell header must not get redundant component() wrapper:\n{ui}"
+        );
+        assert!(
+            !ui.contains("component(\"shell.divider\""),
+            "static shell divider must not get component() wrapper:\n{ui}"
+        );
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(src, &formatted, "shell chrome {name} must be rustfmt-clean");
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "exports a real crate, compiles it in release mode, and verifies granular rebuild counts and O(1) latency"]
+    fn exported_granular_rebuild_runtime_and_benchmark() {
+        use std::collections::BTreeMap;
+
+        use crate::description::{RepeaterBinding, Screen, Widget, WidgetNode};
+
+        let mut project = Project::new("GranularBench");
+        let mut tasks = Screen::start("Tasks");
+        tasks.root = WidgetNode::new(Widget::VStack { gap: Some(12.0) })
+            .with_child(
+                WidgetNode::new(Widget::Checkbox {
+                    label: "Show All".into(),
+                    checked: false,
+                })
+                .with_name("Show All"),
+            )
+            .with_child(
+                WidgetNode::new(Widget::VStack { gap: Some(8.0) })
+                    .with_name("Param List")
+                    .with_repeater(RepeaterBinding {
+                        collection: "state.params".into(),
+                        item_var: "param".into(),
+                        key: Some("id".into()),
+                        sample_data: Some(vec![serde_json::json!({
+                            "id": "p0",
+                            "name": "Gain",
+                            "enabled": true
+                        })]),
+                        sample_count: 3,
+                    })
+                    .with_child(
+                        WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+                            .with_child(
+                                WidgetNode::new(Widget::Label {
+                                    text: "Param".into(),
+                                })
+                                .with_binding("text", "param.name"),
+                            )
+                            .with_child(
+                                WidgetNode::new(Widget::Toggle {
+                                    label: "Active".into(),
+                                    on: true,
+                                })
+                                .with_binding("label", "param.name")
+                                .with_binding("on", "param.enabled"),
+                            ),
+                    ),
+            );
+
+        let mut shell = Screen::new_shell("App Shell");
+        shell.root = WidgetNode::new(Widget::VStack { gap: Some(0.0) })
+            .with_child(WidgetNode::new(Widget::RouteOutlet))
+            .with_child(
+                WidgetNode::new(Widget::HStack { gap: Some(8.0) })
+                    .with_name("Status Bar")
+                    .with_child(WidgetNode::new(Widget::Custom {
+                        type_name: "LiveClock".into(),
+                        properties: BTreeMap::new(),
+                    })),
+            );
+        project.screens = vec![tasks, shell];
+
+        let generated = generate(&project).expect("generate GranularBench");
+        let stage = std::env::temp_dir().join(format!(
+            "lumina-builder-granular-bench-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&stage);
+        let crate_dir = stage.join(&generated.crate_name);
+        write_to_dir(&crate_dir, &generated).expect("write exported crate");
+
+        // Expose generated modules as a library target so the integration test
+        // drives the untouched generated `src/ui.rs` verbatim.
+        std::fs::write(
+            crate_dir.join("src/lib.rs"),
+            "pub mod app;\npub mod slots;\npub mod ui;\n",
+        )
+        .expect("write src/lib.rs");
+
+        // Extend user-owned `src/app.rs` with a live clock signal + build counter.
+        let mut app_rs = std::fs::read_to_string(crate_dir.join("src/app.rs")).unwrap();
+        app_rs = app_rs.replace(
+            "pub params: Signal<Vec<ParamItem>>,",
+            "pub params: Signal<Vec<ParamItem>>,\n    pub clock: Signal<u32>,\n    pub clock_builds: std::rc::Rc<std::cell::Cell<u32>>,",
+        );
+        app_rs = app_rs.replace(
+            "params: Signal::new(Vec::new()),",
+            "params: Signal::new(Vec::new()),\n            clock: Signal::new(0),\n            clock_builds: std::rc::Rc::new(std::cell::Cell::new(0)),",
+        );
+        std::fs::write(crate_dir.join("src/app.rs"), app_rs).expect("update src/app.rs");
+
+        // Implement the user-owned live clock slot reading `state.clock`.
+        std::fs::write(
+            crate_dir.join("src/slots.rs"),
+            "use lumina_ui::prelude::*;\nuse crate::app::AppState;\n\npub fn live_clock(state: &AppState) -> View {\n    state.clock_builds.set(state.clock_builds.get() + 1);\n    label(&format!(\"Tick {}\", state.clock.get())).build()\n}\n",
+        )
+        .expect("write src/slots.rs");
+
+        // Integration test driving exported `ui::view(&state)` through a real
+        // `ViewTree`, `Effect`, `sync_components`, and `process_partial_updates`.
+        let test_src = r#"
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Instant;
+
+use granular_bench::app::{AppState, ParamItem};
+use granular_bench::ui;
+use lumina::{Effect, Signal, View, ViewTree};
+use lumina_ui::component::{process_partial_updates, sync_components};
+use lumina_ui::theme::{FrostedTheme, ObsidianTheme, ThemeContext};
+
+fn make_params(n: usize) -> Vec<ParamItem> {
+    (0..n)
+        .map(|i| ParamItem {
+            enabled: Signal::new(true),
+            id: format!("p{i}"),
+            name: format!("Param {i}"),
+        })
+        .collect()
+}
+
+fn measure_row_updates(row_count: usize) -> (u32, u32, usize, f64) {
+    ThemeContext::set_current(ThemeContext::new(FrostedTheme::new(), ObsidianTheme::new()));
+    let state = AppState::new();
+    let items = make_params(row_count);
+    let target_signal = items[row_count / 2].enabled.clone();
+    state.params.set_unchecked(items);
+
+    let root_builds = Rc::new(Cell::new(0u32));
+    let pending: Rc<RefCell<Option<View>>> = Rc::new(RefCell::new(None));
+    let _root_effect = {
+        let state = state.clone();
+        let root_builds = root_builds.clone();
+        let pending = pending.clone();
+        Effect::new(move || {
+            root_builds.set(root_builds.get() + 1);
+            *pending.borrow_mut() = Some(ui::view(&state));
+        })
+    };
+
+    let initial_view = pending.borrow_mut().take().expect("initial root view");
+    let mut tree = ViewTree::new(initial_view).expect("initial ViewTree");
+    sync_components(&tree);
+    tree.compute_layout(960.0, 640.0).expect("initial layout");
+    tree.clear_scene_cache_dirty();
+
+    assert_eq!(root_builds.get(), 1, "initial root build count");
+    assert_eq!(state.clock_builds.get(), 1, "initial shell clock build count");
+    let target_key = format!("tasks.param.p{}", row_count / 2);
+    assert!(
+        tree.id_for_key(&target_key).is_some(),
+        "repeater row component key `{target_key}` must be mounted in ViewTree"
+    );
+    assert!(
+        tree.id_for_key("shell.status_bar").is_some(),
+        "shell chrome component key `shell.status_bar` must be mounted in ViewTree"
+    );
+
+    // Warmup + 100 timed single-row mutations.
+    let mut total_patched = 0usize;
+    let mut samples_us = Vec::with_capacity(100);
+    for iter in 0..110usize {
+        let start = Instant::now();
+        target_signal.set(iter % 2 == 0);
+        let patched = process_partial_updates(&mut tree, |k, e| {
+            panic!("patch_subtree({k}) failed: {e}");
+        });
+        tree.clear_scene_cache_dirty();
+        let elapsed_us = start.elapsed().as_secs_f64() * 1_000_000.0;
+        if iter >= 10 {
+            total_patched += patched;
+            samples_us.push(elapsed_us);
+        }
+    }
+    samples_us.sort_by(|a, b| a.total_cmp(b));
+    let median_us = samples_us[samples_us.len() / 2];
+
+    // Shell live clock tick: must patch ONLY `shell.status_bar`, zero root rebuilds.
+    let clock_before = state.clock_builds.get();
+    state.clock.set(1);
+    let clock_patched = process_partial_updates(&mut tree, |k, e| {
+        panic!("clock patch_subtree({k}) failed: {e}");
+    });
+    assert_eq!(clock_patched, 1, "shell clock tick must patch exactly 1 component");
+    assert_eq!(state.clock_builds.get(), clock_before + 1);
+    assert_eq!(root_builds.get(), 1, "shell clock tick must not rebuild root view()");
+
+    // Screen-level UiState change: must patch ONLY NavigationStack's screen entry,
+    // zero root rebuilds, zero shell clock rebuilds.
+    let clock_before_screen = state.clock_builds.get();
+    state.ui.tasks_show_all.set(true);
+    let screen_patched = process_partial_updates(&mut tree, |k, e| {
+        panic!("screen patch_subtree({k}) failed: {e}");
+    });
+    assert_eq!(screen_patched, 1, "screen UiState edit must patch only the screen entry");
+    assert_eq!(root_builds.get(), 1, "screen edit must not rebuild root view()");
+    assert_eq!(
+        state.clock_builds.get(),
+        clock_before_screen,
+        "screen edit must not rebuild shell chrome"
+    );
+
+    (root_builds.get(), state.clock_builds.get(), total_patched, median_us)
+}
+
+#[test]
+fn granular_rebuild_isolation_and_scaling() {
+    let (roots_5, clocks_5, patched_5, med_5) = measure_row_updates(5);
+    let (roots_50, clocks_50, patched_50, med_50) = measure_row_updates(50);
+
+    eprintln!(
+        "exported granular bench: 5 rows median={med_5:.1}µs, 50 rows median={med_50:.1}µs (ratio={:.2}x)",
+        med_50 / med_5.max(0.1)
+    );
+
+    assert_eq!(roots_5, 1, "5-row run must never trigger root rebuild");
+    assert_eq!(roots_50, 1, "50-row run must never trigger root rebuild");
+    assert_eq!(clocks_5, 2, "5-row run: 1 initial + 1 explicit clock tick");
+    assert_eq!(clocks_50, 2, "50-row run: 1 initial + 1 explicit clock tick");
+    assert_eq!(patched_5, 100, "each of 100 row mutations must patch exactly 1 component");
+    assert_eq!(patched_50, 100, "each of 100 row mutations must patch exactly 1 component");
+}
+"#;
+        std::fs::create_dir_all(crate_dir.join("tests")).expect("create tests/");
+        std::fs::write(crate_dir.join("tests/granular_rebuild.rs"), test_src)
+            .expect("write tests/granular_rebuild.rs");
+
+        let target_dir = stage.join("target");
+        let output = Command::new("cargo")
+            .args([
+                "test",
+                "--release",
+                "--config",
+                "profile.release.lto=\"off\"",
+                "--config",
+                "profile.release.codegen-units=16",
+                "--test",
+                "granular_rebuild",
+                "--",
+                "--nocapture",
+            ])
+            .current_dir(&crate_dir)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("RUSTFLAGS", "-D warnings")
+            .output()
+            .expect("failed to invoke cargo test on exported crate");
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "exported granular rebuild test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("exported granular bench:"),
+            "expected benchmark measurement output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        for line in stderr.lines() {
+            if line.contains("exported granular bench:") {
+                eprintln!("{line}");
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&stage);
     }
 }

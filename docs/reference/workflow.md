@@ -83,6 +83,7 @@ When ready to ship native installers (`.app`/`.dmg`, `.deb`/AppImage/pacman, Por
 ## Design Principles
 
 - **Signal-native, not message-routed:** Generated code matches idiomatic hand-written `lumina-ui` apps, with value-bearing and repeater arguments passed directly to handlers.
+- **Granular rebuilds by default:** Route screens are isolated by `NavigationStack`'s per-entry `component(...)`, overlay screens by `StandardResolver`'s per-presentation `Effect`, reactive App Shell chrome regions by `component("shell.<name>", ...)`, and repeater items by `component("<screen>.<item>.<key>", ...)` (falling back to loop index when `key` is unset) — so mutating one row's signal or a shell status indicator patches only that subtree instead of rebuilding the screen.
 - **Navigation is structural:** Screen routing and overlays need no user handler code unless driven conditionally from logic.
 - **Clean file boundary:** Generated code (`ui.rs`, `main.rs`) and user code (`app.rs`, `slots.rs`, `Cargo.toml`) never share a file after the initial scaffold.
 - **Zero lock-in:** Output is `rustfmt`-clean Rust with no proprietary runtime; you can stop re-exporting and maintain the crate by hand at any point.

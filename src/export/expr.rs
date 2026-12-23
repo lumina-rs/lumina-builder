@@ -271,10 +271,16 @@ impl Expr {
             Expr::Closure { body, .. } if matches!(**body, Expr::Block { .. }) => {
                 self.render_overflowed(indent)
             }
-            Expr::Closure { .. } => match self.flat() {
-                Some(flat) if indent + flat.len() <= MAX_WIDTH => flat,
-                _ => self.render_overflowed(indent),
-            },
+            Expr::Closure { params, body } => {
+                let rendered_body = body.render(indent);
+                if !rendered_body.contains('\n')
+                    && indent + params.len() + 1 + rendered_body.len() <= MAX_WIDTH
+                {
+                    format!("{params} {rendered_body}")
+                } else {
+                    self.render_overflowed(indent)
+                }
+            }
             Expr::Match { scrutinee, arms } => {
                 let arm_indent = indent + STEP;
                 let arm_pad = pad(arm_indent);
@@ -453,10 +459,9 @@ fn broken_args(name: &str, open: &str, close: &str, args: &[Expr], indent: usize
 /// Renders `name<open>..., last<close>` with `last` hanging off the opening
 /// line, when the last argument is block-like and the opening line fits.
 ///
-/// A delimited argument — a `vec![..]`, a capture block — only hangs when it is
-/// the *only* argument; alongside others it would bury itself, so `rustfmt`
-/// indents every argument instead. A trailing closure always hangs, which is
-/// what keeps a row builder attached to the widget it belongs to.
+/// A `vec![..]` or slice only hangs when it is the *only* argument; alongside
+/// others it would bury itself, so `rustfmt` indents every argument instead.
+/// Trailing closures and `{ .. }` blocks hang whenever the opening line fits.
 fn overflow_last(
     name: &str,
     open: &str,
@@ -468,16 +473,25 @@ fn overflow_last(
     if !last.overflows() {
         return None;
     }
-    if !rest.is_empty() && !matches!(last, Expr::Closure { .. }) {
+    if !rest.is_empty()
+        && !matches!(
+            last,
+            Expr::Closure { .. } | Expr::Block { .. } | Expr::StmtsBlock { .. }
+        )
+    {
         return None;
     }
     let mut prefix = format!("{name}{open}");
     if !rest.is_empty() {
-        prefix.push_str(&flat_list(rest)?);
+        let rest_flat = flat_list(rest)?;
+        if rest_flat.len() > CALL_WIDTH {
+            return None;
+        }
+        prefix.push_str(&rest_flat);
         prefix.push_str(", ");
     }
     let body = last.render_overflowed(indent);
-    let budget = if rest.is_empty() && body.contains('\n') {
+    let budget = if body.contains('\n') {
         MAX_WIDTH
     } else {
         CALL_WIDTH
@@ -791,6 +805,30 @@ mod tests {
              \x20   ])\n\
              \x20   .gap(Space::Lg)\n\
              \x20   .build()"
+        );
+    }
+
+    #[test]
+    fn trailing_block_hangs_after_earlier_arg_when_opening_fits() {
+        let expr = Expr::call(
+            "component",
+            vec![
+                Expr::atom("\"shell.nav\""),
+                Expr::Block {
+                    stmts: vec!["let state = state.clone();".to_string()],
+                    tail: Box::new(Expr::Closure {
+                        params: "move ||".to_string(),
+                        body: Box::new(label("Nav")),
+                    }),
+                },
+            ],
+        );
+        assert_eq!(
+            expr.render(4),
+            "component(\"shell.nav\", {\n\
+             \x20       let state = state.clone();\n\
+             \x20       move || label(\"Nav\").build()\n\
+             \x20   })"
         );
     }
 }

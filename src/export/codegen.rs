@@ -2333,11 +2333,15 @@ fn app_rs(idents: &IdentMap, has_ui_state: bool) -> String {
         } else {
             out.push_str("#[derive(Clone)]\n");
         }
-        let _ = writeln!(out, "pub struct {} {{", rep.struct_name);
-        for f in &rep.fields {
-            let _ = writeln!(out, "    pub {}: {},", f.name, f.ty);
+        if rep.fields.is_empty() {
+            let _ = writeln!(out, "pub struct {} {{}}\n", rep.struct_name);
+        } else {
+            let _ = writeln!(out, "pub struct {} {{", rep.struct_name);
+            for f in &rep.fields {
+                let _ = writeln!(out, "    pub {}: {},", f.name, f.ty);
+            }
+            out.push_str("}\n\n");
         }
-        out.push_str("}\n\n");
     }
 
     out.push_str("/// The application state. Every field is a cheap, cloneable handle (a\n");

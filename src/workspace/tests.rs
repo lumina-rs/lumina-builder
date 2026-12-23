@@ -680,8 +680,17 @@ fn sample_project_exports_cleanly_with_navigation_and_handlers() {
         .filter(|c| !c.is_whitespace())
         .collect();
     assert!(
-        normalized_ui.contains("state.tasks.get().iter()"),
+        normalized_ui.contains("state.tasks.get().into_iter()"),
         "Taskflow repeater should read state.tasks reactively"
+    );
+    assert!(
+        generated
+            .ui_rs
+            .contains("component(format!(\"tasks.task.{}\", task.id),")
+            && generated
+                .ui_rs
+                .contains("component(\"shell.desktop_sidebar\","),
+        "Taskflow export should wrap repeater rows and reactive App Shell chrome in component()"
     );
     assert!(
         generated

@@ -649,6 +649,7 @@ impl<'a> Lowerer<'a> {
             "toolbar",
             "status_bar",
             "color_picker",
+            "component",
             "date_picker",
             "calendar",
             "file_picker",
@@ -704,12 +705,17 @@ impl<'a> Lowerer<'a> {
         let mut ctx = NodeContext {
             screen_idx: 0,
             screen: &def.name,
+            screen_slug: ident.fn_name.clone(),
             needs_theme: false,
             uses_state: false,
+            state_is_owned: false,
             is_shell: false,
+            in_shell_chrome: false,
             uses_outlet: false,
             is_elevated_overlay_root: false,
             in_repeater: false,
+            repeater_stack: Vec::new(),
+            component_keys: Deduper::new(),
             component: Some(ComponentScope {
                 def,
                 prop_params,
@@ -785,15 +791,31 @@ impl<'a> Lowerer<'a> {
         overlays: &OverlayPlan,
     ) -> Result<LoweredTree, ExportError> {
         let before = self.fields.len();
+        let screen_slug = self
+            .idents
+            .screens()
+            .get(screen_idx)
+            .map(|s| {
+                s.view_fn
+                    .strip_suffix("_view")
+                    .unwrap_or(&s.view_fn)
+                    .to_string()
+            })
+            .unwrap_or_else(|| field_ident(&screen.name));
         let mut ctx = NodeContext {
             screen_idx,
             screen: &screen.name,
+            screen_slug,
             needs_theme: false,
             uses_state: false,
+            state_is_owned: false,
             is_shell: screen.is_shell,
+            in_shell_chrome: false,
             uses_outlet: false,
             is_elevated_overlay_root: screen.presentation.uses_elevated_panel(),
             in_repeater: false,
+            repeater_stack: Vec::new(),
+            component_keys: Deduper::new(),
             component: None,
         };
         let view = if screen.root.is_hidden_everywhere() {
@@ -930,6 +952,12 @@ impl<'a> Lowerer<'a> {
             && node.responsive.values().any(|ov| ov.has_layout_override());
         let has_resp_builder = responsive_touches_widget_builder(node);
 
+        let wrap_shell_children = ctx.is_shell
+            && !ctx.in_shell_chrome
+            && ctx.component.is_none()
+            && !ctx.in_repeater
+            && node_contains_outlet(node);
+
         // Fast path: no dynamic child visibility, mixed ComponentSlot siblings,
         // responsive layout, or builder-level overrides.
         // Produces byte-identical output for projects without responsive overrides.
@@ -945,44 +973,13 @@ impl<'a> Lowerer<'a> {
                     .unwrap_or_else(|| "children".to_string());
                 ChildrenExpr::Slot(slot_var)
             } else if let Some(rep) = active_repeater {
-                let collection = rep.collection.trim();
-                if collection == "state" || collection.starts_with("state.") {
-                    ctx.uses_state = true;
-                }
-                let raw_var = rep.item_var.trim();
-                let item_var = if raw_var.is_empty() { "item" } else { raw_var };
-                let key_field = rep.key.as_deref().map(str::trim).filter(|k| !k.is_empty());
-
-                let visible_count = visible_children.len();
-                let prev_in_rep = ctx.in_repeater;
-                ctx.in_repeater = true;
-                let template_children: Vec<Expr> = visible_children
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, c)| {
-                        let mut expr = self.node(c, overlays, ctx)?;
-                        if let Some(key) = key_field {
-                            let key_expr = if visible_count == 1 {
-                                format!("format!(\"{{}}\", {item_var}.{key})")
-                            } else {
-                                format!("format!(\"{{}}-{idx}\", {item_var}.{key})")
-                            };
-                            expr = expr.method("key", vec![Expr::atom(key_expr)]);
-                        }
-                        Ok(expr)
-                    })
-                    .collect::<Result<_, ExportError>>()?;
-                ctx.in_repeater = prev_in_rep;
-
-                let expr =
-                    build_repeater_iter(collection, item_var, template_children.clone(), false);
-                let toolbar_expr =
-                    build_repeater_iter(collection, item_var, template_children, true);
+                let (expr, toolbar_expr) =
+                    self.lower_repeater_children(rep, visible_children, overlays, ctx)?;
                 ChildrenExpr::Iter { expr, toolbar_expr }
             } else {
                 let static_children: Vec<Expr> = visible_children
                     .into_iter()
-                    .map(|c| self.node(c, overlays, ctx))
+                    .map(|c| self.lower_child_node(c, wrap_shell_children, overlays, ctx))
                     .collect::<Result<_, _>>()?;
                 ChildrenExpr::Static(static_children)
             };
@@ -1063,7 +1060,8 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 } else {
-                    let lowered = self.node(child, overlays, ctx)?;
+                    let lowered =
+                        self.lower_child_node(child, wrap_shell_children, overlays, ctx)?;
                     let push_stmt =
                         BlockStmt::Expr(Expr::call(format!("{children_var}.push"), vec![lowered]));
                     if let Some(c) = cond {
@@ -1077,6 +1075,15 @@ impl<'a> Lowerer<'a> {
                 }
             }
             Vec::new()
+        } else if let Some(rep) = active_repeater {
+            hoisted_children = true;
+            let (iter_expr, _) =
+                self.lower_repeater_children(rep, visible_children, overlays, ctx)?;
+            prelude.push(BlockStmt::Let {
+                name: children_var.to_string(),
+                value: iter_expr,
+            });
+            Vec::new()
         } else if sole_slot_child {
             hoisted_children = true;
             let slot_var = ctx
@@ -1087,7 +1094,7 @@ impl<'a> Lowerer<'a> {
         } else {
             visible_children
                 .into_iter()
-                .map(|c| self.node(c, overlays, ctx))
+                .map(|c| self.lower_child_node(c, wrap_shell_children, overlays, ctx))
                 .collect::<Result<_, _>>()?
         };
 
@@ -1178,6 +1185,245 @@ impl<'a> Lowerer<'a> {
             node,
             wrap_control_size(node, wrap_tooltip(node, apply_accessibility(node, expr))),
         ))
+    }
+
+    /// Lowers a container child, wrapping reactive App Shell chrome siblings
+    /// in `component("shell.<name>", ...)` so shell updates do not rebuild the
+    /// `NavigationStack` or active screen.
+    fn lower_child_node(
+        &mut self,
+        child: &WidgetNode,
+        wrap_shell_children: bool,
+        overlays: &OverlayPlan,
+        ctx: &mut NodeContext,
+    ) -> Result<Expr, ExportError> {
+        if wrap_shell_children
+            && !node_contains_outlet(child)
+            && !matches!(child.widget, Widget::Spacer { .. } | Widget::Divider { .. })
+        {
+            self.lower_shell_chrome_child(child, overlays, ctx)
+        } else {
+            self.node(child, overlays, ctx)
+        }
+    }
+
+    /// Lowers one App Shell chrome subtree and wraps it in `component(...)`
+    /// whenever it reads `state` (nav highlight, `UiState` controls, slots, or
+    /// repeaters), isolating shell chrome from the `RouteOutlet` screen.
+    fn lower_shell_chrome_child(
+        &mut self,
+        child: &WidgetNode,
+        overlays: &OverlayPlan,
+        ctx: &mut NodeContext,
+    ) -> Result<Expr, ExportError> {
+        let prev_uses_state = ctx.uses_state;
+        let prev_needs_theme = ctx.needs_theme;
+        let prev_state_is_owned = ctx.state_is_owned;
+        let prev_in_shell_chrome = ctx.in_shell_chrome;
+
+        ctx.uses_state = false;
+        ctx.needs_theme = false;
+        ctx.state_is_owned = true;
+        ctx.in_shell_chrome = true;
+
+        let expr = self.node(child, overlays, ctx)?;
+
+        let child_uses_state = ctx.uses_state || expr_uses_ident(&expr, "state");
+        let child_needs_theme = ctx.needs_theme;
+
+        ctx.uses_state = prev_uses_state || child_uses_state;
+        ctx.state_is_owned = prev_state_is_owned;
+        ctx.in_shell_chrome = prev_in_shell_chrome;
+
+        if child_uses_state {
+            ctx.needs_theme = prev_needs_theme;
+            let stem = field_ident(child.display_name());
+            let key = ctx.component_keys.unique(&format!("shell.{stem}"));
+            Ok(wrap_in_component_call(
+                string(&key),
+                expr,
+                vec!["let state = state.clone();".to_string()],
+                child_needs_theme,
+            ))
+        } else {
+            ctx.needs_theme = prev_needs_theme || child_needs_theme;
+            Ok(expr)
+        }
+    }
+
+    /// Lowers a repeater container's template children into `(iter_expr, toolbar_iter_expr)`.
+    ///
+    /// Outside reusable component definitions (`ctx.component.is_none()`), each
+    /// template child is wrapped in `component(<key>, ...)` so per-item signal
+    /// changes patch only that item's subtree instead of rebuilding the screen.
+    fn lower_repeater_children(
+        &mut self,
+        rep: &crate::description::RepeaterBinding,
+        visible_children: Vec<&WidgetNode>,
+        overlays: &OverlayPlan,
+        ctx: &mut NodeContext,
+    ) -> Result<(Expr, Expr), ExportError> {
+        let collection = rep.collection.trim();
+        if collection == "state" || collection.starts_with("state.") {
+            ctx.uses_state = true;
+        }
+        let raw_var = rep.item_var.trim();
+        let item_var = if raw_var.is_empty() { "item" } else { raw_var };
+        let key_field = rep.key.as_deref().map(str::trim).filter(|k| !k.is_empty());
+
+        let visible_count = visible_children.len();
+        if visible_count == 0 {
+            return Ok((Expr::Vector(Vec::new()), Expr::Vector(Vec::new())));
+        }
+
+        // Reusable `ComponentDef` bodies can be instantiated multiple times on
+        // the same screen and may capture borrowed `&str` props, so keep plain
+        // keyed iteration there to avoid cross-instance registry collisions.
+        if ctx.component.is_some() {
+            let prev_in_rep = ctx.in_repeater;
+            ctx.in_repeater = true;
+            let template_children: Vec<Expr> = visible_children
+                .into_iter()
+                .enumerate()
+                .map(|(idx, c)| {
+                    let mut expr = self.node(c, overlays, ctx)?;
+                    if let Some(key) = key_field {
+                        let key_expr = if visible_count == 1 {
+                            format!("format!(\"{{}}\", {item_var}.{key})")
+                        } else {
+                            format!("format!(\"{{}}-{idx}\", {item_var}.{key})")
+                        };
+                        expr = expr.method("key", vec![Expr::atom(key_expr)]);
+                    }
+                    Ok(expr)
+                })
+                .collect::<Result<_, ExportError>>()?;
+            ctx.in_repeater = prev_in_rep;
+            let params = format!("|{item_var}|");
+            let expr = build_repeater_iter(
+                collection,
+                &params,
+                false,
+                false,
+                template_children.clone(),
+                false,
+            );
+            let toolbar_expr =
+                build_repeater_iter(collection, &params, false, false, template_children, true);
+            return Ok((expr, toolbar_expr));
+        }
+
+        let is_state_signal = super::idents::state_repeater_field(collection).is_some();
+        let use_into_iter = is_state_signal && visible_count == 1;
+        let idx_var = key_field
+            .is_none()
+            .then(|| choose_repeater_idx_var(item_var, &ctx.repeater_stack));
+        let own_key_expr = match (key_field, idx_var.as_deref()) {
+            (Some(k), _) => format!("{item_var}.{k}"),
+            (None, Some(idx)) => idx.to_string(),
+            (None, None) => "idx".to_string(),
+        };
+        let prefix = if ctx.repeater_stack.is_empty() {
+            let base = format!("{}.{}", ctx.screen_slug, field_ident(item_var));
+            ctx.component_keys.unique(&base)
+        } else {
+            ctx.component_keys.unique(&field_ident(item_var))
+        };
+
+        let prev_in_rep = ctx.in_repeater;
+        ctx.in_repeater = true;
+        let mut any_child_used_item = false;
+        let mut wrapped_children: Vec<Expr> = Vec::with_capacity(visible_count);
+
+        for (child_idx, c) in visible_children.into_iter().enumerate() {
+            let key_fmt = build_repeater_key_format(
+                &ctx.repeater_stack,
+                &prefix,
+                &own_key_expr,
+                child_idx,
+                visible_count,
+            );
+
+            ctx.repeater_stack.push(RepeaterFrame {
+                item_var: item_var.to_string(),
+                prefix: prefix.clone(),
+                key_expr: own_key_expr.clone(),
+            });
+            let prev_uses_state = ctx.uses_state;
+            let prev_needs_theme = ctx.needs_theme;
+            let prev_state_is_owned = ctx.state_is_owned;
+
+            ctx.uses_state = false;
+            ctx.needs_theme = false;
+            ctx.state_is_owned = true;
+
+            let child_expr = self.node(c, overlays, ctx)?;
+
+            let child_uses_state = ctx.uses_state || expr_uses_ident(&child_expr, "state");
+            let child_needs_theme = ctx.needs_theme;
+
+            ctx.uses_state = prev_uses_state || child_uses_state;
+            ctx.needs_theme = prev_needs_theme;
+            ctx.state_is_owned = prev_state_is_owned;
+            ctx.repeater_stack.pop();
+
+            let uses_own_item = expr_uses_ident(&child_expr, item_var);
+            any_child_used_item |= uses_own_item;
+
+            let mut captures: Vec<String> = Vec::new();
+            if child_uses_state {
+                captures.push("let state = state.clone();".to_string());
+            }
+            for frame in &ctx.repeater_stack {
+                if expr_uses_ident(&child_expr, &frame.item_var) {
+                    captures.push(format!(
+                        "let {} = {}.clone();",
+                        frame.item_var, frame.item_var
+                    ));
+                }
+            }
+            if !use_into_iter && uses_own_item {
+                captures.push(format!("let {item_var} = {item_var}.clone();"));
+            }
+
+            wrapped_children.push(wrap_in_component_call(
+                Expr::atom(key_fmt),
+                child_expr,
+                captures,
+                child_needs_theme,
+            ));
+        }
+
+        ctx.in_repeater = prev_in_rep;
+
+        let item_param = if key_field.is_some() || any_child_used_item {
+            item_var.to_string()
+        } else {
+            format!("_{item_var}")
+        };
+        let params = match idx_var.as_deref() {
+            Some(idx) => format!("|({idx}, {item_param})|"),
+            None => format!("|{item_param}|"),
+        };
+        let enumerate = idx_var.is_some();
+
+        let expr = build_repeater_iter(
+            collection,
+            &params,
+            use_into_iter,
+            enumerate,
+            wrapped_children.clone(),
+            false,
+        );
+        let toolbar_expr = build_repeater_iter(
+            collection,
+            &params,
+            use_into_iter,
+            enumerate,
+            wrapped_children,
+            true,
+        );
+        Ok((expr, toolbar_expr))
     }
 
     /// Lowers a container whose children were already built into `let mut <children_var>`.
@@ -1592,7 +1838,11 @@ impl<'a> Lowerer<'a> {
                 let mut args: Vec<Expr> = Vec::new();
                 if callee.uses_state {
                     ctx.uses_state = true;
-                    args.push(Expr::atom("state"));
+                    args.push(Expr::atom(if ctx.state_is_owned {
+                        "&state"
+                    } else {
+                        "state"
+                    }));
                 }
                 if !callee.state_fields.is_empty() {
                     if ctx.in_repeater {
@@ -2975,7 +3225,11 @@ impl<'a> Lowerer<'a> {
                             {
                                 ctx.uses_state = true;
                             }
-                            Expr::atom(trimmed)
+                            if ctx.state_is_owned && trimmed == "state" {
+                                Expr::atom("&state")
+                            } else {
+                                Expr::atom(trimmed)
+                            }
                         })
                         .collect();
                     let mut e = Expr::call(&manifest.constructor, args);
@@ -3025,7 +3279,11 @@ impl<'a> Lowerer<'a> {
                     ctx.uses_state = true;
                     Expr::call(
                         format!("crate::slots::{fn_name}"),
-                        vec![Expr::atom("state")],
+                        vec![Expr::atom(if ctx.state_is_owned {
+                            "&state"
+                        } else {
+                            "state"
+                        })],
                     )
                 }
             }
@@ -3588,16 +3846,31 @@ struct ComponentScope<'a> {
     comp_field_names: Deduper,
 }
 
+/// Enclosing repeater frame used to compose globally unique keys and
+/// capture outer loop items for nested repeaters.
+struct RepeaterFrame {
+    item_var: String,
+    prefix: String,
+    key_expr: String,
+}
+
 /// What the enclosing view function has to provide for the node being lowered.
 struct NodeContext<'a> {
     screen_idx: usize,
     screen: &'a str,
+    screen_slug: String,
     needs_theme: bool,
     uses_state: bool,
+    /// True inside a `component(..., { let state = state.clone(); move || ... })`
+    /// closure where `state` is owned `AppState` rather than `&AppState`.
+    state_is_owned: bool,
     is_shell: bool,
+    in_shell_chrome: bool,
     uses_outlet: bool,
     is_elevated_overlay_root: bool,
     in_repeater: bool,
+    repeater_stack: Vec<RepeaterFrame>,
+    component_keys: Deduper,
     component: Option<ComponentScope<'a>>,
 }
 
@@ -3723,13 +3996,14 @@ impl ChildrenExpr {
     }
 }
 
-/// Builds `{collection}.get().iter().map(|{item_var}| ...).collect::<Vec<_>>()`
-/// for scaffolded `state.<field>` (`Signal<Vec<Item>>`) repeaters, or
-/// `{collection}.iter()...` for arbitrary iterable expressions (using
-/// `flat_map` when the template has multiple direct children).
+/// Builds `{collection}.get().into_iter()` / `.iter()` with `.map(...)` or
+/// `.flat_map(...)` and `.collect::<Vec<_>>()` for a repeater container.
+#[allow(clippy::too_many_arguments)]
 fn build_repeater_iter(
     collection: &str,
-    item_var: &str,
+    params: &str,
+    use_into_iter: bool,
+    enumerate: bool,
     children: Vec<Expr>,
     wrap_toolbar: bool,
 ) -> Expr {
@@ -3743,17 +4017,23 @@ fn build_repeater_iter(
     if children.is_empty() {
         return Expr::Vector(Vec::new());
     }
-    let head = if super::idents::state_repeater_field(collection).is_some() {
-        Expr::path_chain(collection).method0("get").method0("iter")
+    let mut head = if super::idents::state_repeater_field(collection).is_some() {
+        let iter_method = if use_into_iter { "into_iter" } else { "iter" };
+        Expr::path_chain(collection)
+            .method0("get")
+            .method0(iter_method)
     } else {
         Expr::path_chain(collection).method0("iter")
     };
+    if enumerate {
+        head = head.method0("enumerate");
+    }
     if children.len() == 1 {
         let body = children.remove(0);
         head.method(
             "map",
             vec![Expr::Closure {
-                params: format!("|{item_var}|"),
+                params: params.to_string(),
                 body: Box::new(body),
             }],
         )
@@ -3762,12 +4042,239 @@ fn build_repeater_iter(
         head.method(
             "flat_map",
             vec![Expr::Closure {
-                params: format!("|{item_var}|"),
+                params: params.to_string(),
                 body: Box::new(Expr::Vector(children)),
             }],
         )
         .method0("collect::<Vec<_>>")
     }
+}
+
+/// Returns `true` when `node` is a `RouteOutlet` or contains a visible
+/// `RouteOutlet` descendant.
+fn node_contains_outlet(node: &WidgetNode) -> bool {
+    if node.is_hidden_everywhere() {
+        return false;
+    }
+    if matches!(node.widget, Widget::RouteOutlet) {
+        return true;
+    }
+    node.children.iter().any(node_contains_outlet) || node.states.values().any(node_contains_outlet)
+}
+
+/// Chooses an index variable name (`idx`, `idx2`, ...) that does not collide
+/// with `item_var` or any enclosing repeater's loop or index identifiers.
+fn choose_repeater_idx_var(item_var: &str, stack: &[RepeaterFrame]) -> String {
+    let clashes = |cand: &str| {
+        cand == item_var
+            || stack
+                .iter()
+                .any(|f| f.item_var == cand || f.key_expr == cand)
+    };
+    if !clashes("idx") {
+        return "idx".to_string();
+    }
+    let mut n = 2u32;
+    loop {
+        let cand = format!("idx{n}");
+        if !clashes(&cand) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
+/// Formats a `format!(...)` key expression combining all enclosing repeater
+/// frames and the current repeater's `(prefix, key_expr)`, inlining bare
+/// identifiers so generated code passes `clippy::uninlined_format_args`.
+fn build_repeater_key_format(
+    stack: &[RepeaterFrame],
+    prefix: &str,
+    key_expr: &str,
+    child_idx: usize,
+    visible_count: usize,
+) -> String {
+    let mut fmt = String::new();
+    let mut pos_args: Vec<&str> = Vec::new();
+    let segments = stack
+        .iter()
+        .map(|f| (f.prefix.as_str(), f.key_expr.as_str()))
+        .chain(std::iter::once((prefix, key_expr)));
+    for (i, (seg_prefix, seg_expr)) in segments.enumerate() {
+        if i > 0 {
+            fmt.push('.');
+        }
+        fmt.push_str(seg_prefix);
+        fmt.push('.');
+        if super::idents::is_simple_rust_ident(seg_expr) {
+            fmt.push('{');
+            fmt.push_str(seg_expr);
+            fmt.push('}');
+        } else {
+            fmt.push_str("{}");
+            pos_args.push(seg_expr);
+        }
+    }
+    if visible_count > 1 {
+        fmt.push('-');
+        fmt.push_str(&child_idx.to_string());
+    }
+    if pos_args.is_empty() {
+        format!("format!(\"{fmt}\")")
+    } else {
+        format!("format!(\"{fmt}\", {})", pos_args.join(", "))
+    }
+}
+
+/// Wraps a lowered subtree in `component(key_expr, ...)` with optional
+/// `let ... = ...;` captures and inner `let theme = ThemeContext::current_theme();`.
+fn wrap_in_component_call(
+    key_expr: Expr,
+    body: Expr,
+    captures: Vec<String>,
+    needs_theme: bool,
+) -> Expr {
+    let closure_body = if needs_theme {
+        let theme_stmt = "let theme = ThemeContext::current_theme();".to_string();
+        match body {
+            Expr::Block { mut stmts, tail } => {
+                stmts.insert(0, theme_stmt);
+                Expr::Block { stmts, tail }
+            }
+            Expr::StmtsBlock { mut stmts, tail } => {
+                stmts.insert(0, BlockStmt::Raw(theme_stmt));
+                Expr::StmtsBlock { stmts, tail }
+            }
+            other => Expr::Block {
+                stmts: vec![theme_stmt],
+                tail: Box::new(other),
+            },
+        }
+    } else {
+        body
+    };
+    let closure = Expr::Closure {
+        params: "move ||".to_string(),
+        body: Box::new(closure_body),
+    };
+    let build_arg = if captures.is_empty() {
+        closure
+    } else {
+        Expr::Block {
+            stmts: captures,
+            tail: Box::new(closure),
+        }
+    };
+    Expr::call("component", vec![key_expr, build_arg])
+}
+
+/// Returns `true` if `expr` references `ident` as a free Rust identifier
+/// (skipping string/char literals, `.field` accesses, and `::path` segments).
+fn expr_uses_ident(expr: &Expr, ident: &str) -> bool {
+    match expr {
+        Expr::Atom(text) => text_uses_ident(text, ident),
+        Expr::Call { name, args } => {
+            text_uses_ident(name, ident) || args.iter().any(|a| expr_uses_ident(a, ident))
+        }
+        Expr::Vector(items) | Expr::Slice(items) => items.iter().any(|i| expr_uses_ident(i, ident)),
+        Expr::Chain { head, links } => {
+            expr_uses_ident(head, ident)
+                || links
+                    .iter()
+                    .any(|l| l.args.iter().any(|a| expr_uses_ident(a, ident)))
+        }
+        Expr::Block { stmts, tail } => {
+            stmts.iter().any(|s| text_uses_ident(s, ident)) || expr_uses_ident(tail, ident)
+        }
+        Expr::StmtsBlock { stmts, tail } => {
+            stmts.iter().any(|s| block_stmt_uses_ident(s, ident)) || expr_uses_ident(tail, ident)
+        }
+        Expr::IfElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            text_uses_ident(cond, ident)
+                || expr_uses_ident(then_branch, ident)
+                || expr_uses_ident(else_branch, ident)
+        }
+        Expr::Closure { body, .. } => expr_uses_ident(body, ident),
+        Expr::Match { scrutinee, arms } => {
+            text_uses_ident(scrutinee, ident)
+                || arms.iter().any(|(_, arm)| expr_uses_ident(arm, ident))
+        }
+    }
+}
+
+fn block_stmt_uses_ident(stmt: &BlockStmt, ident: &str) -> bool {
+    match stmt {
+        BlockStmt::Raw(s) => text_uses_ident(s, ident),
+        BlockStmt::Let { value, .. } => expr_uses_ident(value, ident),
+        BlockStmt::Expr(e) => expr_uses_ident(e, ident),
+        BlockStmt::If { cond, body } => {
+            text_uses_ident(cond, ident) || body.iter().any(|s| block_stmt_uses_ident(s, ident))
+        }
+    }
+}
+
+fn text_uses_ident(text: &str, ident: &str) -> bool {
+    if ident.is_empty() || !text.contains(ident) {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    let ident_bytes = ident.as_bytes();
+    let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'\'' => {
+                // Distinguish char literal `'x'` / `'\n'` from lifetime `'a`.
+                if i + 2 < bytes.len() && bytes[i + 1] == b'\\' {
+                    i += 2;
+                    while i < bytes.len() && bytes[i] != b'\'' {
+                        i += 1;
+                    }
+                    if i < bytes.len() {
+                        i += 1;
+                    }
+                } else if i + 2 < bytes.len() && bytes[i + 2] == b'\'' {
+                    i += 3;
+                } else {
+                    i += 1;
+                }
+            }
+            b if is_id(b) => {
+                let start = i;
+                while i < bytes.len() && is_id(bytes[i]) {
+                    i += 1;
+                }
+                if &bytes[start..i] == ident_bytes {
+                    let prev_non_ws = bytes[..start]
+                        .iter()
+                        .rposition(|c| !c.is_ascii_whitespace());
+                    let prev = prev_non_ws.map(|idx| bytes[idx]);
+                    if !matches!(prev, Some(b'.') | Some(b':')) {
+                        return true;
+                    }
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    false
 }
 
 fn prop_rust_ty(kind: &ComponentPropKind) -> &'static str {
@@ -5243,6 +5750,47 @@ mod tests {
             generated.ui_rs.matches(".tabular_nums()").count() >= 2,
             "Expected .tabular_nums() on Label and RichLabel:\n{}",
             generated.ui_rs
+        );
+    }
+
+    #[test]
+    fn text_uses_ident_ignores_literals_fields_paths_and_substrings() {
+        assert!(text_uses_ident("state.ui.search", "state"));
+        assert!(text_uses_ident("&state", "state"));
+        assert!(text_uses_ident("format!(\"x.{}\", task.id)", "task"));
+        assert!(!text_uses_ident("label(\"Enter state\")", "state"));
+        assert!(!text_uses_ident("item.state", "state"));
+        assert!(!text_uses_ident("Screen::state", "state"));
+        assert!(!text_uses_ident("my_state.value", "state"));
+        assert!(!text_uses_ident("'s'", "s"));
+    }
+
+    #[test]
+    fn build_repeater_key_format_inlines_bare_idents_and_composes_nested() {
+        assert_eq!(
+            build_repeater_key_format(&[], "tasks.task", "task.id", 0, 1),
+            "format!(\"tasks.task.{}\", task.id)"
+        );
+        assert_eq!(
+            build_repeater_key_format(&[], "main.chart", "idx", 0, 1),
+            "format!(\"main.chart.{idx}\")"
+        );
+        assert_eq!(
+            build_repeater_key_format(&[], "main.row", "row.id", 1, 2),
+            "format!(\"main.row.{}-1\", row.id)"
+        );
+        let stack = vec![RepeaterFrame {
+            item_var: "group".to_string(),
+            prefix: "main.group".to_string(),
+            key_expr: "group.id".to_string(),
+        }];
+        assert_eq!(
+            build_repeater_key_format(&stack, "item", "item.id", 0, 1),
+            "format!(\"main.group.{}.item.{}\", group.id, item.id)"
+        );
+        assert_eq!(
+            build_repeater_key_format(&stack, "item", "idx", 0, 1),
+            "format!(\"main.group.{}.item.{idx}\", group.id)"
         );
     }
 }
