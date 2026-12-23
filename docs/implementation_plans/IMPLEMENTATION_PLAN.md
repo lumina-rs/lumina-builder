@@ -1388,7 +1388,7 @@ Inspect and edit running Lumina applications from the builder.
 - [x] Keyed runtime style/text override patching in `lumina::ViewTree` (survives `set_root` & `patch_subtree`, restores tokens/base values on clear, auto-clears on disconnect in `lumina-ui`)
 - [x] Builder Live Inspector editing UI, diff/reset controls, and "Copy Rust" snippet export (Slice B)
 
-See [live-connect.md](live-connect.md) for the architecture, workflow, and Slice A / Slice B details.
+See [live-connect.md](../completed/live-connect.md) for the architecture, workflow, and Slice A / Slice B details.
 
 ---
 
@@ -1445,7 +1445,7 @@ All available features have Studio theme overrides implemented. Shared element t
 | 2 | Assets | Image/icon management, project asset sidebar | ✅ Complete |
 | 3 | Design Tokens | Reactive theming, custom theme builder, signal-driven tokens | ✅ Complete |
 | 4 | Accessibility | Live auditing overlay, simulation modes, audit reports & headless CI (§4.1–4.4 complete; §4.5 AI assistant deferred) | ✅ §4.1–4.4 Complete |
-| 5 | Live Connect | Runtime inspection of running Lumina apps | Not started |
+| 5 | Live Connect | Runtime inspection, live style editing, and Trace Scope | ✅ Complete |
 | 6 | Hot Reload | Scripting layer, incremental recompilation | Not started |
 
 Phases 7–11 (AI wiring, state machines, collaboration, marketplace, multi-target export) are documented in [`VISION.md`](VISION.md).

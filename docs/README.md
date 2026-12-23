@@ -7,8 +7,8 @@ index; when adding a doc, file it at creation:
 | Folder | What lives here | Examples |
 |---|---|---|
 | `reference/` | Evergreen descriptions of **shipped** systems and standing guidance — written in present tense, amended as the system evolves | `workflow.md`, `DESIGN_SYSTEM.md` |
-| `implementation_plans/` | Designs and plans for work **not yet done** (or still in progress), including the living roadmap and long-term vision | `IMPLEMENTATION_PLAN.md`, `VISION.md`, `live-connect.md` |
-| `completed/` | Plans whose work has fully landed — moved here from `implementation_plans/` when the work lands, and kept accurate as a record of what was decided and why | `export-navigation-codegen.md` |
+| `implementation_plans/` | Designs and plans for work **not yet done** (or still in progress), including the living roadmap and long-term vision | `IMPLEMENTATION_PLAN.md`, `VISION.md` |
+| `completed/` | Plans whose work has fully landed — moved here from `implementation_plans/` when the work lands, and kept accurate as a record of what was decided and why | `export-navigation-codegen.md`, `live-connect.md` |
 | `analyses/` | Point-in-time studies and audits — dated, not maintained | `SECURITY_AUDIT.md` |
 
 (`investigations/` — bug-diagnosis write-ups, as in lumina — appears when the
