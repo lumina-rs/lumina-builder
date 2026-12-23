@@ -2911,6 +2911,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn load_image_detects_animated_gif_and_static_png() {
         // Minimal valid 2-frame 1x1 red/green animated GIF89a.

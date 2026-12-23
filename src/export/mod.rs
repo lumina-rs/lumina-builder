@@ -4542,6 +4542,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&export_dir);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn animated_gif_export_uses_lean_raster_images_and_emits_playback_overrides() {
         use crate::description::{ImageFit, ImageLoopMode};
@@ -4627,6 +4628,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn texture_mask_export_emits_shorthand_config_and_enables_raster_images() {
         use crate::description::{TextureMaskFit, TextureMaskMode, TextureMaskStyle};
