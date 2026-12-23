@@ -2059,7 +2059,8 @@ pub fn render_button_with_dynamic_icon(
     .build()
 }
 
-/// Renders a clean thumbnail + metadata strip for Inspector and Asset Sidebar.
+/// Renders a clean full-width thumbnail preview + metadata strip for Inspector
+/// and Re-link modal.
 #[allow(clippy::too_many_arguments)]
 pub fn render_image_thumbnail(
     status: &ImageAssetStatus,
@@ -2068,7 +2069,7 @@ pub fn render_image_thumbnail(
     tint: Option<&ColorValue>,
     corner_radius: Option<f32>,
     playback: ImagePlayback,
-    size: (f32, f32),
+    height: f32,
     theme: &dyn Theme,
 ) -> View {
     let tc = theme.colors();
@@ -2080,9 +2081,28 @@ pub fn render_image_thumbnail(
         tint,
         corner_radius,
         playback,
-        ImageBoxSizing::fixed(size.0, size.1),
+        ImageBoxSizing {
+            width: lumina::Dimension::Percent(100.0),
+            height: lumina::Dimension::Px(height),
+        },
         theme,
     );
+    let preview = if matches!(status, ImageAssetStatus::Loaded(_)) {
+        View::new()
+            .style(
+                Style::new()
+                    .width_percent(100.0)
+                    .padding(Space::Xs)
+                    .background(tc.surface)
+                    .border(1.0, tc.border)
+                    .corner_radius(Radius::Md)
+                    .justify(JustifyContent::Center)
+                    .align(AlignItems::Center),
+            )
+            .child(preview)
+    } else {
+        preview
+    };
     let meta_text = match status {
         ImageAssetStatus::Loaded(loaded) => {
             let kind_label = if loaded.is_animated {

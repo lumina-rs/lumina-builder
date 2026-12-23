@@ -1185,7 +1185,7 @@ pub(super) fn build_property_editors(
                     playing: *playing,
                     loop_mode: *loop_mode,
                 },
-                (180.0, 96.0),
+                96.0,
                 theme,
             );
 

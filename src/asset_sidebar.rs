@@ -10,10 +10,8 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{
-    AlignItems, CursorStyle, DragData, EventResult, JustifyContent, Overflow, Signal, Style, View,
-    clone,
-};
+use lumina::{CursorStyle, DragData, EventResult, Overflow, Signal, Style, View, clone};
+use lumina_ui::ScrollController;
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::overlay::{Modal, Tooltip};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
@@ -21,7 +19,6 @@ use lumina_ui::widgets::{
     AlertVariant, ButtonVariant, ControlSize, TextFieldState, ToastHost, TreeNode, alert, button,
     dialog_shell, draggable, icon, panel, scroll_view, text_input, tree_view, with_control_size,
 };
-use lumina_ui::{Radius, ScrollController};
 
 use crate::assets::{
     AssetStore, AssetUsage, ImageAssetHealth, ImageDragPayload, ImagePlayback, format_bytes,
@@ -753,7 +750,7 @@ impl AssetSidebarState {
             None,
             Some(6.0),
             ImagePlayback::default(),
-            (220.0, 110.0),
+            110.0,
             &*theme,
         );
 
@@ -772,18 +769,7 @@ impl AssetSidebarState {
                 .gap(Space::Sm)
                 .build()
                 .fill_width(),
-            View::new()
-                .style(
-                    Style::new()
-                        .width_percent(100.0)
-                        .padding(Space::Sm)
-                        .background(tc.surface)
-                        .border(1.0, tc.border)
-                        .corner_radius(Radius::Md)
-                        .justify(JustifyContent::Center)
-                        .align(AlignItems::Center),
-                )
-                .child(preview),
+            preview,
         ])
         .gap(Space::Sm)
         .build()

@@ -1828,4 +1828,58 @@ fn inspector_image_shows_animation_controls_for_animated_or_overridden_images() 
         anim_labels.iter().any(|t| t == "Repeat Count"),
         "Repeat loop mode should render Repeat Count editor: {anim_labels:?}"
     );
+
+    // 3. Loaded image preview fills the inspector column width so ImageFit::Contain centers cleanly.
+    let tmp = std::env::temp_dir().join(format!(
+        "lumina_builder_inspector_thumb_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let img_path = tmp.join("square.png");
+    std::fs::write(
+        &img_path,
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ],
+    )
+    .unwrap();
+    let loaded_img = Inspecting::new(Widget::Image {
+        source: img_path.to_string_lossy().into_owned(),
+        fit: Some(crate::description::ImageFit::Contain),
+        alt: "Square".into(),
+        tint: None,
+        corner_radius: None,
+        playing: true,
+        loop_mode: None,
+    });
+    let root = View::new()
+        .style(Style::new().width(320.0).height(2400.0))
+        .child(loaded_img.inspector.build());
+    let mut tree = ViewTree::new(root).expect("loaded image inspector view");
+    tree.compute_layout_with_text(320.0, 2400.0, &mut FlatMeasurer)
+        .expect("loaded image layout");
+    let mut img_bounds = None;
+    let mut first_input_bounds = None;
+    tree.for_each_view(|v| {
+        if v.a11y().role == Role::Image && img_bounds.is_none() {
+            img_bounds = tree.get_bounds(v.id());
+        }
+        if v.a11y().role == Role::TextField && first_input_bounds.is_none() {
+            first_input_bounds = tree.get_bounds(v.id());
+        }
+    });
+    let img_b = img_bounds.expect("loaded image preview Role::Image");
+    let field_b = first_input_bounds.expect("inspector text field");
+    let img_center = img_b.x + img_b.width / 2.0;
+    let field_center = field_b.x + field_b.width / 2.0;
+    assert!(
+        (img_center - field_center).abs() <= 1.0,
+        "image preview center ({img_center}) must align with inspector field center ({field_center}); img={img_b:?}, field={field_b:?}"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
 }
