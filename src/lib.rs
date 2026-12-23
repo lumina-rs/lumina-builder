@@ -64,7 +64,7 @@ mod test_harness_e2e;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use lumina::{Color, Key, Signal, clone};
+use lumina::{Color, Key, Signal, StandardCommand, clone};
 use lumina_ui::CustomTheme;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::theme::ThemeContext;
@@ -573,7 +573,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         ws,
         appearance,
         actions,
-        prefs_state,
         kbd_state,
         shared_settings,
         widget_icons,
@@ -588,7 +587,6 @@ struct WorkspaceAppContext {
     ws: Workspace,
     appearance: LiveAppearance,
     actions: lumina_ui::ActionRegistry,
-    prefs_state: PreferencesState,
     kbd_state: KeyboardDirectoryState,
     shared_settings: Rc<RefCell<Settings>>,
     widget_icons: Rc<Cell<Option<WidgetIcons>>>,
@@ -634,7 +632,6 @@ pub(crate) fn build_test_workspace_app(
         ws: ws.clone(),
         appearance,
         actions,
-        prefs_state,
         kbd_state,
         shared_settings,
         widget_icons,
@@ -647,7 +644,6 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
         ws,
         appearance,
         actions,
-        prefs_state,
         kbd_state,
         shared_settings,
         widget_icons,
@@ -834,22 +830,6 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
             }),
         )
         .action(
-            keybindings::spec_for(keybindings::VIEW_CYCLE_ARTBOARD_PRESET),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                    ws.canvas.cycle_preset();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::VIEW_FLIP_ARTBOARD_ORIENTATION),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                    ws.canvas.flip_active_artboard_orientation();
-                }
-            }),
-        )
-        .action(
             keybindings::spec_for(keybindings::VIEW_UI_SCALE_UP),
             clone!([appearance, shared_settings, widget_icons, ws], move || {
                 if ws.has_open_modal() {
@@ -912,92 +892,49 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
                 }
             }),
         )
-        // ── File actions ───────────────────────────────────────────────
-        .action(
-            keybindings::spec_for(keybindings::FILE_NEW),
-            clone!([ws], move || {
-                let from_welcome = ws.is_only_welcome_modal_open();
-                if (!ws.has_open_modal() || from_welcome) && ws.new_project() && from_welcome {
-                    ws.welcome.visible.set(false);
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::FILE_OPEN),
-            clone!([ws], move || {
-                let from_welcome = ws.is_only_welcome_modal_open();
-                if (!ws.has_open_modal() || from_welcome) && ws.open_project() && from_welcome {
-                    ws.welcome.visible.set(false);
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::FILE_SAVE),
-            clone!([ws], move || {
-                if !ws.has_open_modal() {
-                    ws.save();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::FILE_SAVE_AS),
-            clone!([ws], move || {
-                if !ws.has_open_modal() {
-                    ws.save_as();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::FILE_EXPORT),
-            clone!([ws], move || {
-                if !ws.has_open_modal() {
-                    ws.open_export();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::FILE_VERSION_HISTORY),
-            clone!([ws], move || {
-                if !ws.has_open_modal() {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    ws.show_version_history();
-                    #[cfg(target_arch = "wasm32")]
-                    let _ = &ws;
-                }
-            }),
-        )
-        // ── Preferences action ─────────────────────────────────────────
-        .action(
-            keybindings::spec_for(keybindings::APP_PREFERENCES),
-            clone!([ws, prefs_state => prefs], move || {
-                if prefs.visible.get_untracked() {
-                    // Closing via shortcut acts like Cancel — revert to snapshot.
-                    prefs.cancel();
-                } else if !ws.has_open_modal() {
-                    prefs.visible.set(true);
-                }
-            }),
-        )
-        // ── Undo/Redo actions ──────────────────────────────────────────
-        .action(
-            keybindings::spec_for(keybindings::EDIT_UNDO),
-            clone!([ws], move || {
-                if !ws.has_open_modal() {
+        // ── Menu-bound actions & responder-chain commands ──────────────
+        // Menu items own the live shortcut bindings via `AppBuilder::menu_bar`;
+        // their `ActionSpec`s are registered in `ActionRegistry` below so the
+        // Keyboard Directory, tooltips, and persisted rebindings stay live
+        // without duplicate shortcut registrations.
+        .menu_bar(clone!([ws], move |_cx| ws.menu_bar_items()))
+        .on_command(clone!([ws], move |cmd| {
+            if ws.has_open_modal() {
+                return false;
+            }
+            match cmd {
+                StandardCommand::Undo => {
                     ws.undo();
+                    true
                 }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::EDIT_REDO),
-            clone!([ws], move || {
-                if !ws.has_open_modal() {
+                StandardCommand::Redo => {
                     ws.redo();
+                    true
                 }
-            }),
-        )
-        // ── Canvas & workspace editing actions ─────────────────────────
-        .action(
-            keybindings::spec_for(keybindings::EDIT_DELETE),
+                StandardCommand::Cut if ws.is_screens_canvas_active() => {
+                    ws.canvas.cut_selected();
+                    true
+                }
+                StandardCommand::Copy if ws.is_screens_canvas_active() => {
+                    ws.canvas.copy_selected();
+                    true
+                }
+                StandardCommand::Paste if ws.is_screens_canvas_active() => {
+                    ws.canvas.paste();
+                    true
+                }
+                StandardCommand::SelectAll if ws.is_screens_canvas_active() => {
+                    ws.canvas.select_all();
+                    true
+                }
+                _ => false,
+            }
+        }))
+        // Alternate bindings for menu items that carry two physical keys
+        // (forward Delete alongside Backspace; `Cmd+=` alongside `Cmd++`).
+        .shortcut(
+            shortcuts::delete_selected_forward(),
+            "Delete selected (forward)",
             clone!([ws], move || {
                 if ws.has_open_modal() || ws.is_live_connect_active() {
                     return;
@@ -1018,152 +955,9 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
                 }
             }),
         )
-        .action(
-            keybindings::spec_for(keybindings::EDIT_CUT),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                    ws.canvas.cut_selected();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::EDIT_COPY),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                    ws.canvas.copy_selected();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::EDIT_PASTE),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                    ws.canvas.paste();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::EDIT_DUPLICATE),
-            clone!([ws], move || {
-                if ws.has_open_modal() || ws.is_live_connect_active() {
-                    return;
-                }
-                match ws.mode.get_untracked() {
-                    materials_view::WorkspaceMode::Screens => ws.canvas.duplicate_selected(),
-                    materials_view::WorkspaceMode::Flow => {
-                        if let flow_view::FlowSelection::Screen(idx) =
-                            ws.flow_view.selection.get_untracked()
-                        {
-                            ws.duplicate_screen(idx);
-                        }
-                    }
-                    materials_view::WorkspaceMode::Materials => {
-                        ws.materials_view.duplicate_selected()
-                    }
-                    _ => {}
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::EDIT_SELECT_ALL),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                    ws.canvas.select_all();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::EDIT_TOGGLE_LOCK),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                    ws.canvas.toggle_lock_selected();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::EDIT_TOGGLE_HIDE),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                    ws.canvas.toggle_hide_selected();
-                }
-            }),
-        )
-        // ── Workspace mode switchers ───────────────────────────────────
-        .action(
-            keybindings::spec_for(keybindings::WORKSPACE_SCREENS),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
-                    ws.switch_mode(materials_view::WorkspaceMode::Screens);
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::WORKSPACE_FLOW),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
-                    ws.switch_mode(materials_view::WorkspaceMode::Flow);
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::WORKSPACE_THEME),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
-                    ws.switch_mode(materials_view::WorkspaceMode::Theme);
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::WORKSPACE_MATERIALS),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
-                    ws.switch_mode(materials_view::WorkspaceMode::Materials);
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::WORKSPACE_DISTRIBUTE),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
-                    ws.switch_mode(materials_view::WorkspaceMode::Distribute);
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::CANVAS_WRAP),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                    ws.canvas.wrap_selected();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::CANVAS_UNWRAP),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                    ws.canvas.unwrap_selected();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::CANVAS_CREATE_COMPONENT),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                    ws.canvas.create_component_from_selection();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::CANVAS_DETACH_INSTANCE),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                    ws.canvas.detach_selected_instances();
-                }
-            }),
-        )
-        // ── Canvas & Flow zoom actions ─────────────────────────────────
-        .action(
-            keybindings::spec_for(keybindings::VIEW_ZOOM_IN),
+        .shortcut(
+            shortcuts::zoom_in_alt(),
+            "Zoom in (=)",
             clone!([ws], move || {
                 if ws.has_open_modal() || ws.is_live_connect_active() {
                     return;
@@ -1175,86 +969,12 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
                 }
             }),
         )
-        .action(
-            keybindings::spec_for(keybindings::VIEW_ZOOM_OUT),
-            clone!([ws], move || {
-                if ws.has_open_modal() || ws.is_live_connect_active() {
-                    return;
-                }
-                match ws.mode.get_untracked() {
-                    materials_view::WorkspaceMode::Screens => ws.canvas.zoom_out(),
-                    materials_view::WorkspaceMode::Flow => ws.flow_view.zoom_out(),
-                    _ => {}
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::VIEW_ZOOM_FIT),
-            clone!([ws], move || {
-                if ws.has_open_modal() || ws.is_live_connect_active() {
-                    return;
-                }
-                match ws.mode.get_untracked() {
-                    materials_view::WorkspaceMode::Screens => ws.canvas.zoom_to_fit(),
-                    materials_view::WorkspaceMode::Flow => ws.flow_view.fit_view(),
-                    _ => {}
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::VIEW_ZOOM_100),
-            clone!([ws], move || {
-                if ws.has_open_modal() || ws.is_live_connect_active() {
-                    return;
-                }
-                match ws.mode.get_untracked() {
-                    materials_view::WorkspaceMode::Screens => ws.canvas.zoom_to_100(),
-                    materials_view::WorkspaceMode::Flow => ws.flow_view.zoom_to_100(),
-                    _ => {}
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::VIEW_ZOOM_SELECTION),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                    ws.canvas.zoom_to_selection();
-                }
-            }),
-        )
-        // ── Search & Preview ───────────────────────────────────────────
-        .action(
-            keybindings::spec_for(keybindings::CANVAS_SEARCH),
-            clone!([ws], move || {
-                if ws.search_visible.get_untracked() || !ws.has_open_modal() {
-                    ws.toggle_search();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::CANVAS_PREVIEW),
-            clone!([ws], move || {
-                if !ws.has_open_modal() {
-                    ws.toggle_preview();
-                }
-            }),
-        )
+        // ── Non-menu preview / focus-overlay actions ───────────────────
         .action(
             keybindings::spec_for(keybindings::PREVIEW_CYCLE_STATES),
             clone!([ws], move || {
                 if ws.preview.active.get_untracked() {
                     let _ = ws.preview.cycle_visible_states();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::VIEW_FOCUS_OVERLAY),
-            clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.is_screens_canvas_active()
-                    && !ws.preview.active.get_untracked()
-                {
-                    ws.canvas.toggle_focus_overlay();
                 }
             }),
         )
@@ -1279,54 +999,6 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
                     && ws.canvas.focus_overlay.get_untracked()
                 {
                     ws.canvas.step_focus_stop(false);
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::VIEW_CYCLE_COLOR_VISION),
-            clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && (ws.preview.active.get_untracked() || ws.is_screens_canvas_active())
-                {
-                    ws.cycle_color_vision();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::VIEW_A11Y_REPORT),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
-                    ws.open_a11y_report();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::VIEW_DESIGN_LINT),
-            clone!([ws], move || {
-                if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
-                    ws.lint_panel.toggle();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::VIEW_LINT_BADGES),
-            clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.is_screens_canvas_active()
-                    && !ws.preview.active.get_untracked()
-                {
-                    ws.toggle_lint_badges();
-                }
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::VIEW_CANVAS_GRID),
-            clone!([ws], move || {
-                if !ws.has_open_modal()
-                    && ws.is_screens_canvas_active()
-                    && !ws.preview.active.get_untracked()
-                {
-                    ws.toggle_canvas_grid();
                 }
             }),
         )
@@ -1459,30 +1131,6 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
             clone!([ws], move || {
                 if !ws.has_open_modal() && ws.is_screens_canvas_active() {
                     ws.canvas.align_selected(canvas::AlignAction::DistributeV);
-                }
-            }),
-        )
-        // ── Keyboard shortcut directory & View Guide ────────────────────
-        .action(
-            keybindings::spec_for(keybindings::APP_VIEW_GUIDE),
-            clone!([ws, kbd_state => kbd], move || {
-                if kbd.is_capturing() || ws.has_open_modal() {
-                    return;
-                }
-                ws.toggle_active_view_guide();
-            }),
-        )
-        .action(
-            keybindings::spec_for(keybindings::APP_KEYBOARD_DIRECTORY),
-            clone!([ws, kbd_state => kbd], move || {
-                if kbd.is_capturing() {
-                    return;
-                }
-                let is_open = kbd.visible.get_untracked();
-                if is_open {
-                    kbd.close();
-                } else if !ws.has_open_modal() {
-                    kbd.open();
                 }
             }),
         )

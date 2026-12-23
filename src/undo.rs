@@ -127,11 +127,13 @@ impl UndoStack {
     }
 
     /// Returns `true` if there are actions that can be undone.
+    #[cfg(test)]
     pub fn can_undo(&self) -> bool {
         !self.past.is_empty()
     }
 
     /// Returns `true` if there are actions that can be redone.
+    #[cfg(test)]
     pub fn can_redo(&self) -> bool {
         !self.future.is_empty()
     }

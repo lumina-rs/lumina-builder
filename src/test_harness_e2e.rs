@@ -1057,3 +1057,81 @@ fn segmented_control_and_transparent_window_authoring_and_preview_flow() -> Resu
     );
     Ok(())
 }
+
+#[test]
+fn menu_bar_responder_routing_and_shortcut_capture_clears_accelerators() -> Result<(), TestError> {
+    let _config_dir = TestConfigDirGuard::new("lumina-builder-menu-responder-config")?;
+    let recovery_dir = TempDirGuard::new("lumina-builder-menu-responder-recovery")?;
+
+    let mut proj = Project::new("Menu Responder");
+    proj.appearance_mode = AppearanceMode::Single;
+    proj.screens[0].name = "Home".to_owned();
+
+    let (ws, app) =
+        crate::build_test_workspace_app(proj, 1440, 900, recovery_dir.path().to_path_buf());
+    let mut harness = TestHarness::from_app(app)?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+
+    // 1. Insert a Button via Palette search so the canvas has an undoable edit.
+    harness.click(&by_key("palette-search"))?;
+    harness.type_text("Button")?;
+    harness.press_key(Key::Enter, Modifiers::none())?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    assert_eq!(ws.project.with(|p| p.screens[0].root.children.len()), 1);
+
+    // 2. Focus Palette search again, type text, and dispatch StandardCommand::Undo.
+    //    The focused TextInput must consume Undo without reverting the canvas insert.
+    harness.click(&by_key("palette-search"))?;
+    harness.type_text("xyz")?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    assert!(harness.dispatch_command(lumina::StandardCommand::Undo)?);
+    harness.run_until_idle(Duration::from_secs(1))?;
+    assert_eq!(
+        ws.project.with(|p| p.screens[0].root.children.len()),
+        1,
+        "StandardCommand::Undo in a focused TextInput must not undo the canvas project"
+    );
+
+    // 3. Move focus off the text input onto the canvas node; now Undo falls back
+    //    to AppBuilder::on_command and undoes the canvas widget insertion.
+    let btn_id = ws
+        .project
+        .with(|p| p.screens[0].root.children[0].id.0.clone());
+    harness.click(&by_key(format!("canvas-node-{btn_id}")))?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    assert!(harness.dispatch_command(lumina::StandardCommand::Undo)?);
+    harness.run_until_idle(Duration::from_secs(1))?;
+    assert!(
+        ws.project.with(|p| p.screens[0].root.children.is_empty()),
+        "StandardCommand::Undo on the canvas must fall back to AppBuilder::on_command"
+    );
+
+    // 4. Verify shortcut capture clears live menu item accelerators so a
+    //    Cmd chord reaches the recorder instead of firing the menu action,
+    //    and updates the live menu binding afterward.
+    let original = ws
+        .keyboard_directory
+        .actions
+        .shortcut(crate::keybindings::VIEW_DESIGN_LINT);
+    ws.keyboard_directory.visible.set(true);
+    ws.keyboard_directory
+        .start_capture(crate::keybindings::VIEW_DESIGN_LINT);
+    harness.run_until_idle(Duration::from_secs(1))?;
+    // Press Cmd+Shift+E (normally File > Export...) while capturing; it must
+    // be captured (or conflict-prompted) rather than opening the Export modal.
+    harness.press_key(Key::E, primary_shift_modifiers())?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    assert!(
+        !ws.export_dialog.visible.get_untracked(),
+        "Pressing Cmd+Shift+E while capturing a shortcut must not trigger File > Export"
+    );
+    ws.keyboard_directory.cancel_capture();
+    ws.keyboard_directory.visible.set(false);
+    assert_eq!(
+        ws.keyboard_directory
+            .actions
+            .shortcut(crate::keybindings::VIEW_DESIGN_LINT),
+        original
+    );
+    Ok(())
+}

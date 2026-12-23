@@ -1782,13 +1782,7 @@ impl Workspace {
             );
         }
 
-        let mut children = Vec::with_capacity(10);
-
-        // ── Menu bar (reactive component so Edit/View enabled states stay live)
-        children.push(component(
-            "menu_bar",
-            clone!([self => ws], move || ws.build_menu_bar()),
-        ));
+        let mut children = Vec::with_capacity(9);
 
         // ── Toolbar ──────────────────────────────────────────────────────
         children.push(component(

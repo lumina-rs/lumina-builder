@@ -5,7 +5,7 @@ use std::rc::Rc;
 #[cfg(feature = "profiler")]
 use web_time::Instant;
 
-use lumina::{AlignItems, CursorStyle, Role, Style, StyleOverride, View, clone};
+use lumina::{AlignItems, CursorStyle, Role, StandardCommand, Style, StyleOverride, View, clone};
 use lumina_ui::Radius;
 use lumina_ui::component;
 use lumina_ui::icons::WidgetIcons;
@@ -13,8 +13,8 @@ use lumina_ui::layout::{divider, label, vstack};
 use lumina_ui::overlay::{Alignment as OverlayAlignment, Popover, Tooltip};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, IconSource, MenuEntry, ToolbarItem, icon, interactive_surface, menu_bar, menu_bar_item,
-    menu_item, menu_separator, split_view, status_bar, toolbar,
+    self, IconSource, MenuBarItem, MenuEntry, ToolbarItem, icon, interactive_surface,
+    menu_bar_item, menu_item, menu_separator, split_view, status_bar, toolbar,
 };
 
 use crate::canvas::{AlignAction, ToolMode};
@@ -137,29 +137,52 @@ impl Workspace {
         )
     }
 
-    /// Builds the reactive menu bar (File, Edit, View, Help).
-    pub(super) fn build_menu_bar(&self) -> View {
+    /// Builds the reactive top-level menus (File, Edit, View, Help) handed to
+    /// [`lumina_ui::AppBuilder::menu_bar`].
+    ///
+    /// On macOS these install into the native screen-top menu bar (merged with
+    /// the standard App and Window menus and updated via targeted `muda` diffs);
+    /// on Windows, Linux, and web the app runner renders them as a drawn bar
+    /// above the workspace.
+    pub fn menu_bar_items(&self) -> Vec<MenuBarItem> {
         #[cfg(feature = "profiler")]
         let menu_start = Instant::now();
 
-        // Subscribe to project, selection, clipboard, file, and settings
-        // revisions so Edit > Undo/Redo/Cut/Copy/Paste/Delete and Open Recent
-        // stay live-updated.
+        // Subscribe to project, selection, file, settings, and shortcut-capture
+        // state so menu labels, checkmarks, Open Recent, and live accelerators
+        // stay synchronized.
         let _ = self.project.get();
         let has_selection = !self.canvas.selection.get().is_empty();
-        let has_clipboard = !self.canvas.clipboard.get().nodes.is_empty();
         let _ = self.file_revision.get();
         let _ = self.settings_revision.get();
         let actions = &self.keyboard_directory.actions;
         let _ = actions.revision().get();
         let recoverable_count = self.recoverable_count.get();
 
-        let mb = menu_bar(vec![
+        // Temporarily clear menu accelerators while recording a keybinding so
+        // macOS `NSMenu` passes every `⌘` chord through to the recorder.
+        let capturing_shortcut = (self.keyboard_directory.visible.get()
+            && self.keyboard_directory.capturing.get().is_some())
+            || self.inspector.recording_shortcut.get().is_some();
+        let sc = |id: lumina_ui::ActionId| {
+            if capturing_shortcut {
+                None
+            } else {
+                actions.shortcut(id)
+            }
+        };
+
+        let items = vec![
             menu_bar_item("File", {
                 let recent_entries: Vec<MenuEntry> = {
                     let recent = self.settings.borrow().project.recent_projects.clone();
                     if recent.is_empty() {
-                        vec![menu_item("(no recent projects)").disabled(true).into()]
+                        vec![
+                            menu_item("(no recent projects)")
+                                .key("recent-empty")
+                                .disabled(true)
+                                .into(),
+                        ]
                     } else {
                         recent
                             .iter()
@@ -170,6 +193,7 @@ impl Workspace {
                                     .unwrap_or(&entry.path)
                                     .to_string();
                                 menu_item(&label)
+                                    .key(&entry.path)
                                     .action(clone!([self => ws, entry.path => path], move || {
                                         #[cfg(not(target_arch = "wasm32"))]
                                         {
@@ -193,15 +217,27 @@ impl Workspace {
                 #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                 let mut file_entries = vec![
                     menu_item("New")
-                        .shortcut_opt(actions.shortcut(keybindings::FILE_NEW))
+                        .shortcut_opt(sc(keybindings::FILE_NEW))
                         .action(clone!([self => ws], move || {
-                            ws.new_project();
+                            let from_welcome = ws.is_only_welcome_modal_open();
+                            if (!ws.has_open_modal() || from_welcome)
+                                && ws.new_project()
+                                && from_welcome
+                            {
+                                ws.welcome.visible.set(false);
+                            }
                         }))
                         .into(),
                     menu_item("Open\u{2026}")
-                        .shortcut_opt(actions.shortcut(keybindings::FILE_OPEN))
+                        .shortcut_opt(sc(keybindings::FILE_OPEN))
                         .action(clone!([self => ws], move || {
-                            ws.open_project();
+                            let from_welcome = ws.is_only_welcome_modal_open();
+                            if (!ws.has_open_modal() || from_welcome)
+                                && ws.open_project()
+                                && from_welcome
+                            {
+                                ws.welcome.visible.set(false);
+                            }
                         }))
                         .into(),
                 ];
@@ -209,7 +245,9 @@ impl Workspace {
                 file_entries.push(
                     menu_item("Open Folder\u{2026}")
                         .action(clone!([self => ws], move || {
-                            ws.open_folder();
+                            if !ws.has_open_modal() {
+                                ws.open_folder();
+                            }
                         }))
                         .into(),
                 );
@@ -217,26 +255,31 @@ impl Workspace {
                     menu_item("Open Recent").submenu(recent_entries).into(),
                     menu_separator(),
                     menu_item("Save")
-                        .shortcut_opt(actions.shortcut(keybindings::FILE_SAVE))
+                        .shortcut_opt(sc(keybindings::FILE_SAVE))
                         .action(clone!([self => ws], move || {
-                            ws.save();
+                            if !ws.has_open_modal() {
+                                ws.save();
+                            }
                         }))
                         .into(),
                     menu_item("Save As\u{2026}")
-                        .shortcut_opt(actions.shortcut(keybindings::FILE_SAVE_AS))
+                        .shortcut_opt(sc(keybindings::FILE_SAVE_AS))
                         .action(clone!([self => ws], move || {
-                            ws.save_as();
+                            if !ws.has_open_modal() {
+                                ws.save_as();
+                            }
                         }))
                         .into(),
                     menu_separator(),
                     menu_item("Version History\u{2026}")
-                        .shortcut_opt(actions.shortcut(keybindings::FILE_VERSION_HISTORY))
+                        .shortcut_opt(sc(keybindings::FILE_VERSION_HISTORY))
                         .action(clone!([self => ws], move || {
-                            #[cfg(not(target_arch = "wasm32"))]
-                            ws.show_version_history();
-                            // Suppress unused warning on wasm.
-                            #[cfg(target_arch = "wasm32")]
-                            let _ = &ws;
+                            if !ws.has_open_modal() {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                ws.show_version_history();
+                                #[cfg(target_arch = "wasm32")]
+                                let _ = &ws;
+                            }
                         }))
                         .into(),
                     menu_item(&recover_label)
@@ -267,113 +310,171 @@ impl Workspace {
                         .into(),
                     menu_separator(),
                     menu_item("Export\u{2026}")
-                        .shortcut_opt(actions.shortcut(keybindings::FILE_EXPORT))
-                        .action(clone!([self => ws], move || ws.open_export()))
+                        .shortcut_opt(sc(keybindings::FILE_EXPORT))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() {
+                                ws.open_export();
+                            }
+                        }))
                         .into(),
                 ]);
                 file_entries
             }),
             menu_bar_item("Edit", {
-                let can_undo = self.undo.borrow().can_undo();
-                let can_redo = self.undo.borrow().can_redo();
+                // Standard editing commands dispatch through the responder chain
+                // (`dispatch_command`) and stay enabled so focused text fields
+                // in the Inspector, Search, Preferences, or Welcome dialogs
+                // receive ⌘Z/⇧⌘Z/⌘X/⌘C/⌘V/⌘A before falling back to canvas
+                // operations via `AppBuilder::on_command`.
                 vec![
                     menu_item("Undo")
-                        .shortcut_opt(actions.shortcut(keybindings::EDIT_UNDO))
-                        .disabled(!can_undo)
-                        .action(clone!([self => ws], move || ws.undo()))
+                        .shortcut_opt(sc(keybindings::EDIT_UNDO))
+                        .action(|| lumina_ui::dispatch_command(StandardCommand::Undo))
                         .into(),
                     menu_item("Redo")
-                        .shortcut_opt(actions.shortcut(keybindings::EDIT_REDO))
-                        .disabled(!can_redo)
-                        .action(clone!([self => ws], move || ws.redo()))
+                        .shortcut_opt(sc(keybindings::EDIT_REDO))
+                        .action(|| lumina_ui::dispatch_command(StandardCommand::Redo))
                         .into(),
                     menu_separator(),
                     menu_item("Cut")
-                        .shortcut_opt(actions.shortcut(keybindings::EDIT_CUT))
-                        .disabled(!has_selection)
-                        .action(clone!([self.canvas => canvas], move || canvas.cut_selected()))
+                        .shortcut_opt(sc(keybindings::EDIT_CUT))
+                        .action(|| lumina_ui::dispatch_command(StandardCommand::Cut))
                         .into(),
                     menu_item("Copy")
-                        .shortcut_opt(actions.shortcut(keybindings::EDIT_COPY))
-                        .disabled(!has_selection)
-                        .action(clone!([self.canvas => canvas], move || canvas.copy_selected()))
+                        .shortcut_opt(sc(keybindings::EDIT_COPY))
+                        .action(|| lumina_ui::dispatch_command(StandardCommand::Copy))
                         .into(),
                     menu_item("Paste")
-                        .shortcut_opt(actions.shortcut(keybindings::EDIT_PASTE))
-                        .disabled(!has_clipboard)
-                        .action(clone!([self.canvas => canvas], move || canvas.paste()))
+                        .shortcut_opt(sc(keybindings::EDIT_PASTE))
+                        .action(|| lumina_ui::dispatch_command(StandardCommand::Paste))
                         .into(),
                     menu_item("Duplicate")
-                        .shortcut_opt(actions.shortcut(keybindings::EDIT_DUPLICATE))
-                        .disabled(!has_selection)
-                        .action(
-                            clone!([self.canvas => canvas], move || canvas.duplicate_selected()),
-                        )
+                        .shortcut_opt(sc(keybindings::EDIT_DUPLICATE))
+                        .disabled(!has_selection && self.mode.get() == WorkspaceMode::Screens)
+                        .action(clone!([self => ws], move || {
+                            if ws.has_open_modal() || ws.is_live_connect_active() {
+                                return;
+                            }
+                            match ws.mode.get_untracked() {
+                                WorkspaceMode::Screens => ws.canvas.duplicate_selected(),
+                                WorkspaceMode::Flow => {
+                                    if let crate::flow_view::FlowSelection::Screen(idx) =
+                                        ws.flow_view.selection.get_untracked()
+                                    {
+                                        ws.duplicate_screen(idx);
+                                    }
+                                }
+                                WorkspaceMode::Materials => {
+                                    ws.materials_view.duplicate_selected()
+                                }
+                                _ => {}
+                            }
+                        }))
                         .into(),
                     menu_item("Delete")
-                        .shortcut_opt(actions.shortcut(keybindings::EDIT_DELETE))
-                        .disabled(!has_selection)
-                        .action(clone!([self.canvas => canvas], move || canvas.delete_selected()))
+                        .shortcut_opt(sc(keybindings::EDIT_DELETE))
+                        .disabled(!has_selection && self.mode.get() == WorkspaceMode::Screens)
+                        .action(clone!([self => ws], move || {
+                            if ws.has_open_modal() || ws.is_live_connect_active() {
+                                return;
+                            }
+                            match ws.mode.get_untracked() {
+                                WorkspaceMode::Screens => ws.canvas.delete_selected(),
+                                WorkspaceMode::Flow => {
+                                    if !ws.flow_view.delete_selected_edge()
+                                        && let crate::flow_view::FlowSelection::Screen(idx) =
+                                            ws.flow_view.selection.get_untracked()
+                                    {
+                                        ws.delete_screen(idx);
+                                        ws.flow_view
+                                            .selection
+                                            .set(crate::flow_view::FlowSelection::None);
+                                    }
+                                }
+                                WorkspaceMode::Materials => ws.materials_view.delete_selected(),
+                                _ => {}
+                            }
+                        }))
                         .into(),
                     menu_item("Select All")
-                        .shortcut_opt(actions.shortcut(keybindings::EDIT_SELECT_ALL))
-                        .action(clone!([self.canvas => canvas], move || canvas.select_all()))
+                        .shortcut_opt(sc(keybindings::EDIT_SELECT_ALL))
+                        .action(|| lumina_ui::dispatch_command(StandardCommand::SelectAll))
                         .into(),
                     menu_separator(),
                     menu_item("Lock / Unlock")
-                        .shortcut_opt(actions.shortcut(keybindings::EDIT_TOGGLE_LOCK))
+                        .shortcut_opt(sc(keybindings::EDIT_TOGGLE_LOCK))
                         .disabled(!has_selection)
-                        .action(clone!(
-                            [self.canvas => canvas],
-                            move || canvas.toggle_lock_selected()
-                        ))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                ws.canvas.toggle_lock_selected();
+                            }
+                        }))
                         .into(),
                     menu_item("Hide / Show")
-                        .shortcut_opt(actions.shortcut(keybindings::EDIT_TOGGLE_HIDE))
+                        .shortcut_opt(sc(keybindings::EDIT_TOGGLE_HIDE))
                         .disabled(!has_selection)
-                        .action(clone!(
-                            [self.canvas => canvas],
-                            move || canvas.toggle_hide_selected()
-                        ))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                ws.canvas.toggle_hide_selected();
+                            }
+                        }))
                         .into(),
                     menu_separator(),
                     menu_item("Wrap in VStack")
-                        .shortcut_opt(actions.shortcut(keybindings::CANVAS_WRAP))
+                        .shortcut_opt(sc(keybindings::CANVAS_WRAP))
                         .disabled(!has_selection)
-                        .action(clone!([self.canvas => canvas], move || canvas.wrap_selected()))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                ws.canvas.wrap_selected();
+                            }
+                        }))
                         .into(),
                     menu_item("Unwrap")
-                        .shortcut_opt(actions.shortcut(keybindings::CANVAS_UNWRAP))
+                        .shortcut_opt(sc(keybindings::CANVAS_UNWRAP))
                         .disabled(!has_selection)
-                        .action(clone!([self.canvas => canvas], move || canvas.unwrap_selected()))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                ws.canvas.unwrap_selected();
+                            }
+                        }))
                         .into(),
                     menu_separator(),
                     menu_item("Create Component")
-                        .shortcut_opt(actions.shortcut(keybindings::CANVAS_CREATE_COMPONENT))
+                        .shortcut_opt(sc(keybindings::CANVAS_CREATE_COMPONENT))
                         .disabled(!has_selection)
-                        .action(clone!(
-                            [self.canvas => canvas],
-                            move || canvas.create_component_from_selection()
-                        ))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                ws.canvas.create_component_from_selection();
+                            }
+                        }))
                         .into(),
                     menu_item("Detach Instance")
-                        .shortcut_opt(actions.shortcut(keybindings::CANVAS_DETACH_INSTANCE))
+                        .shortcut_opt(sc(keybindings::CANVAS_DETACH_INSTANCE))
                         .disabled(!has_selection)
-                        .action(clone!(
-                            [self.canvas => canvas],
-                            move || canvas.detach_selected_instances()
-                        ))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                ws.canvas.detach_selected_instances();
+                            }
+                        }))
                         .into(),
                     menu_separator(),
                     menu_item("Find\u{2026}")
-                        .shortcut_opt(actions.shortcut(keybindings::CANVAS_SEARCH))
-                        .action(clone!([self => ws], move || ws.open_search()))
+                        .shortcut_opt(sc(keybindings::CANVAS_SEARCH))
+                        .action(clone!([self => ws], move || {
+                            if ws.search_visible.get_untracked() || !ws.has_open_modal() {
+                                ws.toggle_search();
+                            }
+                        }))
                         .into(),
                     menu_separator(),
                     menu_item("Preferences\u{2026}")
-                        .shortcut_opt(actions.shortcut(keybindings::APP_PREFERENCES))
-                        .action(clone!([self.prefs.visible => visible], move || {
-                            visible.set(true)
+                        .shortcut_opt(sc(keybindings::APP_PREFERENCES))
+                        .action(clone!([self => ws], move || {
+                            if ws.prefs.visible.get_untracked() {
+                                ws.prefs.cancel();
+                            } else if !ws.has_open_modal() {
+                                ws.prefs.visible.set(true);
+                            }
                         }))
                         .into(),
                 ]
@@ -391,182 +492,287 @@ impl Workspace {
                 #[cfg(target_arch = "wasm32")]
                 let live_active = false;
                 let not_screens = live_active || active_mode != WorkspaceMode::Screens;
+                let sim = self.canvas.a11y_simulation.get();
                 #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                 let mut view_items = vec![
                     menu_item("Screens Workspace")
-                        .shortcut_opt(actions.shortcut(keybindings::WORKSPACE_SCREENS))
-                        .disabled(!live_active && active_mode == WorkspaceMode::Screens)
+                        .shortcut_opt(sc(keybindings::WORKSPACE_SCREENS))
+                        .checked(!live_active && active_mode == WorkspaceMode::Screens)
                         .action(clone!([self => ws], move || {
-                            ws.switch_mode(WorkspaceMode::Screens)
+                            if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                                ws.switch_mode(WorkspaceMode::Screens);
+                            }
                         }))
                         .into(),
                     menu_item("Flow Workspace")
-                        .shortcut_opt(actions.shortcut(keybindings::WORKSPACE_FLOW))
-                        .disabled(!live_active && active_mode == WorkspaceMode::Flow)
+                        .shortcut_opt(sc(keybindings::WORKSPACE_FLOW))
+                        .checked(!live_active && active_mode == WorkspaceMode::Flow)
                         .action(clone!([self => ws], move || {
-                            ws.switch_mode(WorkspaceMode::Flow)
+                            if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                                ws.switch_mode(WorkspaceMode::Flow);
+                            }
                         }))
                         .into(),
                     menu_item("Theme Workspace")
-                        .shortcut_opt(actions.shortcut(keybindings::WORKSPACE_THEME))
-                        .disabled(!live_active && active_mode == WorkspaceMode::Theme)
+                        .shortcut_opt(sc(keybindings::WORKSPACE_THEME))
+                        .checked(!live_active && active_mode == WorkspaceMode::Theme)
                         .action(clone!([self => ws], move || {
-                            ws.switch_mode(WorkspaceMode::Theme)
+                            if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                                ws.switch_mode(WorkspaceMode::Theme);
+                            }
                         }))
                         .into(),
                     menu_item("Materials Workspace")
-                        .shortcut_opt(actions.shortcut(keybindings::WORKSPACE_MATERIALS))
-                        .disabled(!live_active && active_mode == WorkspaceMode::Materials)
+                        .shortcut_opt(sc(keybindings::WORKSPACE_MATERIALS))
+                        .checked(!live_active && active_mode == WorkspaceMode::Materials)
                         .action(clone!([self => ws], move || {
-                            ws.switch_mode(WorkspaceMode::Materials)
+                            if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                                ws.switch_mode(WorkspaceMode::Materials);
+                            }
                         }))
                         .into(),
                     menu_item("Distribute Workspace")
-                        .shortcut_opt(actions.shortcut(keybindings::WORKSPACE_DISTRIBUTE))
-                        .disabled(!live_active && active_mode == WorkspaceMode::Distribute)
+                        .shortcut_opt(sc(keybindings::WORKSPACE_DISTRIBUTE))
+                        .checked(!live_active && active_mode == WorkspaceMode::Distribute)
                         .action(clone!([self => ws], move || {
-                            ws.switch_mode(WorkspaceMode::Distribute)
+                            if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                                ws.switch_mode(WorkspaceMode::Distribute);
+                            }
                         }))
                         .into(),
                     menu_separator(),
                     menu_item("Live Preview")
-                        .shortcut_opt(actions.shortcut(keybindings::CANVAS_PREVIEW))
-                        .action(clone!([self => ws], move || ws.toggle_preview()))
+                        .shortcut_opt(sc(keybindings::CANVAS_PREVIEW))
+                        .checked(self.preview.active.get())
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() {
+                                ws.toggle_preview();
+                            }
+                        }))
                         .into(),
                     menu_item(focus_menu_label)
-                        .shortcut_opt(actions.shortcut(keybindings::VIEW_FOCUS_OVERLAY))
+                        .shortcut_opt(sc(keybindings::VIEW_FOCUS_OVERLAY))
                         .disabled(not_screens)
-                        .action(clone!([self.canvas => c], move || c.toggle_focus_overlay()))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal()
+                                && ws.is_screens_canvas_active()
+                                && !ws.preview.active.get_untracked()
+                            {
+                                ws.canvas.toggle_focus_overlay();
+                            }
+                        }))
                         .into(),
                     menu_item(if self.lint_panel.open.get() {
                         "Hide Design Lint"
                     } else {
                         "Design Lint"
                     })
-                    .shortcut_opt(actions.shortcut(keybindings::VIEW_DESIGN_LINT))
-                    .action(clone!([self.lint_panel => lp], move || lp.toggle()))
+                    .shortcut_opt(sc(keybindings::VIEW_DESIGN_LINT))
+                    .action(clone!([self => ws], move || {
+                        if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                            ws.lint_panel.toggle();
+                        }
+                    }))
                     .into(),
                     menu_item(if self.canvas.lint_badges_visible.get() {
                         "Hide Canvas Lint Badges"
                     } else {
                         "Show Canvas Lint Badges"
                     })
-                    .shortcut_opt(actions.shortcut(keybindings::VIEW_LINT_BADGES))
+                    .shortcut_opt(sc(keybindings::VIEW_LINT_BADGES))
                     .disabled(not_screens)
-                    .action(clone!([self => ws], move || ws.toggle_lint_badges()))
+                    .action(clone!([self => ws], move || {
+                        if !ws.has_open_modal()
+                            && ws.is_screens_canvas_active()
+                            && !ws.preview.active.get_untracked()
+                        {
+                            ws.toggle_lint_badges();
+                        }
+                    }))
                     .into(),
                     menu_item(if self.canvas.grid_visible.get() {
                         "Hide Canvas Grid"
                     } else {
                         "Show Canvas Grid"
                     })
-                    .shortcut_opt(actions.shortcut(keybindings::VIEW_CANVAS_GRID))
+                    .shortcut_opt(sc(keybindings::VIEW_CANVAS_GRID))
                     .disabled(not_screens)
-                    .action(clone!([self => ws], move || ws.toggle_canvas_grid()))
+                    .action(clone!([self => ws], move || {
+                        if !ws.has_open_modal()
+                            && ws.is_screens_canvas_active()
+                            && !ws.preview.active.get_untracked()
+                        {
+                            ws.toggle_canvas_grid();
+                        }
+                    }))
                     .into(),
                     menu_item("Accessibility Audit Report\u{2026}")
-                        .shortcut_opt(actions.shortcut(keybindings::VIEW_A11Y_REPORT))
-                        .action(clone!([self => ws], move || ws.open_a11y_report()))
+                        .shortcut_opt(sc(keybindings::VIEW_A11Y_REPORT))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && !ws.preview.active.get_untracked() {
+                                ws.open_a11y_report();
+                            }
+                        }))
                         .into(),
                     menu_separator(),
-                    menu_item(if self.canvas.a11y_simulation.get().high_contrast {
-                        "\u{2713} Simulate High Contrast"
-                    } else {
-                        "Simulate High Contrast"
-                    })
-                    .disabled(not_screens)
-                    .action(clone!([self.canvas.a11y_simulation => sim_sig], move || {
-                        sim_sig.update(|s| s.high_contrast = !s.high_contrast);
-                    }))
-                    .into(),
-                    menu_item(if self.canvas.a11y_simulation.get().large_text {
-                        "\u{2713} Simulate Large Text (200%)"
-                    } else {
-                        "Simulate Large Text (200%)"
-                    })
-                    .disabled(not_screens)
-                    .action(clone!([self.canvas.a11y_simulation => sim_sig], move || {
-                        sim_sig.update(|s| s.large_text = !s.large_text);
-                    }))
-                    .into(),
-                    menu_item(if self.canvas.a11y_simulation.get().rtl_preview {
-                        "\u{2713} Simulate RTL Layout"
-                    } else {
-                        "Simulate RTL Layout"
-                    })
-                    .disabled(not_screens)
-                    .action(clone!([self.canvas.a11y_simulation => sim_sig], move || {
-                        sim_sig.update(|s| s.rtl_preview = !s.rtl_preview);
-                    }))
-                    .into(),
-                    menu_item("Cycle Color Vision")
-                        .shortcut_opt(actions.shortcut(keybindings::VIEW_CYCLE_COLOR_VISION))
+                    menu_item("Simulate High Contrast")
+                        .checked(sim.high_contrast)
                         .disabled(not_screens)
-                        .action(clone!([self => ws], move || ws.cycle_color_vision()))
+                        .action(clone!([self.canvas.a11y_simulation => sim_sig], move || {
+                            sim_sig.update(|s| s.high_contrast = !s.high_contrast);
+                        }))
                         .into(),
-                    menu_item({
-                        let cvd = self.canvas.a11y_simulation.get().color_vision;
-                        format!("Color Vision ({})", cvd.short_label())
-                    })
-                    .disabled(not_screens)
-                    .submenu(
-                        crate::a11y_audit::ColorVisionMode::ALL
-                            .iter()
-                            .map(|&mode| {
-                                let active = self.canvas.a11y_simulation.get().color_vision == mode;
-                                let text = if active {
-                                    format!("\u{2713} {}", mode.label())
-                                } else {
-                                    mode.label().to_string()
-                                };
-                                menu_item(text)
-                                    .action(clone!(
-                                        [self.canvas.a11y_simulation => sim_sig],
-                                        move || sim_sig.update(|s| s.color_vision = mode)
-                                    ))
-                                    .into()
-                            })
-                            .collect(),
-                    )
-                    .into(),
+                    menu_item("Simulate Large Text (200%)")
+                        .checked(sim.large_text)
+                        .disabled(not_screens)
+                        .action(clone!([self.canvas.a11y_simulation => sim_sig], move || {
+                            sim_sig.update(|s| s.large_text = !s.large_text);
+                        }))
+                        .into(),
+                    menu_item("Simulate RTL Layout")
+                        .checked(sim.rtl_preview)
+                        .disabled(not_screens)
+                        .action(clone!([self.canvas.a11y_simulation => sim_sig], move || {
+                            sim_sig.update(|s| s.rtl_preview = !s.rtl_preview);
+                        }))
+                        .into(),
+                    menu_item("Cycle Color Vision")
+                        .shortcut_opt(sc(keybindings::VIEW_CYCLE_COLOR_VISION))
+                        .disabled(not_screens && !self.preview.active.get())
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal()
+                                && (ws.preview.active.get_untracked()
+                                    || ws.is_screens_canvas_active())
+                            {
+                                ws.cycle_color_vision();
+                            }
+                        }))
+                        .into(),
+                    menu_item(format!("Color Vision ({})", sim.color_vision.short_label()))
+                        .disabled(not_screens)
+                        .submenu(
+                            crate::a11y_audit::ColorVisionMode::ALL
+                                .iter()
+                                .map(|&mode| {
+                                    menu_item(mode.label())
+                                        .checked(sim.color_vision == mode)
+                                        .action(clone!(
+                                            [self.canvas.a11y_simulation => sim_sig],
+                                            move || sim_sig.update(|s| s.color_vision = mode)
+                                        ))
+                                        .into()
+                                })
+                                .collect(),
+                        )
+                        .into(),
                     menu_separator(),
                     menu_item("Zoom In")
-                        .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_IN))
-                        .disabled(not_screens)
-                        .action(clone!([self.canvas => c], move || c.zoom_in()))
+                        .shortcut_opt(sc(keybindings::VIEW_ZOOM_IN))
+                        .disabled(
+                            live_active
+                                || !matches!(
+                                    active_mode,
+                                    WorkspaceMode::Screens | WorkspaceMode::Flow
+                                ),
+                        )
+                        .action(clone!([self => ws], move || {
+                            if ws.has_open_modal() || ws.is_live_connect_active() {
+                                return;
+                            }
+                            match ws.mode.get_untracked() {
+                                WorkspaceMode::Screens => ws.canvas.zoom_in(),
+                                WorkspaceMode::Flow => ws.flow_view.zoom_in(),
+                                _ => {}
+                            }
+                        }))
                         .into(),
                     menu_item("Zoom Out")
-                        .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_OUT))
-                        .disabled(not_screens)
-                        .action(clone!([self.canvas => c], move || c.zoom_out()))
+                        .shortcut_opt(sc(keybindings::VIEW_ZOOM_OUT))
+                        .disabled(
+                            live_active
+                                || !matches!(
+                                    active_mode,
+                                    WorkspaceMode::Screens | WorkspaceMode::Flow
+                                ),
+                        )
+                        .action(clone!([self => ws], move || {
+                            if ws.has_open_modal() || ws.is_live_connect_active() {
+                                return;
+                            }
+                            match ws.mode.get_untracked() {
+                                WorkspaceMode::Screens => ws.canvas.zoom_out(),
+                                WorkspaceMode::Flow => ws.flow_view.zoom_out(),
+                                _ => {}
+                            }
+                        }))
                         .into(),
                     menu_separator(),
                     menu_item("Zoom to Fit")
-                        .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_FIT))
-                        .disabled(not_screens)
-                        .action(clone!([self.canvas => c], move || c.zoom_to_fit()))
+                        .shortcut_opt(sc(keybindings::VIEW_ZOOM_FIT))
+                        .disabled(
+                            live_active
+                                || !matches!(
+                                    active_mode,
+                                    WorkspaceMode::Screens | WorkspaceMode::Flow
+                                ),
+                        )
+                        .action(clone!([self => ws], move || {
+                            if ws.has_open_modal() || ws.is_live_connect_active() {
+                                return;
+                            }
+                            match ws.mode.get_untracked() {
+                                WorkspaceMode::Screens => ws.canvas.zoom_to_fit(),
+                                WorkspaceMode::Flow => ws.flow_view.fit_view(),
+                                _ => {}
+                            }
+                        }))
                         .into(),
                     menu_item("Zoom to Selection")
-                        .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_SELECTION))
+                        .shortcut_opt(sc(keybindings::VIEW_ZOOM_SELECTION))
                         .disabled(not_screens || !has_selection)
-                        .action(clone!([self.canvas => c], move || c.zoom_to_selection()))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                ws.canvas.zoom_to_selection();
+                            }
+                        }))
                         .into(),
                     menu_item("Zoom to 100%")
-                        .shortcut_opt(actions.shortcut(keybindings::VIEW_ZOOM_100))
-                        .disabled(not_screens)
-                        .action(clone!([self.canvas => c], move || c.zoom_to_100()))
+                        .shortcut_opt(sc(keybindings::VIEW_ZOOM_100))
+                        .disabled(
+                            live_active
+                                || !matches!(
+                                    active_mode,
+                                    WorkspaceMode::Screens | WorkspaceMode::Flow
+                                ),
+                        )
+                        .action(clone!([self => ws], move || {
+                            if ws.has_open_modal() || ws.is_live_connect_active() {
+                                return;
+                            }
+                            match ws.mode.get_untracked() {
+                                WorkspaceMode::Screens => ws.canvas.zoom_to_100(),
+                                WorkspaceMode::Flow => ws.flow_view.zoom_to_100(),
+                                _ => {}
+                            }
+                        }))
                         .into(),
                     menu_separator(),
                     menu_item("Cycle Artboard Size Preset")
-                        .shortcut_opt(actions.shortcut(keybindings::VIEW_CYCLE_ARTBOARD_PRESET))
+                        .shortcut_opt(sc(keybindings::VIEW_CYCLE_ARTBOARD_PRESET))
                         .disabled(not_screens)
-                        .action(clone!([self.canvas => c], move || c.cycle_preset()))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                ws.canvas.cycle_preset();
+                            }
+                        }))
                         .into(),
                     menu_item("Flip Artboard Orientation")
-                        .shortcut_opt(actions.shortcut(keybindings::VIEW_FLIP_ARTBOARD_ORIENTATION))
+                        .shortcut_opt(sc(keybindings::VIEW_FLIP_ARTBOARD_ORIENTATION))
                         .disabled(not_screens)
-                        .action(clone!([self.canvas => c], move || {
-                            c.flip_active_artboard_orientation()
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                ws.canvas.flip_active_artboard_orientation();
+                            }
                         }))
                         .into(),
                     menu_item("Fit Artboard to Content")
@@ -607,8 +813,12 @@ impl Workspace {
                 let mode_manual_label = format!("Open {} Manual\u{2026}", active_mode.label());
                 vec![
                     menu_item(&toggle_label)
-                        .shortcut_opt(actions.shortcut(keybindings::APP_VIEW_GUIDE))
-                        .action(clone!([self.view_guide => vg], move || vg.toggle(active_mode)))
+                        .shortcut_opt(sc(keybindings::APP_VIEW_GUIDE))
+                        .action(clone!([self => ws], move || {
+                            if !ws.keyboard_directory.is_capturing() && !ws.has_open_modal() {
+                                ws.toggle_active_view_guide();
+                            }
+                        }))
                         .into(),
                     menu_item(&mode_manual_label)
                         .action(clone!([self => ws], move || {
@@ -620,18 +830,26 @@ impl Workspace {
                         .into(),
                     menu_separator(),
                     menu_item("Keyboard Shortcuts\u{2026}")
-                        .shortcut_opt(actions.shortcut(keybindings::APP_KEYBOARD_DIRECTORY))
-                        .action(clone!([self.keyboard_directory => kbd], move || kbd.open()))
+                        .shortcut_opt(sc(keybindings::APP_KEYBOARD_DIRECTORY))
+                        .action(clone!([self => ws], move || {
+                            if ws.keyboard_directory.is_capturing() {
+                                return;
+                            }
+                            if ws.keyboard_directory.visible.get_untracked() {
+                                ws.keyboard_directory.close();
+                            } else if !ws.has_open_modal() {
+                                ws.keyboard_directory.open();
+                            }
+                        }))
                         .into(),
                 ]
             }),
-        ])
-        .build();
+        ];
 
         #[cfg(feature = "profiler")]
         lumina_ui::record_build_phase("workspace:menu_bar", menu_start.elapsed());
 
-        mb
+        items
     }
 
     #[inline(never)]
