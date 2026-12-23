@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Theme Studio typography & OpenType controls (`theme_editor`, `theme_view`):** added `ThemeDocument::monospace_font_family` and `ThemeDocument::font_features` (round-tripping to `.theme.toml` / `.theme.json`, preserved across companion dark/light synthesis, and counted in overrides/reset), **Monospace Family**, **Slashed Zero (`zero`)**, **Standard Ligatures (`liga`)**, and **Extra OpenType Tags** controls under **DNA → Rhythm & Typography**, and a live **Numerals (`tnum`)** + **Mono** specimen strip alongside per-tier tracking labels in Zone D.
+- **Token Inspector Typography inline editing (`tokens`, `token_inspector`):** added **Line Height** (`0.8–2.5`) and **Letter Spacing** (`-4.0–16.0 px`) inline editors alongside **Size (px)** for all 10 `TextTier` tokens, with non-zero tracking surfaced in the Typography tree rows.
+- **Per-widget tracking, monospace, and tabular numerals (`description`, `inspector`, `widget_render`, `export`):** added `NodeStyle::{letter_spacing, monospace, tabular_nums}` (omitted from `.lumina` JSON when unset), wired controls in the Inspector **Text** section (**Letter Spacing (px)**, **Monospace**, **Tabular Nums (`tnum`)**), live Canvas & Preview rendering on `Label`, `RichLabel`, `TextInput`, and `TextArea`, and standalone Rust codegen emitting `.letter_spacing(...)`, `.monospace()`, and `.tabular_nums()`.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

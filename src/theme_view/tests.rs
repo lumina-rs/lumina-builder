@@ -1378,3 +1378,31 @@ fn high_contrast_modes_custom_editing_aaa_audit_preview_and_layout() {
     let (_, right_pane) = tree.view_by_key("theme-right-pane").expect("right pane");
     assert!(left_pane.height >= 700.0 && right_pane.height >= 700.0);
 }
+
+#[test]
+fn theme_view_rhythm_font_features_and_specimen_layout_cleanly() {
+    let st = test_state();
+    st.edit_doc(|doc, _| {
+        doc.monospace_font_family = Some("JetBrains Mono".into());
+        doc.font_features = Some(lumina::FontFeatures::new().set(b"zero", 1).set(b"cv11", 1));
+    });
+    st.right_tab.set(0);
+
+    let root = View::new()
+        .style(Style::new().size(1280.0, 800.0).column())
+        .child(st.build());
+    let mut tree = lumina::ViewTree::new(root).expect("theme view tree");
+    tree.compute_layout(1280.0, 800.0).expect("layout");
+
+    let stage = tree
+        .get_bounds(tree.find_view_by_key("theme-stage-area").expect("stage"))
+        .expect("stage bounds");
+    let right = tree
+        .get_bounds(
+            tree.find_view_by_key("theme-right-pane")
+                .expect("right pane"),
+        )
+        .expect("right bounds");
+    assert!(stage.width >= 360.0 && stage.height >= 700.0);
+    assert!(right.width >= 280.0 && right.height >= 700.0);
+}

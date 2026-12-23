@@ -38,7 +38,8 @@ use crate::tokens::{
     BatchEditOp, OpacityTokenSlot, RadiusTokenSlot, ReactiveTokenStore, ResolvedTokens,
     SpacingTokenSlot, TokenCategory, TokenRef, TokenUsage, apply_batch_edit, color_token_name,
     mutate_project_theme_doc, preview_batch_edit, scan_token_usages, set_doc_shadow_preset,
-    set_doc_type_tier_size, typography_token_name,
+    set_doc_type_tier_letter_spacing, set_doc_type_tier_line_height, set_doc_type_tier_size,
+    typography_token_name,
 };
 use crate::undo::UndoStack;
 use crate::validation::{FONT_SIZE, NON_NEGATIVE, UNIT};
@@ -111,6 +112,8 @@ pub struct TokenInspectorState {
     // Inline editor states synced when the selected token changes
     edit_color: ColorSwatchState,
     edit_scalar: NumberInputState,
+    edit_line_height: NumberInputState,
+    edit_letter_spacing: NumberInputState,
     edit_shadow_blur: NumberInputState,
     edit_shadow_y: NumberInputState,
 
@@ -165,6 +168,8 @@ impl TokenInspectorState {
             new_token_swatch: ColorSwatchState::new(Color::hex(0x3B82F6)),
             edit_color: ColorSwatchState::new(Color::hex(0x0070E8)),
             edit_scalar: NumberInputState::new(8.0),
+            edit_line_height: NumberInputState::new(1.3),
+            edit_letter_spacing: NumberInputState::new(0.0),
             edit_shadow_blur: NumberInputState::new(8.0),
             edit_shadow_y: NumberInputState::new(4.0),
             on_reveal_node: None,
@@ -226,8 +231,15 @@ impl TokenInspectorState {
                     .iter()
                     .find(|&&t| typography_token_name(t) == tok.name)
                 {
-                    self.edit_scalar
-                        .sync(resolved.resolve_typography(tier).size);
+                    let metrics = resolved.resolve_typography(tier);
+                    let lh_ratio = if metrics.size > 0.0 {
+                        metrics.line_height / metrics.size
+                    } else {
+                        1.2
+                    };
+                    self.edit_scalar.sync(metrics.size);
+                    self.edit_line_height.sync(lh_ratio);
+                    self.edit_letter_spacing.sync(metrics.letter_spacing);
                 }
             }
             TokenCategory::Shadows => {
@@ -1088,11 +1100,16 @@ impl TokenInspectorState {
             let metrics = resolved.resolve_typography(tier);
             let tok_ref = TokenRef::new(TokenCategory::Typography, name);
             type_usages += usage_index.count(&tok_ref);
+            let summary = if metrics.letter_spacing.abs() >= 0.01 {
+                format!("{:.0} px · {:+.2}", metrics.size, metrics.letter_spacing)
+            } else {
+                format!("{:.0} px", metrics.size)
+            };
             type_nodes.push(make_token_node(
                 4,
                 tok_ref,
                 TokenPreview::Typography,
-                format!("{:.0} px", metrics.size),
+                summary,
             ));
         }
         if !type_nodes.is_empty() {
@@ -1846,6 +1863,74 @@ impl TokenInspectorState {
                         .build()
                         .fill_width(),
                     );
+                    rows.push(
+                        hstack([
+                            label("Line Height").caption().build(),
+                            number_input(&self.edit_line_height)
+                                .key("token-inline-type-lh")
+                                .range(0.8, 2.5)
+                                .step(0.05)
+                                .precision(2)
+                                .on_change(clone!([self => st], move |val: f32| {
+                                    let pole = st.active_pole.get_untracked();
+                                    let ok = edit::commit(
+                                        &st.project,
+                                        &st.undo,
+                                        &st.toasts,
+                                        move |p| {
+                                            let _ =
+                                                mutate_project_theme_doc(p, pole, |doc, res| {
+                                                    set_doc_type_tier_line_height(
+                                                        doc, res, tier, val,
+                                                    );
+                                                });
+                                        },
+                                    );
+                                    if ok {
+                                        st.sync_store_after_edit();
+                                    }
+                                }))
+                                .build()
+                                .flex_fill(),
+                        ])
+                        .gap(Space::Xs)
+                        .build()
+                        .fill_width(),
+                    );
+                    rows.push(
+                        hstack([
+                            label("Letter Spacing").caption().build(),
+                            number_input(&self.edit_letter_spacing)
+                                .key("token-inline-type-tracking")
+                                .range(-4.0, 16.0)
+                                .step(0.1)
+                                .precision(2)
+                                .on_change(clone!([self => st], move |val: f32| {
+                                    let pole = st.active_pole.get_untracked();
+                                    let ok = edit::commit(
+                                        &st.project,
+                                        &st.undo,
+                                        &st.toasts,
+                                        move |p| {
+                                            let _ =
+                                                mutate_project_theme_doc(p, pole, |doc, res| {
+                                                    set_doc_type_tier_letter_spacing(
+                                                        doc, res, tier, val,
+                                                    );
+                                                });
+                                        },
+                                    );
+                                    if ok {
+                                        st.sync_store_after_edit();
+                                    }
+                                }))
+                                .build()
+                                .flex_fill(),
+                        ])
+                        .gap(Space::Xs)
+                        .build()
+                        .fill_width(),
+                    );
                     if has_selection {
                         let size_px = resolved.resolve_typography(tier).size;
                         let tip = if selection_has_text_widget {
@@ -2253,6 +2338,64 @@ mod tests {
         assert!(
             scroller_h >= 120.0,
             "primary token tree viewport should keep >=120px height, got {scroller_h}"
+        );
+    }
+
+    #[test]
+    fn typography_inline_editor_lays_out_size_line_height_and_tracking() {
+        let proj = Project::new("TypeEditor");
+        let proj_sig = Signal::new(proj.clone());
+        let active_screen = Signal::new(0usize);
+        let selection = Signal::new(HashSet::new());
+        let pole = Signal::new(ThemePole::Light);
+        let theme_idx = Signal::new(Some(0usize));
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+        let store = ReactiveTokenStore::new(&proj, ThemePole::Light);
+
+        let inspector = TokenInspectorState::new(
+            proj_sig,
+            active_screen,
+            selection,
+            pole,
+            theme_idx,
+            undo,
+            toasts,
+            store,
+        );
+        inspector.select_token(Some(TokenRef::new(TokenCategory::Typography, "title-text")));
+
+        let view = inspector.build();
+        let mut tree = ViewTree::new(view).expect("token inspector view tree");
+        tree.compute_layout(260.0, 640.0).expect("layout");
+
+        let bounds = |key: &str| {
+            let id = tree
+                .find_view_by_key(key)
+                .unwrap_or_else(|| panic!("missing key {key}"));
+            tree.get_bounds(id).expect("bounds")
+        };
+        let root_b = bounds("token-inspector-root");
+        let editor_b = bounds("token-inspector-inline-editor");
+        let size_b = bounds("token-inline-type-input");
+        let lh_b = bounds("token-inline-type-lh");
+        let track_b = bounds("token-inline-type-tracking");
+
+        assert!(
+            editor_b.height >= 120.0,
+            "typography inline editor with size, line height, and letter spacing should expand, got {editor_b:?}"
+        );
+        assert!(
+            size_b.height >= 20.0 && lh_b.height >= 20.0 && track_b.height >= 20.0,
+            "all three typography inputs must have usable height: {size_b:?}, {lh_b:?}, {track_b:?}"
+        );
+        assert!(
+            size_b.y + size_b.height <= lh_b.y + 1.0 && lh_b.y + lh_b.height <= track_b.y + 1.0,
+            "size, line height, and letter spacing inputs must stack without overlap"
+        );
+        assert!(
+            editor_b.y + editor_b.height <= root_b.y + root_b.height + 1.0,
+            "typography inline editor must stay within panel bounds"
         );
     }
 }

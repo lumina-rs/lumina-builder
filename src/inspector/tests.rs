@@ -1707,3 +1707,51 @@ fn inspector_dropdown_stays_open_across_reactive_rebuild() {
         "rebuilt ComboBox must report a11y expanded = true"
     );
 }
+
+#[test]
+fn inspector_text_section_exposes_tracking_monospace_and_tabular_nums() {
+    let inspecting = Inspecting::new(Widget::Label {
+        text: "Revenue: $12,345.67".into(),
+    });
+    // Ensure the "Text" style section is expanded.
+    inspecting.inspector.expanded_style_sections.update(|s| {
+        s.insert("Text");
+    });
+
+    let root = View::new()
+        .style(Style::new().width(320.0).height(4000.0))
+        .child(inspecting.inspector.build());
+    let mut tree = ViewTree::new(root).expect("inspector view");
+    tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+        .expect("layout");
+
+    let mut labels = Vec::new();
+    let mut checkboxes = Vec::new();
+    tree.for_each_view(|v| {
+        if let Some(t) = v.text_content() {
+            labels.push(t.text.clone());
+        }
+        if v.a11y().role == Role::Checkbox
+            && let Some(bounds) = tree.get_bounds(v.id())
+        {
+            checkboxes.push((v.a11y().label.clone().unwrap_or_default(), bounds));
+        }
+    });
+
+    assert!(
+        labels.iter().any(|t| t == "Letter Spacing (px)"),
+        "Text section should render Letter Spacing (px) label: {labels:?}"
+    );
+    assert!(
+        checkboxes
+            .iter()
+            .any(|(lbl, b)| lbl.contains("Monospace") && b.height > 12.0),
+        "Text section should render Monospace checkbox: {checkboxes:?}"
+    );
+    assert!(
+        checkboxes
+            .iter()
+            .any(|(lbl, b)| lbl.contains("Tabular Nums") && b.height > 12.0),
+        "Text section should render Tabular Nums checkbox: {checkboxes:?}"
+    );
+}

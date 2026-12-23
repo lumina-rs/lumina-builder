@@ -2022,6 +2022,9 @@ impl<'a> Lowerer<'a> {
                 ) {
                     e = e.method("placeholder", vec![ph]);
                 }
+                if style.monospace == Some(true) {
+                    e = e.method0("monospace");
+                }
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
                 }
@@ -2074,6 +2077,9 @@ impl<'a> Lowerer<'a> {
                 }
                 if let Some(r) = rows {
                     e = e.method("rows", vec![Expr::atom(r.to_string())]);
+                }
+                if style.monospace == Some(true) {
+                    e = e.method0("monospace");
                 }
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
@@ -2359,6 +2365,9 @@ impl<'a> Lowerer<'a> {
                 ) {
                     e = e.method("placeholder", vec![ph]);
                 }
+                if style.monospace == Some(true) {
+                    e = e.method0("monospace");
+                }
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
                 }
@@ -2515,6 +2524,15 @@ impl<'a> Lowerer<'a> {
                 }
                 if matches!(style.font_weight, Some(FontWeight::Bold)) {
                     e = e.method("weight", vec![Expr::atom("FontWeight::Bold")]);
+                }
+                if let Some(ls) = style.letter_spacing {
+                    e = e.method("letter_spacing", vec![num(ls)]);
+                }
+                if style.monospace == Some(true) {
+                    e = e.method0("monospace");
+                }
+                if style.tabular_nums == Some(true) {
+                    e = e.method0("tabular_nums");
                 }
                 if let Some(color) =
                     self.bound_color_expr(node, "style.text_color", style.text_color.as_ref(), ctx)
@@ -2832,14 +2850,36 @@ impl<'a> Lowerer<'a> {
             }
 
             // ── Compound ────────────────────────────────────────────────
-            Widget::RichLabel { text } => Expr::call(
-                "rich_label",
-                vec![
-                    Expr::call0("RichText::new")
-                        .method("text", vec![bound_str_ctx(node, "text", text, ctx)]),
-                ],
-            )
-            .method0("build"),
+            Widget::RichLabel { text } => {
+                let mut e = Expr::call(
+                    "rich_label",
+                    vec![
+                        Expr::call0("RichText::new")
+                            .method("text", vec![bound_str_ctx(node, "text", text, ctx)]),
+                    ],
+                );
+                if let Some(tier) = style.text_tier {
+                    e = e.method("tier", vec![Expr::atom(text_tier(tier))]);
+                }
+                if let Some(size) = style.font_size {
+                    e = e.method("font_size", vec![num(size)]);
+                }
+                if let Some(ls) = style.letter_spacing {
+                    e = e.method("letter_spacing", vec![num(ls)]);
+                }
+                if style.monospace == Some(true) {
+                    e = e.method0("monospace");
+                }
+                if style.tabular_nums == Some(true) {
+                    e = e.method0("tabular_nums");
+                }
+                if let Some(color) =
+                    self.bound_color_expr(node, "style.text_color", style.text_color.as_ref(), ctx)
+                {
+                    e = e.method("color", vec![color]);
+                }
+                e.method0("build")
+            }
             Widget::IconButton { icon, label, size } => {
                 let src = self.bound_icon_source(node, "icon", icon, ctx);
                 let mut e = Expr::call(
@@ -4010,8 +4050,14 @@ fn responsive_touches_widget_builder(node: &WidgetNode) -> bool {
                 | Widget::RadioGroup { .. }
         );
         (text_builder
-            && (s.text_tier.is_some() || s.font_size.is_some() || s.font_weight.is_some()))
-            || (matches!(node.widget, Widget::Label { .. }) && s.text_color.is_some())
+            && (s.text_tier.is_some()
+                || s.font_size.is_some()
+                || s.font_weight.is_some()
+                || s.letter_spacing.is_some()
+                || s.monospace.is_some()
+                || s.tabular_nums.is_some()))
+            || (matches!(node.widget, Widget::Label { .. } | Widget::RichLabel { .. })
+                && s.text_color.is_some())
             || (takes_disabled(&node.widget) && s.disabled.is_some())
             || (matches!(node.widget, Widget::Panel { .. }) && s.material.is_some())
             || (matches!(node.widget, Widget::ScrollView)
@@ -5121,6 +5167,81 @@ mod tests {
                 && generated.ui_rs.contains("margin_inline_end")
                 && generated.ui_rs.contains("border_inline_start"),
             "ui.rs with logical_edges should emit inline logical edge setters: {}",
+            generated.ui_rs
+        );
+    }
+
+    #[test]
+    fn text_tracking_monospace_and_tabular_nums_roundtrip_and_codegen() {
+        let base_json = serde_json::to_string(&Project::new("Plain")).expect("serialize plain");
+        assert!(!base_json.contains("letter_spacing"));
+        assert!(!base_json.contains("monospace"));
+        assert!(!base_json.contains("tabular_nums"));
+
+        let mut proj = Project::new("TypographyExport");
+        let lbl = WidgetNode::new(Widget::Label {
+            text: "012345".into(),
+        })
+        .with_style(NodeStyle {
+            letter_spacing: Some(1.5),
+            monospace: Some(true),
+            tabular_nums: Some(true),
+            ..Default::default()
+        });
+        let rich = WidgetNode::new(Widget::RichLabel {
+            text: "Tracked **rich** 0123".into(),
+        })
+        .with_style(NodeStyle {
+            letter_spacing: Some(0.75),
+            monospace: Some(true),
+            tabular_nums: Some(true),
+            ..Default::default()
+        });
+        let input = WidgetNode::new(Widget::TextInput {
+            placeholder: "API key".into(),
+            value: String::new(),
+        })
+        .with_style(NodeStyle {
+            monospace: Some(true),
+            ..Default::default()
+        });
+        let area = WidgetNode::new(Widget::TextArea {
+            placeholder: "Code".into(),
+            value: String::new(),
+            rows: Some(4),
+        })
+        .with_style(NodeStyle {
+            monospace: Some(true),
+            ..Default::default()
+        });
+        proj.screens[0]
+            .root
+            .children
+            .extend([lbl, rich, input, area]);
+
+        let json = serde_json::to_string(&proj).expect("serialize");
+        let decoded: Project = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(decoded, proj);
+
+        let generated = crate::export::generate(&proj).expect("generate crate");
+        assert!(
+            generated.ui_rs.contains(".letter_spacing(1.5)"),
+            "Label codegen missing .letter_spacing(1.5):\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains(".letter_spacing(0.75)"),
+            "RichLabel codegen missing .letter_spacing(0.75):\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.matches(".monospace()").count() >= 4,
+            "Expected .monospace() on Label, RichLabel, TextInput, TextArea:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.matches(".tabular_nums()").count() >= 2,
+            "Expected .tabular_nums() on Label and RichLabel:\n{}",
             generated.ui_rs
         );
     }

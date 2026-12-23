@@ -853,7 +853,7 @@ pub(crate) fn render_label(
     theme: &dyn Theme,
     tokens: &ResolvedTokens,
 ) -> View {
-    let mut l = label(text);
+    let mut l = label(text).theme(theme);
     if let Some(ts) = resolved_text(style, theme) {
         l = l.typography(ts);
     } else if let Some(size) = style.font_size {
@@ -864,6 +864,15 @@ pub(crate) fn render_label(
             DescFontWeight::Normal => FontWeight::Normal,
             DescFontWeight::Bold => FontWeight::Bold,
         });
+    }
+    if let Some(ls) = style.letter_spacing {
+        l = l.letter_spacing(ls);
+    }
+    if style.monospace == Some(true) {
+        l = l.monospace();
+    }
+    if style.tabular_nums == Some(true) {
+        l = l.tabular_nums();
     }
     let color = style
         .text_color
@@ -934,9 +943,33 @@ pub(crate) fn render_spinner(size: Option<f32>, lbl: Option<&str>, theme: &dyn T
     s.build()
 }
 
-pub(crate) fn render_rich_label(text: &str, theme: &dyn Theme) -> View {
+pub(crate) fn render_rich_label(
+    text: &str,
+    style: &NodeStyle,
+    theme: &dyn Theme,
+    tokens: &ResolvedTokens,
+) -> View {
     let rt = lumina::RichText::new().text(text);
-    widgets::rich_label(rt).theme(theme).build()
+    let mut rl = widgets::rich_label(rt).theme(theme);
+    if let Some(tier) = style.text_tier {
+        rl = rl.tier(tier.into());
+    }
+    if let Some(size) = style.font_size {
+        rl = rl.font_size(size);
+    }
+    if let Some(ls) = style.letter_spacing {
+        rl = rl.letter_spacing(ls);
+    }
+    if style.monospace == Some(true) {
+        rl = rl.monospace();
+    }
+    if style.tabular_nums == Some(true) {
+        rl = rl.tabular_nums();
+    }
+    if let Some(color) = style.text_color.as_ref().and_then(|c| c.resolve(tokens)) {
+        rl = rl.color(color);
+    }
+    rl.build()
 }
 
 pub(crate) fn render_icon(

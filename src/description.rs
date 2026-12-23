@@ -649,6 +649,15 @@ pub struct NodeStyle {
     pub text_color: Option<ColorValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_weight: Option<FontWeight>,
+    /// Optional letter spacing (tracking) override in logical pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letter_spacing: Option<f32>,
+    /// Use the theme's `monospace_font_family` (`Label`, `RichLabel`, `TextInput`, `TextArea`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monospace: Option<bool>,
+    /// Enable tabular numerals (`tnum`) on display text (`Label`, `RichLabel`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tabular_nums: Option<bool>,
 
     // ── Container alignment ─────────────────────────────────────────────
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -723,6 +732,9 @@ impl NodeStyle {
                 .clone()
                 .or_else(|| self.text_color.clone()),
             font_weight: override_style.font_weight.or(self.font_weight),
+            letter_spacing: override_style.letter_spacing.or(self.letter_spacing),
+            monospace: override_style.monospace.or(self.monospace),
+            tabular_nums: override_style.tabular_nums.or(self.tabular_nums),
             align_items: override_style.align_items.or(self.align_items),
             justify_content: override_style.justify_content.or(self.justify_content),
             disabled: override_style.disabled.or(self.disabled),

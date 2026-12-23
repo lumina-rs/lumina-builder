@@ -1060,17 +1060,14 @@ pub fn mutate_project_theme_doc(
     Ok(())
 }
 
-/// Writes a typography tier's font size (keeping its leading ratio intact)
-/// into `doc.overrides["type_scale"]["ramp"][tier_key]`.
-pub fn set_doc_type_tier_size(
+fn update_doc_type_tier(
     doc: &mut ThemeDocument,
     resolved: &ThemeConfig,
     tier: TextTier,
-    new_size: f32,
+    mutate: impl FnOnce(&mut lumina::TextTierStyle),
 ) {
-    let clamped = new_size.clamp(8.0, 96.0);
     let mut updated = resolved.type_scale.ramp[tier.into()];
-    updated.size = clamped;
+    mutate(&mut updated);
 
     let ts_entry = doc
         .overrides
@@ -1092,6 +1089,43 @@ pub fn set_doc_type_tier_size(
             ramp_map.insert(typography_ramp_key(tier).to_string(), val);
         }
     }
+}
+
+/// Writes a typography tier's font size (keeping its leading ratio intact)
+/// into `doc.overrides["type_scale"]["ramp"][tier_key]`.
+pub fn set_doc_type_tier_size(
+    doc: &mut ThemeDocument,
+    resolved: &ThemeConfig,
+    tier: TextTier,
+    new_size: f32,
+) {
+    update_doc_type_tier(doc, resolved, tier, |t| t.size = new_size.clamp(8.0, 96.0));
+}
+
+/// Writes a typography tier's line-height multiplier into
+/// `doc.overrides["type_scale"]["ramp"][tier_key]`.
+pub fn set_doc_type_tier_line_height(
+    doc: &mut ThemeDocument,
+    resolved: &ThemeConfig,
+    tier: TextTier,
+    new_line_height: f32,
+) {
+    update_doc_type_tier(doc, resolved, tier, |t| {
+        t.line_height = new_line_height.clamp(0.8, 2.5);
+    });
+}
+
+/// Writes a typography tier's letter spacing (tracking, logical px) into
+/// `doc.overrides["type_scale"]["ramp"][tier_key]`.
+pub fn set_doc_type_tier_letter_spacing(
+    doc: &mut ThemeDocument,
+    resolved: &ThemeConfig,
+    tier: TextTier,
+    new_letter_spacing: f32,
+) {
+    update_doc_type_tier(doc, resolved, tier, |t| {
+        t.letter_spacing = new_letter_spacing.clamp(-4.0, 16.0);
+    });
 }
 
 /// Writes a [`ShadowPreset`] override into `doc.overrides["shadows"][level_key]`.
@@ -2153,5 +2187,34 @@ mod tests {
         let st = &proj.screens[1].root.children[0];
         assert_eq!(st.style.tokens.gap.as_deref(), Some("sm"));
         assert_eq!(st.style.tokens.margin.as_deref(), Some("md"));
+    }
+
+    #[test]
+    fn type_tier_line_height_and_letter_spacing_edit_and_clamp() {
+        let mut doc = crate::theme_editor::ThemeDocument::from_builtin("frosted");
+        let base_cfg = doc.resolve().expect("resolve base");
+        let base_body = base_cfg.type_scale.ramp[TextTier::Body.into()];
+
+        set_doc_type_tier_line_height(&mut doc, &base_cfg, TextTier::Body, 1.75);
+        let mid_cfg = doc.resolve().expect("resolve mid");
+        set_doc_type_tier_letter_spacing(&mut doc, &mid_cfg, TextTier::Body, 1.25);
+        let edited_cfg = doc.resolve().expect("resolve edited");
+        let edited = edited_cfg.type_scale.ramp[TextTier::Body.into()];
+        assert!((edited.size - base_body.size).abs() < 0.01);
+        assert!(
+            (edited.line_height - 1.75).abs() < 0.001,
+            "expected line_height 1.75, got {}",
+            edited.line_height
+        );
+        assert!((edited.letter_spacing - 1.25).abs() < 0.001);
+
+        // Extreme values clamp cleanly.
+        set_doc_type_tier_line_height(&mut doc, &edited_cfg, TextTier::Title, 9.0);
+        let mid2_cfg = doc.resolve().expect("resolve mid2");
+        set_doc_type_tier_letter_spacing(&mut doc, &mid2_cfg, TextTier::Title, 99.0);
+        let clamped_cfg = doc.resolve().expect("resolve clamped");
+        let clamped = clamped_cfg.type_scale.ramp[TextTier::Title.into()];
+        assert!((clamped.line_height - 2.5).abs() < 0.001);
+        assert!((clamped.letter_spacing - 16.0).abs() < 0.001);
     }
 }

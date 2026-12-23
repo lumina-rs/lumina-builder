@@ -1492,16 +1492,26 @@ impl ThemeViewState {
             .iter()
             .map(|(name, tier)| {
                 let metrics = preview.text_style(*tier);
+                let meta = if metrics.letter_spacing.abs() >= 0.01 {
+                    format!(
+                        "{name} ({:.0}px, {:+.2})",
+                        metrics.size, metrics.letter_spacing
+                    )
+                } else {
+                    format!("{name} ({:.0}px)", metrics.size)
+                };
                 hstack([
-                    label(format!("{name} ({:.0}px)", metrics.size))
+                    label(meta)
                         .caption()
                         .tertiary()
                         .build()
                         .with_style(move |s| {
-                            s.width(if compact { 86.0 } else { 108.0 }).flex_shrink(0.0)
+                            s.width(if compact { 104.0 } else { 136.0 })
+                                .flex_shrink(0.0)
                         }),
                     label("The quick brown fox jumps cleanly")
                         .typography(metrics)
+                        .theme(preview)
                         .color(pc.text)
                         .truncate()
                         .build()
@@ -1511,6 +1521,52 @@ impl ThemeViewState {
                 .build()
             })
             .collect();
+
+        let specimen_strip = vstack([
+            hstack([
+                label("Numerals (tnum)")
+                    .caption()
+                    .tertiary()
+                    .build()
+                    .with_style(move |s| {
+                        s.width(if compact { 104.0 } else { 136.0 })
+                            .flex_shrink(0.0)
+                    }),
+                label("0O lI1  12,345.67  fi fl ->")
+                    .body()
+                    .tabular_nums()
+                    .theme(preview)
+                    .color(pc.text)
+                    .truncate()
+                    .build()
+                    .flex_fill(),
+            ])
+            .gap(Space::Sm)
+            .build(),
+            hstack([
+                label(format!("Mono ({})", preview.monospace_font_family()))
+                    .caption()
+                    .tertiary()
+                    .truncate()
+                    .build()
+                    .with_style(move |s| {
+                        s.width(if compact { 104.0 } else { 136.0 })
+                            .flex_shrink(0.0)
+                    }),
+                label("fn main() -> Result<()> { 0x1A }")
+                    .body()
+                    .monospace()
+                    .theme(preview)
+                    .color(pc.text)
+                    .truncate()
+                    .build()
+                    .flex_fill(),
+            ])
+            .gap(Space::Sm)
+            .build(),
+        ])
+        .gap(Space::Xs)
+        .build();
 
         let r = preview.radii();
         let radius_chips: Vec<View> = [("sm", r.sm), ("md", r.md), ("lg", r.lg), ("xl", r.xl)]
@@ -1583,6 +1639,13 @@ impl ThemeViewState {
                 .build(vec![
                     vstack([
                         vstack(type_rows).gap(Space::Xs).build(),
+                        View::new().style(
+                            Style::new()
+                                .width_percent(100.0)
+                                .height(1.0)
+                                .background(pc.divider),
+                        ),
+                        specimen_strip,
                         View::new().style(
                             Style::new()
                                 .width_percent(100.0)

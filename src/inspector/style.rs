@@ -928,6 +928,9 @@ pub(super) fn style_override_counts(style: &NodeStyle) -> [(&'static str, usize)
         style.font_size.is_some(),
         style.text_color.is_some(),
         style.font_weight.is_some(),
+        style.letter_spacing.is_some(),
+        style.monospace.is_some(),
+        style.tabular_nums.is_some(),
     ]
     .into_iter()
     .filter(|&b| b)
@@ -1647,6 +1650,103 @@ pub(super) fn build_style_editors(
                     text_rows.push(inline_contrast_badge(ctx, info, true));
                 }
                 text_rows.push(font_weight);
+
+                let supports_tracking =
+                    matches!(widget, Widget::Label { .. } | Widget::RichLabel { .. })
+                        || style.letter_spacing.is_some();
+                if supports_tracking {
+                    let tier_ls = style.text_tier.map_or(0.0, |t| {
+                        resolved_tokens.resolve_typography(t).letter_spacing
+                    });
+                    let ls_val = style.letter_spacing.unwrap_or(tier_ls);
+                    let ls_num = ctx.number_state("__style_letter_spacing__", ls_val);
+                    let mut ls_header = vec![
+                        label("Letter Spacing (px)").caption().build(),
+                        spacer().into(),
+                    ];
+                    if style.letter_spacing.is_some() {
+                        ls_header.push(
+                            close_icon_btn("Clear Letter Spacing", theme).on_click_event({
+                                let handle = ctx.handle();
+                                move |_| {
+                                    handle.update_style(|s| s.letter_spacing = None);
+                                    EventResult::Consume
+                                }
+                            }),
+                        );
+                    }
+                    text_rows.push(
+                        vstack(vec![
+                            hstack(ls_header).gap(Space::Xs).build().fill_width(),
+                            widgets::number_input(&ls_num)
+                                .range(-4.0, 16.0)
+                                .step(0.1)
+                                .precision(2)
+                                .on_change({
+                                    let handle = ctx.handle();
+                                    move |val: f32| {
+                                        handle.update_style(move |s| {
+                                            s.letter_spacing = if (val - tier_ls).abs() < 0.001 {
+                                                None
+                                            } else {
+                                                Some(val)
+                                            };
+                                        });
+                                    }
+                                })
+                                .build(),
+                        ])
+                        .gap(Space::Xs)
+                        .build(),
+                    );
+                }
+
+                let supports_mono = matches!(
+                    widget,
+                    Widget::Label { .. }
+                        | Widget::RichLabel { .. }
+                        | Widget::TextInput { .. }
+                        | Widget::TextArea { .. }
+                ) || style.monospace.is_some();
+                if supports_mono {
+                    let mono_on = style.monospace.unwrap_or(false);
+                    let new_val = !mono_on;
+                    text_rows.push(
+                        widgets::checkbox(mono_on, "Monospace (theme mono font)")
+                            .build()
+                            .on_click_event({
+                                let handle = ctx.handle();
+                                move |_| {
+                                    handle.update_style(move |s| {
+                                        s.monospace = new_val.then_some(true);
+                                    });
+                                    EventResult::Consume
+                                }
+                            }),
+                    );
+                }
+
+                let supports_tnum =
+                    matches!(widget, Widget::Label { .. } | Widget::RichLabel { .. })
+                        || style.tabular_nums.is_some();
+                if supports_tnum {
+                    let tnum_on = style.tabular_nums.unwrap_or(false);
+                    let new_val = !tnum_on;
+                    text_rows.push(
+                        widgets::checkbox(tnum_on, "Tabular Nums (tnum)")
+                            .build()
+                            .on_click_event({
+                                let handle = ctx.handle();
+                                move |_| {
+                                    handle.update_style(move |s| {
+                                        s.tabular_nums = new_val.then_some(true);
+                                    });
+                                    EventResult::Consume
+                                }
+                            }),
+                    );
+                }
+
                 text_rows
             },
         ));

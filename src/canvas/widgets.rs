@@ -596,6 +596,9 @@ fn render_input_widget(
             if !placeholder.is_empty() {
                 ti = ti.placeholder(placeholder);
             }
+            if style.monospace == Some(true) {
+                ti = ti.monospace();
+            }
             if let Some(v) = validation {
                 ti = ti.validation(v);
             }
@@ -613,6 +616,9 @@ fn render_input_widget(
             }
             if let Some(r) = rows {
                 ta = ta.rows(*r);
+            }
+            if style.monospace == Some(true) {
+                ta = ta.monospace();
             }
             if let Some(v) = validation {
                 ta = ta.validation(v);
@@ -779,7 +785,9 @@ fn render_display_and_chrome_widget(
         Widget::Spinner { size, label: lbl } => {
             widget_render::render_spinner(*size, lbl.as_deref(), theme)
         }
-        Widget::RichLabel { text } => widget_render::render_rich_label(text, theme),
+        Widget::RichLabel { text } => {
+            widget_render::render_rich_label(text, style, theme, ctx.tokens)
+        }
         Widget::IconButton {
             icon: icon_name,
             label: lbl,

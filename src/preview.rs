@@ -3303,6 +3303,9 @@ impl PreviewState {
                 if !placeholder.is_empty() {
                     ti = ti.placeholder(placeholder);
                 }
+                if style.monospace == Some(true) {
+                    ti = ti.monospace();
+                }
                 let has_val = node.has_validation();
                 let rules: Rc<Vec<FieldRule>> = Rc::new(
                     node.validation
@@ -3367,6 +3370,9 @@ impl PreviewState {
                 }
                 if let Some(r) = rows {
                     ta = ta.rows(*r);
+                }
+                if style.monospace == Some(true) {
+                    ta = ta.monospace();
                 }
                 let has_val = node.has_validation();
                 let rules: Rc<Vec<FieldRule>> = Rc::new(
@@ -3681,7 +3687,9 @@ impl PreviewState {
                 }
                 widget_render::render_spinner(*size, lbl.as_deref(), theme)
             }
-            Widget::RichLabel { text } => widget_render::render_rich_label(text, theme),
+            Widget::RichLabel { text } => {
+                widget_render::render_rich_label(text, style, theme, tokens)
+            }
             Widget::Image {
                 source,
                 fit,

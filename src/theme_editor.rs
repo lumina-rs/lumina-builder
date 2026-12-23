@@ -117,6 +117,66 @@ pub fn format_color_hex(color: Color) -> String {
 
 /// Sparse authored representation of a project's custom theme.
 ///
+/// Parses a comma- or whitespace-separated OpenType tag list such as
+/// `"cv11, ss01, -cv05, salt=2"` into [`lumina::FontFeatures`].
+///
+/// Malformed or partial tokens are skipped so live text-input edits never fail
+/// mid-keystroke.
+pub fn parse_font_feature_tags(input: &str) -> lumina::FontFeatures {
+    let mut out = lumina::FontFeatures::new();
+    for raw in input.split(|c: char| c == ',' || c.is_whitespace()) {
+        let tok = raw.trim();
+        if tok.is_empty() {
+            continue;
+        }
+        let (tag_str, value) = if let Some(rest) = tok.strip_prefix('-') {
+            (rest, 0u32)
+        } else if let Some(rest) = tok.strip_prefix('+') {
+            (rest, 1u32)
+        } else if let Some((lhs, rhs)) = tok.split_once('=') {
+            let v = match rhs.trim().to_ascii_lowercase().as_str() {
+                "true" | "on" => 1,
+                "false" | "off" => 0,
+                other => match other.parse::<u32>() {
+                    Ok(n) => n,
+                    Err(_) => continue,
+                },
+            };
+            (lhs.trim(), v)
+        } else {
+            (tok, 1u32)
+        };
+        let bytes = tag_str.as_bytes();
+        if bytes.len() == 4 && bytes.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
+            out = out.set(&[bytes[0], bytes[1], bytes[2], bytes[3]], value);
+        }
+    }
+    out
+}
+
+/// Formats OpenType features (excluding `zero` and `liga`, which have dedicated
+/// switches) into a compact comma-separated string (`"cv11, -cv05, salt=2"`).
+pub fn format_extra_font_features(features: &lumina::FontFeatures) -> String {
+    let mut dedup: BTreeMap<[u8; 4], u32> = BTreeMap::new();
+    for f in features.as_slice() {
+        if &f.tag != b"zero" && &f.tag != b"liga" {
+            dedup.insert(f.tag, f.value);
+        }
+    }
+    dedup
+        .into_iter()
+        .map(|(tag, val)| {
+            let s = String::from_utf8_lossy(&tag);
+            match val {
+                0 => format!("-{s}"),
+                1 => s.into_owned(),
+                n => format!("{s}={n}"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Only explicitly modified fields live in [`overrides`](Self::overrides),
 /// while [`base`](Self::base) and optional [`seed`](Self::seed) drive every
 /// inherited and derived token through `lumina_ui::ThemeConfig::from_overlay_value`.
@@ -132,6 +192,10 @@ pub struct ThemeDocument {
     pub seed: Option<ThemeSeed>,
     /// Optional explicit font family (`None` inherits base/system).
     pub font_family: Option<String>,
+    /// Optional explicit monospace font family (`None` inherits base/system).
+    pub monospace_font_family: Option<String>,
+    /// Optional theme-wide default OpenType font features (`None` uses font-family defaults).
+    pub font_features: Option<lumina::FontFeatures>,
     /// Named `$palette` color swatches.
     pub palette: BTreeMap<String, Color>,
     /// Named `$materials` optical definitions linked from project materials
@@ -276,6 +340,8 @@ impl ThemeDocument {
             format: ThemeFileFormat::Toml,
             seed: None,
             font_family: None,
+            monospace_font_family: None,
+            font_features: None,
             palette: BTreeMap::new(),
             materials: BTreeMap::new(),
             overrides: serde_json::Map::new(),
@@ -406,6 +472,8 @@ impl ThemeDocument {
             format: self.format,
             seed: Some(seed),
             font_family: self.font_family.clone(),
+            monospace_font_family: self.monospace_font_family.clone(),
+            font_features: self.font_features.clone(),
             palette: self.palette.clone(),
             materials: self.materials.clone(),
             overrides: serde_json::Map::new(),
@@ -427,6 +495,8 @@ impl ThemeDocument {
             format: self.format,
             seed: Some(seed),
             font_family: self.font_family.clone(),
+            monospace_font_family: self.monospace_font_family.clone(),
+            font_features: self.font_features.clone(),
             palette: self.palette.clone(),
             materials: self.materials.clone(),
             overrides: serde_json::Map::new(),
@@ -479,6 +549,20 @@ impl ThemeDocument {
             .and_then(|v| v.as_str().map(str::to_string))
             .filter(|s| !s.trim().is_empty());
 
+        let monospace_font_family = map
+            .remove("monospace_font_family")
+            .and_then(|v| v.as_str().map(str::to_string))
+            .filter(|s| !s.trim().is_empty());
+
+        let font_features = match map.remove("font_features") {
+            Some(v) => Some(
+                serde_json::from_value::<lumina::FontFeatures>(v)
+                    .map_err(|e| format!("Invalid [font_features] section: {e}"))?,
+            )
+            .filter(|f| !f.is_empty()),
+            None => None,
+        };
+
         let mut palette = BTreeMap::new();
         if let Some(serde_json::Value::Object(pal_map)) = map.remove("palette") {
             // Re-parse palette entries via ThemeConfig's color serde by wrapping in a minimal doc.
@@ -502,6 +586,8 @@ impl ThemeDocument {
             format,
             seed,
             font_family,
+            monospace_font_family,
+            font_features,
             palette,
             materials,
             overrides: map,
@@ -528,6 +614,20 @@ impl ThemeDocument {
                 "font_family".to_string(),
                 serde_json::Value::String(family.clone()),
             );
+        }
+        if let Some(ref mono) = self.monospace_font_family
+            && !mono.trim().is_empty()
+        {
+            root.insert(
+                "monospace_font_family".to_string(),
+                serde_json::Value::String(mono.clone()),
+            );
+        }
+        if let Some(ref features) = self.font_features
+            && !features.is_empty()
+            && let Ok(val) = serde_json::to_value(features)
+        {
+            root.insert("font_features".to_string(), val);
         }
         if let Some(ref seed) = self.seed
             && let Ok(seed_val) = serde_json::to_value(seed)
@@ -664,6 +764,8 @@ impl ThemeDocument {
     pub fn reset_all_overrides(&mut self) {
         self.seed = None;
         self.font_family = None;
+        self.monospace_font_family = None;
+        self.font_features = None;
         self.palette.clear();
         self.materials.clear();
         self.overrides.clear();
@@ -682,6 +784,12 @@ impl ThemeDocument {
             count += 1;
         }
         if self.font_family.is_some() {
+            count += 1;
+        }
+        if self.monospace_font_family.is_some() {
+            count += 1;
+        }
+        if self.font_features.as_ref().is_some_and(|f| !f.is_empty()) {
             count += 1;
         }
         count
@@ -2827,5 +2935,69 @@ mod tests {
         assert_eq!(companion_dark_base("glass_light"), "glass_dark");
         assert_eq!(companion_dark_base("glass"), "glass_dark");
         assert_eq!(companion_light_base("glass_dark"), "glass_light");
+    }
+
+    #[test]
+    fn font_feature_tag_parsing_formatting_and_theme_document_roundtrip() {
+        let parsed = parse_font_feature_tags("cv11, -cv05, salt=2, bad, ss01=1, liga=0");
+        assert_eq!(
+            parsed,
+            lumina::FontFeatures::new()
+                .set(b"cv11", 1)
+                .set(b"cv05", 0)
+                .set(b"salt", 2)
+                .set(b"ss01", 1)
+                .set(b"liga", 0)
+        );
+        // `format_extra_font_features` omits `zero` and `liga` (handled by dedicated switches).
+        let with_zero = parsed.merged_with(&lumina::FontFeatures::new().set(b"zero", 1));
+        assert_eq!(
+            format_extra_font_features(&with_zero),
+            "-cv05, cv11, salt=2, ss01"
+        );
+
+        let mut doc = ThemeDocument::from_builtin("frosted");
+        assert_eq!(doc.override_count(), 0);
+        doc.monospace_font_family = Some("JetBrains Mono".into());
+        doc.font_features = Some(
+            lumina::FontFeatures::new()
+                .set(b"cv11", 1)
+                .set(b"liga", 0)
+                .set(b"zero", 1),
+        );
+        assert_eq!(doc.override_count(), 2);
+
+        let toml_src = doc.to_source().expect("serialize toml");
+        assert!(toml_src.contains("monospace_font_family = \"JetBrains Mono\""));
+        assert!(toml_src.contains("[font_features]"));
+        assert!(toml_src.contains("cv11 = true"));
+        assert!(toml_src.contains("liga = false"));
+
+        let decoded = ThemeDocument::from_source("test", ThemeFileFormat::Toml, &toml_src)
+            .expect("parse toml");
+        assert_eq!(
+            decoded.monospace_font_family.as_deref(),
+            Some("JetBrains Mono")
+        );
+        assert_eq!(decoded.font_features, doc.font_features);
+
+        let resolved = decoded.resolve().expect("resolve config");
+        assert_eq!(
+            resolved.monospace_font_family.as_deref(),
+            Some("JetBrains Mono")
+        );
+        assert_eq!(resolved.font_features, doc.font_features);
+
+        let dark = doc.synthesize_dark_companion(&resolved);
+        assert_eq!(
+            dark.monospace_font_family.as_deref(),
+            Some("JetBrains Mono")
+        );
+        assert_eq!(dark.font_features, doc.font_features);
+
+        doc.reset_all_overrides();
+        assert_eq!(doc.monospace_font_family, None);
+        assert_eq!(doc.font_features, None);
+        assert_eq!(doc.override_count(), 0);
     }
 }

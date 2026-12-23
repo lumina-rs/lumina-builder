@@ -20,7 +20,7 @@ use lumina_ui::{
 use crate::description::{Project, ThemeFileFormat};
 use crate::theme_editor::{
     ContrastAudit, ThemeDocument, ThemeLayer, ThemePole, WidgetFieldKind, WidgetSection,
-    format_color_hex, widget_section_specs,
+    format_color_hex, format_extra_font_features, parse_font_feature_tags, widget_section_specs,
 };
 use crate::validation::{Bounds, NON_NEGATIVE, SPRING_BOUNCE};
 
@@ -362,6 +362,8 @@ impl ThemeViewState {
             .clone()
             .unwrap_or_else(|| ThemeSeed::from_theme(&resolved.to_theme()));
         let font_family = doc.font_family.clone().unwrap_or_default();
+        let monospace_font_family = doc.monospace_font_family.clone().unwrap_or_default();
+        let font_features = doc.font_features.clone();
         let mut sections: Vec<View> = Vec::new();
 
         // 1. Polarity & Neutrals
@@ -407,7 +409,13 @@ impl ThemeViewState {
                 "Rhythm & Typography",
                 &self.sec_rhythm,
                 clone!([self => st, effective_seed => seed, resolved], move || {
-                    st.build_rhythm_controls(&font_family, &seed, &resolved)
+                    st.build_rhythm_controls(
+                        &font_family,
+                        &monospace_font_family,
+                        font_features.as_ref(),
+                        &seed,
+                        &resolved,
+                    )
                 }),
             )
             .build(),
@@ -741,6 +749,8 @@ impl ThemeViewState {
     fn build_rhythm_controls(
         &self,
         font_family: &str,
+        monospace_font_family: &str,
+        font_features: Option<&lumina::FontFeatures>,
         seed: &ThemeSeed,
         resolved: &ThemeConfig,
     ) -> View {
@@ -757,6 +767,113 @@ impl ThemeViewState {
                         } else {
                             Some(trimmed)
                         };
+                    });
+                }))
+                .build()
+                .fill_width(),
+        ])
+        .gap(Space::Px(2.0))
+        .build();
+
+        let mono_family_state = self
+            .controls
+            .text("monospace_font_family", monospace_font_family);
+        let mono_block = vstack([
+            label("Monospace Family (empty = System)").caption().build(),
+            text_input(&mono_family_state)
+                .placeholder("System (monospace)")
+                .on_change(clone!([self => st], move |text| {
+                    let trimmed = text.trim().to_string();
+                    st.edit_doc(|doc, _| {
+                        doc.monospace_font_family = if trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(trimmed)
+                        };
+                    });
+                }))
+                .build()
+                .fill_width(),
+        ])
+        .gap(Space::Px(2.0))
+        .build();
+
+        let effective_family = resolved
+            .font_family
+            .as_deref()
+            .unwrap_or(lumina_ui::theme::system_font_family());
+        let tag_val = |tag: &[u8; 4]| {
+            font_features.and_then(|ff| {
+                ff.as_slice()
+                    .iter()
+                    .rev()
+                    .find(|f| &f.tag == tag)
+                    .map(|f| f.value)
+            })
+        };
+        let zero_on = tag_val(b"zero").map_or(effective_family == "Inter", |v| v != 0);
+        let liga_on = tag_val(b"liga").is_none_or(|v| v != 0);
+
+        let zero_sig = self.controls.synced_bool("ff_zero", zero_on);
+        let zero_row = toggle_row_with_tip(
+            "Slashed Zero (zero)",
+            Some("Distinguish 0 from O in IDs, metrics, and code (OpenType `zero`)."),
+            &zero_sig,
+            clone!([self => st], move |on| {
+                st.edit_doc(|doc, res| {
+                    let updated = doc
+                        .font_features
+                        .clone()
+                        .or_else(|| res.font_features.clone())
+                        .unwrap_or_default()
+                        .merged_with(&lumina::FontFeatures::new().set(b"zero", u32::from(on)));
+                    doc.font_features = Some(updated);
+                });
+            }),
+        );
+
+        let liga_sig = self.controls.synced_bool("ff_liga", liga_on);
+        let liga_row = toggle_row_with_tip(
+            "Standard Ligatures (liga)",
+            Some("Enable or disable standard OpenType ligatures (`liga`)."),
+            &liga_sig,
+            clone!([self => st], move |on| {
+                st.edit_doc(|doc, res| {
+                    let updated = doc
+                        .font_features
+                        .clone()
+                        .or_else(|| res.font_features.clone())
+                        .unwrap_or_default()
+                        .merged_with(&lumina::FontFeatures::new().set(b"liga", u32::from(on)));
+                    doc.font_features = Some(updated);
+                });
+            }),
+        );
+
+        let extra_tags_str = font_features
+            .map(format_extra_font_features)
+            .unwrap_or_default();
+        let extra_tags_state = self.controls.text("font_features_extra", &extra_tags_str);
+        let extra_tags_block = vstack([
+            label("Extra OpenType Tags").caption().build(),
+            text_input(&extra_tags_state)
+                .placeholder("cv11, ss01, -cv05, salt=2")
+                .on_change(clone!([self => st], move |text| {
+                    let parsed = parse_font_feature_tags(text);
+                    st.edit_doc(|doc, res| {
+                        // Preserve explicit `zero`/`liga` toggles while replacing all other tags.
+                        let mut kept = lumina::FontFeatures::new();
+                        if let Some(existing) =
+                            doc.font_features.as_ref().or(res.font_features.as_ref())
+                        {
+                            for f in existing.as_slice() {
+                                if &f.tag == b"zero" || &f.tag == b"liga" {
+                                    kept = kept.set(&f.tag, f.value);
+                                }
+                            }
+                        }
+                        let merged = kept.merged_with(&parsed);
+                        doc.font_features = (!merged.is_empty()).then_some(merged);
                     });
                 }))
                 .build()
@@ -812,9 +929,18 @@ impl ThemeViewState {
             }),
         );
 
-        vstack([font_block, density_row, spacing_row, type_row])
-            .gap(Space::Sm)
-            .build()
+        vstack([
+            font_block,
+            mono_block,
+            zero_row,
+            liga_row,
+            extra_tags_block,
+            density_row,
+            spacing_row,
+            type_row,
+        ])
+        .gap(Space::Sm)
+        .build()
     }
 
     fn build_tactile_controls(&self, resolved: &ThemeConfig) -> View {
