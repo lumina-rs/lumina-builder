@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-23
+
 ### Added
 - **Texture mask authoring & export (`NodeStyle::texture_mask`, `TextureMaskStyle`, Visual Inspector, Asset Sidebar, Canvas/Preview, and `export`):**
   - Added serializable `NodeStyle::texture_mask: Option<TextureMaskStyle>` (`source`, `fit`: `Fill`/`Cover`/`Contain`/`None`, `mode`: `Alpha`/`Luminance`, `offset: [f32; 2]`, `invert`, `blur_radius` in `0.0..=64.0`), omitted from `.lumina` JSON when unset and validated via `validation::MASK_BLUR_RADIUS`, so any widget or container subtree can carry a GPU raster texture mask.
