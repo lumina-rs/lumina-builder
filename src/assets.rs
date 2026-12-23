@@ -21,8 +21,8 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use lumina::{
-    AlignItems, Color, ColorMatrix, Filter, ImageFit as LuminaImageFit, JustifyContent, Overflow,
-    Radius, Role, Style, View,
+    AlignItems, Color, ColorMatrix, Filter, ImageFit as LuminaImageFit, JustifyContent,
+    LoopMode as LuminaLoopMode, Overflow, Radius, Role, Style, View,
 };
 use lumina_ui::icons as ui_icons;
 #[cfg(not(target_arch = "wasm32"))]
@@ -31,7 +31,7 @@ use lumina_ui::layout::{label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, Theme};
 use lumina_ui::widgets::{EmbeddedIconSet, IconSet, IconSource, icon, image_bytes};
 
-use crate::description::{ColorValue, ImageFit, Project, Widget, WidgetNode};
+use crate::description::{ColorValue, ImageFit, ImageLoopMode, Project, Widget, WidgetNode};
 
 // =============================================================================
 // Constants & Drag Payloads
@@ -96,6 +96,41 @@ pub fn to_lumina_fit(fit: Option<ImageFit>) -> LuminaImageFit {
         Some(ImageFit::Contain) => LuminaImageFit::Contain,
         Some(ImageFit::Fill) => LuminaImageFit::Fill,
         Some(ImageFit::ScaleDown) => LuminaImageFit::ScaleDown,
+    }
+}
+
+/// Maps builder [`ImageLoopMode`] to engine [`LuminaLoopMode`].
+pub fn to_lumina_loop_mode(mode: ImageLoopMode) -> LuminaLoopMode {
+    match mode {
+        ImageLoopMode::Loop => LuminaLoopMode::Loop,
+        ImageLoopMode::PingPong => LuminaLoopMode::PingPong,
+        ImageLoopMode::Once => LuminaLoopMode::Once,
+        ImageLoopMode::OnceAndHold => LuminaLoopMode::OnceAndHold,
+        ImageLoopMode::Repeat(n) => LuminaLoopMode::Repeat(n),
+    }
+}
+
+/// Playback settings forwarded to animated raster images (`GIF`, `APNG`, `WebP`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImagePlayback {
+    pub playing: bool,
+    pub loop_mode: Option<ImageLoopMode>,
+}
+
+impl ImagePlayback {
+    /// Holds frame 0 without scheduling animation wakeups (used for sidebar thumbnails).
+    pub const PAUSED: Self = Self {
+        playing: false,
+        loop_mode: None,
+    };
+}
+
+impl Default for ImagePlayback {
+    fn default() -> Self {
+        Self {
+            playing: true,
+            loop_mode: None,
+        }
     }
 }
 
@@ -1213,6 +1248,8 @@ pub struct LoadedImage {
     pub kind: ImageKind,
     pub byte_len: usize,
     pub dimensions: Option<(u32, u32)>,
+    /// True when raster bytes decode as a multi-frame animation (GIF, APNG, animated WebP).
+    pub is_animated: bool,
 }
 
 /// Resolution status of a `Widget::Image` source path.
@@ -1325,11 +1362,13 @@ impl AssetStore {
                 };
                 let byte_len = raw.len();
                 let dimensions = parse_image_dimensions(&raw, kind);
+                let is_animated = kind == ImageKind::Raster && lumina::is_animated_image(&raw);
                 let loaded = LoadedImage {
                     bytes: Arc::from(raw),
                     kind,
                     byte_len,
                     dimensions,
+                    is_animated,
                 };
                 self.images.insert(
                     path,
@@ -1852,6 +1891,7 @@ pub fn render_image_view(
     fit: Option<ImageFit>,
     tint: Option<&ColorValue>,
     corner_radius: Option<f32>,
+    playback: ImagePlayback,
     sizing: ImageBoxSizing,
     theme: &dyn Theme,
 ) -> View {
@@ -1862,6 +1902,7 @@ pub fn render_image_view(
         fit,
         tint,
         corner_radius,
+        playback,
         sizing,
         theme,
         None,
@@ -1876,6 +1917,7 @@ pub fn render_image_view_with_tokens(
     fit: Option<ImageFit>,
     tint: Option<&ColorValue>,
     corner_radius: Option<f32>,
+    playback: ImagePlayback,
     sizing: ImageBoxSizing,
     theme: &dyn Theme,
     tokens: Option<&crate::tokens::ResolvedTokens>,
@@ -1902,7 +1944,11 @@ pub fn render_image_view_with_tokens(
                 ImageKind::Raster => {
                     let mut img = image_bytes(loaded.bytes.clone())
                         .fit(lumina_fit)
-                        .corner_radius(radius);
+                        .corner_radius(radius)
+                        .playing(playback.playing);
+                    if let Some(mode) = playback.loop_mode {
+                        img = img.loop_mode(to_lumina_loop_mode(mode));
+                    }
                     if !alt.is_empty() {
                         img = img.alt(alt);
                     }
@@ -2014,12 +2060,14 @@ pub fn render_button_with_dynamic_icon(
 }
 
 /// Renders a clean thumbnail + metadata strip for Inspector and Asset Sidebar.
+#[allow(clippy::too_many_arguments)]
 pub fn render_image_thumbnail(
     status: &ImageAssetStatus,
     source: &str,
     fit: Option<ImageFit>,
     tint: Option<&ColorValue>,
     corner_radius: Option<f32>,
+    playback: ImagePlayback,
     size: (f32, f32),
     theme: &dyn Theme,
 ) -> View {
@@ -2031,22 +2079,25 @@ pub fn render_image_thumbnail(
         fit,
         tint,
         corner_radius,
+        playback,
         ImageBoxSizing::fixed(size.0, size.1),
         theme,
     );
     let meta_text = match status {
-        ImageAssetStatus::Loaded(loaded) => match loaded.dimensions {
-            Some((w, h)) => format!(
-                "{} \u{00b7} {w}\u{00d7}{h} \u{00b7} {}",
-                loaded.kind.label(),
-                format_bytes(loaded.byte_len)
-            ),
-            None => format!(
-                "{} \u{00b7} {}",
-                loaded.kind.label(),
-                format_bytes(loaded.byte_len)
-            ),
-        },
+        ImageAssetStatus::Loaded(loaded) => {
+            let kind_label = if loaded.is_animated {
+                "Animated"
+            } else {
+                loaded.kind.label()
+            };
+            match loaded.dimensions {
+                Some((w, h)) => format!(
+                    "{kind_label} \u{00b7} {w}\u{00d7}{h} \u{00b7} {}",
+                    format_bytes(loaded.byte_len)
+                ),
+                None => format!("{kind_label} \u{00b7} {}", format_bytes(loaded.byte_len)),
+            }
+        }
         ImageAssetStatus::Missing { reason } => reason.clone(),
         ImageAssetStatus::Empty => "No image selected — drop a file or browse".to_string(),
     };
@@ -2085,8 +2136,14 @@ pub struct AssetUsage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub enum ImageAssetHealth {
-    Ok { kind: ImageKind, byte_len: usize },
-    Missing { reason: String },
+    Ok {
+        kind: ImageKind,
+        byte_len: usize,
+        is_animated: bool,
+    },
+    Missing {
+        reason: String,
+    },
 }
 
 /// One deduplicated image asset referenced by one or more widgets in a project.
@@ -2169,6 +2226,7 @@ pub fn scan_project_assets(
                 ImageAssetStatus::Loaded(loaded) => ImageAssetHealth::Ok {
                     kind: loaded.kind,
                     byte_len: loaded.byte_len,
+                    is_animated: loaded.is_animated,
                 },
                 ImageAssetStatus::Missing { reason } => ImageAssetHealth::Missing { reason },
                 ImageAssetStatus::Empty => ImageAssetHealth::Missing {
@@ -2553,6 +2611,8 @@ mod tests {
             alt: "Logo".into(),
             tint: None,
             corner_radius: Some(6.0),
+            playing: true,
+            loop_mode: None,
         });
         let img_missing = WidgetNode::new(Widget::Image {
             source: "assets/missing.png".into(),
@@ -2560,6 +2620,8 @@ mod tests {
             alt: "Missing".into(),
             tint: None,
             corner_radius: None,
+            playing: true,
+            loop_mode: None,
         });
         let btn = WidgetNode::new(Widget::Button {
             text: "Save".into(),
@@ -2697,5 +2759,48 @@ mod tests {
             image_initial_dimensions(Some((1920, 1080)), (360.0, 360.0)),
             (360.0, 203.0)
         );
+    }
+
+    #[test]
+    fn load_image_detects_animated_gif_and_static_png() {
+        // Minimal valid 2-frame 1x1 red/green animated GIF89a.
+        const ANIMATED_GIF: &[u8] = &[
+            b'G', b'I', b'F', b'8', b'9', b'a', 1, 0, 1, 0, 0x80, 0, 0, 255, 0, 0, 0, 255, 0, 0x21,
+            0xFF, 0x0B, b'N', b'E', b'T', b'S', b'C', b'A', b'P', b'E', b'2', b'.', b'0', 0x03,
+            0x01, 0, 0, 0, 0x21, 0xF9, 0x04, 0, 5, 0, 0, 0, 0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2,
+            0x44, 0x01, 0, 0x21, 0xF9, 0x04, 0, 5, 0, 0, 0, 0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2,
+            0x4C, 0x01, 0, 0x3B,
+        ];
+        const STATIC_PNG: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+
+        let tmp =
+            std::env::temp_dir().join(format!("lumina_builder_anim_detect_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("spinner.gif"), ANIMATED_GIF).unwrap();
+        std::fs::write(tmp.join("static.png"), STATIC_PNG).unwrap();
+
+        let mut store = AssetStore::new();
+        match store.load_image("spinner.gif", Some(&tmp)) {
+            ImageAssetStatus::Loaded(img) => {
+                assert!(img.is_animated, "2-frame GIF must report is_animated");
+                assert_eq!(img.dimensions, Some((1, 1)));
+            }
+            other => panic!("expected Loaded GIF, got {other:?}"),
+        }
+        match store.load_image("static.png", Some(&tmp)) {
+            ImageAssetStatus::Loaded(img) => {
+                assert!(!img.is_animated, "static PNG must not report is_animated");
+            }
+            other => panic!("expected Loaded PNG, got {other:?}"),
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

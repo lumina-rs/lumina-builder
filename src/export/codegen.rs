@@ -965,7 +965,7 @@ const UI_HEADER_PLACEHOLDERS: &str = "\
 /// re-export, paired with the module they come from. The import list is built
 /// by looking for them in the emitted source, so it can never name something
 /// the bodies stopped using.
-const EXTRA_IMPORTS: [(&str, &str); 27] = [
+const EXTRA_IMPORTS: [(&str, &str); 28] = [
     ("lumina", "AdaptiveVibrancyConfig"),
     ("lumina", "AlignItems"),
     ("lumina", "BackdropConfig"),
@@ -982,6 +982,7 @@ const EXTRA_IMPORTS: [(&str, &str); 27] = [
     ("lumina", "JustifyContent"),
     ("lumina", "Key"),
     ("lumina", "LightingMode"),
+    ("lumina", "LoopMode"),
     ("lumina", "Material"),
     ("lumina", "Modifier"),
     ("lumina", "RichText"),
@@ -2899,7 +2900,10 @@ fn required_ui_features(
                 .rsplit_once('.')
                 .map(|(_, e)| e.to_ascii_lowercase())
                 .unwrap_or_default();
-            !matches!(ext.as_str(), "" | "svg" | "png" | "jpg" | "jpeg" | "webp")
+            !matches!(
+                ext.as_str(),
+                "" | "svg" | "png" | "jpg" | "jpeg" | "webp" | "gif"
+            )
         });
         features.push(if needs_extra {
             "raster-images-extra"

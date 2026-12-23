@@ -1165,6 +1165,7 @@ pub(super) fn infer_prop_kind_for_widget_field(
         (Widget::Image { alt, .. }, "alt") => ComponentPropKind::String {
             default: alt.clone(),
         },
+        (Widget::Image { playing, .. }, "playing") => ComponentPropKind::Bool { default: *playing },
         (Widget::Divider { color, .. }, "color") => ComponentPropKind::Color {
             default: color.clone().unwrap_or_else(|| ColorValue::token("border")),
         },

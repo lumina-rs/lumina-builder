@@ -3696,6 +3696,8 @@ impl PreviewState {
                 alt,
                 tint,
                 corner_radius,
+                playing,
+                loop_mode,
             } => {
                 let _ = self.assets_revision.get();
                 widget_render::render_image(
@@ -3704,6 +3706,10 @@ impl PreviewState {
                     alt,
                     tint.as_ref(),
                     *corner_radius,
+                    crate::assets::ImagePlayback {
+                        playing: *playing,
+                        loop_mode: *loop_mode,
+                    },
                     style,
                     &shared,
                 )

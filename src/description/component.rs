@@ -1068,6 +1068,11 @@ pub fn apply_prop_bindings(
             {
                 *alt = s;
             }
+            if let Some(b) = lookup_bool("playing")
+                && let Widget::Image { playing, .. } = ensure_widget!()
+            {
+                *playing = b;
+            }
         }
         Widget::Spinner { .. } => {
             if let Some(v) = lookup_f32("size")

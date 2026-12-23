@@ -330,12 +330,20 @@ pub fn resolve_bound_widget(
                 *size = Some(v);
             }
         }
-        Widget::Image { source, alt, .. } => {
+        Widget::Image {
+            source,
+            alt,
+            playing,
+            ..
+        } => {
             if let Some(s) = resolve_str("source") {
                 *source = s;
             }
             if let Some(s) = resolve_str("alt") {
                 *alt = s;
+            }
+            if let Some(b) = resolve_bool("playing") {
+                *playing = b;
             }
         }
         Widget::Spinner { size, label } => {

@@ -751,12 +751,18 @@ fn render_display_and_chrome_widget(
             alt,
             tint,
             corner_radius,
+            playing,
+            loop_mode,
         } => widget_render::render_image(
             source,
             *fit,
             alt,
             tint.as_ref(),
             *corner_radius,
+            crate::assets::ImagePlayback {
+                playing: *playing,
+                loop_mode: *loop_mode,
+            },
             style,
             &shared,
         ),

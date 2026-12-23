@@ -3986,6 +3986,8 @@ mod tests {
             alt: String::new(),
             tint: None,
             corner_radius: None,
+            playing: true,
+            loop_mode: None,
         });
         let img_id = unlabeled_img.id.0.clone();
 

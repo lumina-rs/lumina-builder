@@ -2267,6 +2267,8 @@ fn image_widget_matches_intrinsic_bounds_and_resizes_inner_view_when_style_chang
         alt: "Wide".into(),
         tint: None,
         corner_radius: None,
+        playing: true,
+        loop_mode: None,
     });
     let img_id = img_node.id.0.clone();
     proj.screens[0].root.children.push(img_node);

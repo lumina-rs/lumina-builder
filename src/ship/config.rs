@@ -664,6 +664,7 @@ path = "src/main.rs"
             kind: ImageKind::Svg,
             byte_len: 42,
             dimensions: Some((1024, 1024)),
+            is_animated: false,
         });
         let invalid = inspect_app_icon(&project, Platform::Macos, &svg_loaded);
         assert!(matches!(invalid, AppIconStatus::InvalidFormat { .. }));
@@ -676,6 +677,7 @@ path = "src/main.rs"
             bytes: Arc::from(ideal_bytes),
             kind: ImageKind::Raster,
             dimensions: Some((1024, 1024)),
+            is_animated: false,
         });
         assert_eq!(
             inspect_app_icon(&project, Platform::Macos, &ideal),
@@ -694,6 +696,7 @@ path = "src/main.rs"
             bytes: Arc::from(mid_bytes),
             kind: ImageKind::Raster,
             dimensions: Some((512, 512)),
+            is_animated: false,
         });
         assert_eq!(
             inspect_app_icon(&project, Platform::Linux, &mid),
@@ -721,6 +724,7 @@ path = "src/main.rs"
             bytes: Arc::from(rect_bytes),
             kind: ImageKind::Raster,
             dimensions: Some((1024, 512)),
+            is_animated: false,
         });
         match inspect_app_icon(&project, Platform::Linux, &rect) {
             AppIconStatus::Ready {
@@ -736,6 +740,7 @@ path = "src/main.rs"
             bytes: Arc::from(tiny_bytes),
             kind: ImageKind::Raster,
             dimensions: Some((128, 128)),
+            is_animated: false,
         });
         match inspect_app_icon(&project, Platform::Windows, &tiny) {
             AppIconStatus::Ready {

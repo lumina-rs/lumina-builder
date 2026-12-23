@@ -342,6 +342,21 @@ pub enum ImageFit {
     ScaleDown,
 }
 
+/// Repeat behavior override for animated images (GIF, APNG, animated WebP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ImageLoopMode {
+    /// Loop indefinitely from first frame to last.
+    Loop,
+    /// Play forward, then backward, repeating indefinitely.
+    PingPong,
+    /// Play once from first frame to last, then reset to frame 0 and stop.
+    Once,
+    /// Play once from first frame to last, then hold the final frame.
+    OnceAndHold,
+    /// Play a fixed number of full loops, then hold the final frame (`0` loops forever).
+    Repeat(u32),
+}
+
 /// Font weight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum FontWeight {

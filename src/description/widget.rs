@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BadgeVariant, ButtonVariant, ColorValue, ComponentId, ComponentPropValue, ImageFit, TextTier,
-    is_false,
+    BadgeVariant, ButtonVariant, ColorValue, ComponentId, ComponentPropValue, ImageFit,
+    ImageLoopMode, TextTier, is_false,
 };
 
 // =============================================================================
@@ -245,6 +245,12 @@ pub enum Widget {
         /// Optional corner radius (px) for rounded image display.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         corner_radius: Option<f32>,
+        /// Whether animated images (GIF, APNG, animated WebP) play or stay paused.
+        #[serde(default = "default_true", skip_serializing_if = "super::is_true")]
+        playing: bool,
+        /// Optional repeat mode override for animated images; `None` honors the file's loop count.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        loop_mode: Option<ImageLoopMode>,
     },
     /// Icon from an icon set.
     Icon {
@@ -1117,6 +1123,8 @@ impl Widget {
                 alt: "Image".to_string(),
                 tint: None,
                 corner_radius: None,
+                playing: true,
+                loop_mode: None,
             },
             "Icon" => Widget::Icon {
                 name: "star".to_string(),

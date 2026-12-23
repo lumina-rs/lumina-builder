@@ -12,11 +12,11 @@ use lumina_ui::widgets::{self, ButtonVariant as UiButtonVariant, button, text_in
 use lumina_ui::{Radius, Tooltip};
 
 use crate::description::{
-    BadgeVariant, ButtonVariant, ComponentDef, ComponentPropDef, ImageFit, RepeaterBinding, Widget,
-    format_prop_binding, parse_prop_binding, sanitize_component_ident,
+    BadgeVariant, ButtonVariant, ComponentDef, ComponentPropDef, ImageFit, ImageLoopMode,
+    RepeaterBinding, Widget, format_prop_binding, parse_prop_binding, sanitize_component_ident,
 };
 use crate::validation::{
-    FONT_SIZE, NON_NEGATIVE, NUMBER, PRECISION, TABLE_ROWS, TEXT_AREA_ROWS, UNIT,
+    Bounds, FONT_SIZE, NON_NEGATIVE, NUMBER, PRECISION, TABLE_ROWS, TEXT_AREA_ROWS, UNIT,
 };
 
 use super::NodeEditorCtx;
@@ -1141,6 +1141,8 @@ pub(super) fn build_property_editors(
             fit,
             tint,
             corner_radius,
+            playing,
+            loop_mode,
         } => {
             let fit_idx = match fit {
                 None => 0usize,
@@ -1148,6 +1150,14 @@ pub(super) fn build_property_editors(
                 Some(ImageFit::Cover) => 2,
                 Some(ImageFit::Fill) => 3,
                 Some(ImageFit::ScaleDown) => 4,
+            };
+            let loop_idx = match loop_mode {
+                None => 0usize,
+                Some(ImageLoopMode::Loop) => 1,
+                Some(ImageLoopMode::PingPong) => 2,
+                Some(ImageLoopMode::Once) => 3,
+                Some(ImageLoopMode::OnceAndHold) => 4,
+                Some(ImageLoopMode::Repeat(_)) => 5,
             };
             #[cfg(not(target_arch = "wasm32"))]
             let status = {
@@ -1160,12 +1170,21 @@ pub(super) fn build_property_editors(
             #[cfg(target_arch = "wasm32")]
             let status = ctx.doc.assets.borrow_mut().load_image(source);
 
+            let is_animated = matches!(
+                &status,
+                crate::assets::ImageAssetStatus::Loaded(loaded) if loaded.is_animated
+            );
+
             let thumbnail = crate::assets::render_image_thumbnail(
                 &status,
                 source,
                 *fit,
                 tint.as_ref(),
                 *corner_radius,
+                crate::assets::ImagePlayback {
+                    playing: *playing,
+                    loop_mode: *loop_mode,
+                },
                 (180.0, 96.0),
                 theme,
             );
@@ -1276,7 +1295,7 @@ pub(super) fn build_property_editors(
                 .build()
                 .fill_width();
 
-            vec![
+            let mut rows = vec![
                 preview_block,
                 text_editor(ctx, "Source", source, |w, val| {
                     if let Widget::Image { source, .. } = w {
@@ -1323,7 +1342,63 @@ pub(super) fn build_property_editors(
                         }
                     },
                 ),
-            ]
+            ];
+            // Surface animation playback controls whenever the loaded asset is
+            // animated or carries an explicit non-default playback override,
+            // keeping static photo inspectors uncluttered.
+            if is_animated || !*playing || loop_mode.is_some() {
+                rows.push(bool_editor(ctx, "Playing", *playing, |w, val| {
+                    if let Widget::Image { playing, .. } = w {
+                        *playing = val;
+                    }
+                }));
+                rows.push(enum_editor(
+                    ctx,
+                    "Loop Mode",
+                    &[
+                        "Default",
+                        "Loop",
+                        "Ping-Pong",
+                        "Once",
+                        "Once & Hold",
+                        "Repeat",
+                    ],
+                    loop_idx,
+                    |w, idx| {
+                        if let Widget::Image { loop_mode, .. } = w {
+                            *loop_mode = match idx {
+                                0 => None,
+                                1 => Some(ImageLoopMode::Loop),
+                                2 => Some(ImageLoopMode::PingPong),
+                                3 => Some(ImageLoopMode::Once),
+                                4 => Some(ImageLoopMode::OnceAndHold),
+                                _ => {
+                                    let count = match *loop_mode {
+                                        Some(ImageLoopMode::Repeat(n)) if n > 0 => n,
+                                        _ => 2,
+                                    };
+                                    Some(ImageLoopMode::Repeat(count))
+                                }
+                            };
+                        }
+                    },
+                ));
+                if let Some(ImageLoopMode::Repeat(count)) = *loop_mode {
+                    rows.push(integer_editor(
+                        ctx,
+                        "Repeat Count",
+                        count.max(1) as f32,
+                        Bounds::new(1.0, 1000.0),
+                        |w, val| {
+                            if let Widget::Image { loop_mode, .. } = w {
+                                *loop_mode =
+                                    Some(ImageLoopMode::Repeat(val.round().max(1.0) as u32));
+                            }
+                        },
+                    ));
+                }
+            }
+            rows
         }
         Widget::Icon { name, size, color } => {
             vec![

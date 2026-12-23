@@ -29,9 +29,10 @@ use crate::assets::IconRegistry;
 use crate::assets::{is_svg_bytes, is_svg_source};
 use crate::description::{
     BadgeVariant, ButtonVariant, ColorValue, ComponentDef, ComponentId, ComponentPropKind,
-    ComponentPropValue, Dimension, Edges, EventAction, FontWeight, ImageFit, MaterialDef,
-    MaterialRef, NodeStyle, ResponsiveSizeClass, TableColumnDef, TextTier, TooltipPlacement,
-    ValidationRule, ValidationTrigger, ValidationType, Widget, WidgetNode, parse_prop_binding,
+    ComponentPropValue, Dimension, Edges, EventAction, FontWeight, ImageFit, ImageLoopMode,
+    MaterialDef, MaterialRef, NodeStyle, ResponsiveSizeClass, TableColumnDef, TextTier,
+    TooltipPlacement, ValidationRule, ValidationTrigger, ValidationType, Widget, WidgetNode,
+    parse_prop_binding,
 };
 use crate::materials::emit_material_expr;
 
@@ -2797,6 +2798,8 @@ impl<'a> Lowerer<'a> {
                 alt,
                 tint,
                 corner_radius,
+                playing,
+                loop_mode,
             } => {
                 if let Some((img_param, _)) = resolve_prop_param(node, "source", ctx) {
                     self.placeholders = true;
@@ -2849,6 +2852,18 @@ impl<'a> Lowerer<'a> {
                         }
                         if let Some(r) = corner_radius {
                             e = e.method("corner_radius", vec![Expr::atom(self.radius(*r))]);
+                        }
+                        if let Some(playing_expr) = bound_opt_val_ctx(
+                            node,
+                            "playing",
+                            (!*playing).then(|| Expr::atom("false")),
+                            ctx,
+                        ) {
+                            e = e.method("playing", vec![playing_expr]);
+                        }
+                        if let Some(mode) = loop_mode {
+                            e = e
+                                .method("loop_mode", vec![Expr::atom(image_loop_mode_expr(*mode))]);
                         }
                         e = e.method0("build");
                         if let Some(t) = tint_expr {
@@ -4934,6 +4949,17 @@ fn image_fit_expr(fit: Option<ImageFit>) -> &'static str {
         Some(ImageFit::Contain) => "ImageFit::Contain",
         Some(ImageFit::Fill) => "ImageFit::Fill",
         Some(ImageFit::ScaleDown) => "ImageFit::ScaleDown",
+    }
+}
+
+/// Maps builder [`ImageLoopMode`] to its `lumina::LoopMode` expression.
+fn image_loop_mode_expr(mode: ImageLoopMode) -> String {
+    match mode {
+        ImageLoopMode::Loop => "LoopMode::Loop".to_string(),
+        ImageLoopMode::PingPong => "LoopMode::PingPong".to_string(),
+        ImageLoopMode::Once => "LoopMode::Once".to_string(),
+        ImageLoopMode::OnceAndHold => "LoopMode::OnceAndHold".to_string(),
+        ImageLoopMode::Repeat(n) => format!("LoopMode::Repeat({n})"),
     }
 }
 

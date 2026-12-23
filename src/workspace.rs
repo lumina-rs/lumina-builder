@@ -2122,6 +2122,8 @@ fn import_images_into_screen(
                 alt: alt.clone(),
                 tint: None,
                 corner_radius: None,
+                playing: true,
+                loop_mode: None,
             })
             .with_style(crate::description::NodeStyle {
                 width: Some(crate::description::Dimension::Px(*init_w)),

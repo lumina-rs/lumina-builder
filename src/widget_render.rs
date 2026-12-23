@@ -993,6 +993,7 @@ pub(crate) fn render_image(
     alt: &str,
     tint: Option<&ColorValue>,
     corner_radius: Option<f32>,
+    playback: crate::assets::ImagePlayback,
     style: &NodeStyle,
     ctx: &SharedWidgetCtx<'_>,
 ) -> View {
@@ -1011,6 +1012,7 @@ pub(crate) fn render_image(
         fit,
         tint,
         corner_radius,
+        playback,
         sizing,
         ctx.theme,
         Some(ctx.tokens),
@@ -1092,6 +1094,7 @@ pub(crate) fn render_custom(type_name: &str, style: &NodeStyle, ctx: &SharedWidg
                 Some(ImageFit::Contain),
                 None,
                 None,
+                crate::assets::ImagePlayback::default(),
                 sizing,
                 ctx.theme,
             );
@@ -1243,6 +1246,8 @@ mod tests {
                 alt: "Alt".into(),
                 tint: None,
                 corner_radius: None,
+                playing: true,
+                loop_mode: None,
             },
             Widget::Icon {
                 name: "star".into(),

@@ -1755,3 +1755,77 @@ fn inspector_text_section_exposes_tracking_monospace_and_tabular_nums() {
         "Text section should render Tabular Nums checkbox: {checkboxes:?}"
     );
 }
+
+#[test]
+fn inspector_image_shows_animation_controls_for_animated_or_overridden_images() {
+    // 1. Default static/empty image hides animation controls so static photos stay uncluttered.
+    let static_img = Inspecting::new(Widget::Image {
+        source: String::new(),
+        fit: None,
+        alt: "Photo".into(),
+        tint: None,
+        corner_radius: None,
+        playing: true,
+        loop_mode: None,
+    });
+    let root = View::new()
+        .style(Style::new().width(320.0).height(2400.0))
+        .child(static_img.inspector.build());
+    let mut tree = ViewTree::new(root).expect("static inspector view");
+    tree.compute_layout_with_text(320.0, 2400.0, &mut FlatMeasurer)
+        .expect("static layout");
+    let mut static_labels = Vec::new();
+    tree.for_each_view(|v| {
+        if let Some(t) = v.text_content() {
+            static_labels.push(t.text.clone());
+        }
+    });
+    assert!(
+        !static_labels.iter().any(|t| t == "Loop Mode"),
+        "static image inspector should not show Loop Mode: {static_labels:?}"
+    );
+
+    // 2. Overridden / animated image surfaces Playing, Loop Mode, and Repeat Count cleanly.
+    let anim_img = Inspecting::new(Widget::Image {
+        source: "assets/spinner.gif".into(),
+        fit: Some(crate::description::ImageFit::Contain),
+        alt: "Spinner".into(),
+        tint: Some(ColorValue::hex("#3B82F6")),
+        corner_radius: Some(8.0),
+        playing: false,
+        loop_mode: Some(crate::description::ImageLoopMode::Repeat(3)),
+    });
+    let root = View::new()
+        .style(Style::new().width(320.0).height(2400.0))
+        .child(anim_img.inspector.build());
+    let mut tree = ViewTree::new(root).expect("animated inspector view");
+    tree.compute_layout_with_text(320.0, 2400.0, &mut FlatMeasurer)
+        .expect("animated layout");
+
+    let mut anim_labels = Vec::new();
+    let mut anim_checkboxes = Vec::new();
+    tree.for_each_view(|v| {
+        if let Some(t) = v.text_content() {
+            anim_labels.push(t.text.clone());
+        }
+        if v.a11y().role == Role::Checkbox
+            && let Some(bounds) = tree.get_bounds(v.id())
+        {
+            anim_checkboxes.push((v.a11y().label.clone().unwrap_or_default(), bounds));
+        }
+    });
+    assert!(
+        anim_checkboxes
+            .iter()
+            .any(|(lbl, b)| lbl.contains("Playing") && b.height > 12.0),
+        "animated image inspector should render Playing checkbox: {anim_checkboxes:?}"
+    );
+    assert!(
+        anim_labels.iter().any(|t| t == "Loop Mode"),
+        "animated image inspector should render Loop Mode label: {anim_labels:?}"
+    );
+    assert!(
+        anim_labels.iter().any(|t| t == "Repeat Count"),
+        "Repeat loop mode should render Repeat Count editor: {anim_labels:?}"
+    );
+}

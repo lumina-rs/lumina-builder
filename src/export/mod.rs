@@ -2134,6 +2134,8 @@ mod tests {
                 alt: "Profile photo".to_string(),
                 tint: None,
                 corner_radius: None,
+                playing: true,
+                loop_mode: None,
             }),
             node(Widget::Custom {
                 type_name: "SparkLine".to_string(),
@@ -4431,6 +4433,8 @@ mod tests {
                 alt: "Hero 1".into(),
                 tint: Some(ColorValue::hex("#3B82F6")),
                 corner_radius: Some(8.0),
+                playing: true,
+                loop_mode: None,
             }),
             node(Widget::Image {
                 source: "assets/hero.png".into(),
@@ -4438,6 +4442,8 @@ mod tests {
                 alt: "Hero 2".into(),
                 tint: None,
                 corner_radius: None,
+                playing: true,
+                loop_mode: None,
             }),
             // SVG image
             node(Widget::Image {
@@ -4446,6 +4452,8 @@ mod tests {
                 alt: "Logo".into(),
                 tint: None,
                 corner_radius: Some(4.0),
+                playing: true,
+                loop_mode: None,
             }),
             // Multiple widgets sharing the same bundled icon -> one include_bytes!
             node(Widget::Icon {
@@ -4532,6 +4540,91 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&proj_dir);
         let _ = std::fs::remove_dir_all(&export_dir);
+    }
+
+    #[test]
+    fn animated_gif_export_uses_lean_raster_images_and_emits_playback_overrides() {
+        use crate::description::{ImageFit, ImageLoopMode};
+
+        let tmp =
+            std::env::temp_dir().join(format!("lumina_builder_anim_export_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("assets")).unwrap();
+        std::fs::write(tmp.join("assets/loader.gif"), b"GIF89a").unwrap();
+
+        let mut project = Project::new("Anim Export");
+        project.screens[0].root.children.extend([
+            // Default auto-playing GIF: omits `.playing(...)` and `.loop_mode(...)`.
+            node(Widget::Image {
+                source: "assets/loader.gif".into(),
+                fit: Some(ImageFit::Contain),
+                alt: "Auto Spinner".into(),
+                tint: None,
+                corner_radius: None,
+                playing: true,
+                loop_mode: None,
+            }),
+            // Paused GIF with explicit PingPong loop mode.
+            node(Widget::Image {
+                source: "assets/loader.gif".into(),
+                fit: Some(ImageFit::Cover),
+                alt: "Paused Bounce".into(),
+                tint: None,
+                corner_radius: None,
+                playing: false,
+                loop_mode: Some(ImageLoopMode::PingPong),
+            }),
+            // Finite repeat count.
+            node(Widget::Image {
+                source: "assets/loader.gif".into(),
+                fit: None,
+                alt: "Three Loops".into(),
+                tint: None,
+                corner_radius: None,
+                playing: true,
+                loop_mode: Some(ImageLoopMode::Repeat(3)),
+            }),
+        ]);
+
+        let generated = generate_with_assets(&project, Some(&tmp)).unwrap();
+
+        assert!(
+            generated.cargo_toml.contains("\"raster-images\""),
+            "GIF export should enable lean raster-images: {}",
+            generated.cargo_toml
+        );
+        assert!(
+            !generated.cargo_toml.contains("\"raster-images-extra\""),
+            "GIF export must not pull raster-images-extra: {}",
+            generated.cargo_toml
+        );
+        assert!(
+            generated.ui_rs.contains("LoopMode"),
+            "ui.rs should import LoopMode when loop_mode overrides are emitted"
+        );
+        assert_eq!(
+            generated.ui_rs.matches(".playing(false)").count(),
+            1,
+            "only paused image should emit .playing(false): {}",
+            generated.ui_rs
+        );
+        assert!(generated.ui_rs.contains(".loop_mode(LoopMode::PingPong)"));
+        assert!(generated.ui_rs.contains(".loop_mode(LoopMode::Repeat(3))"));
+
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(
+                    src, &formatted,
+                    "animated export {name} must be rustfmt-clean"
+                );
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

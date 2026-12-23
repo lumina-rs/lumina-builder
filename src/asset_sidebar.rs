@@ -24,8 +24,9 @@ use lumina_ui::widgets::{
 use lumina_ui::{Radius, ScrollController};
 
 use crate::assets::{
-    AssetStore, AssetUsage, ImageAssetHealth, ImageDragPayload, format_bytes, relink_image_source,
-    render_icon_by_name, render_image_thumbnail, render_image_view, scan_project_assets,
+    AssetStore, AssetUsage, ImageAssetHealth, ImageDragPayload, ImagePlayback, format_bytes,
+    relink_image_source, render_icon_by_name, render_image_thumbnail, render_image_view,
+    scan_project_assets,
 };
 use crate::description::{ImageFit, Project};
 use crate::edit;
@@ -461,24 +462,39 @@ impl AssetSidebarState {
                                 Some(ImageFit::Cover),
                                 None,
                                 Some(3.0),
+                                ImagePlayback::PAUSED,
                                 crate::assets::ImageBoxSizing::fixed(18.0, 18.0),
                                 &*t,
                             )
                             .no_shrink()
                         };
 
-                        let meta = match health {
-                            ImageAssetHealth::Ok { byte_len, .. } => {
-                                format!(
-                                    "\u{00d7}{usage_count} \u{00b7} {}",
-                                    format_bytes(*byte_len)
-                                )
+                        let (meta, is_animated) = match health {
+                            ImageAssetHealth::Ok {
+                                byte_len,
+                                is_animated,
+                                ..
+                            } => {
+                                let label = if *is_animated {
+                                    format!(
+                                        "Animated \u{00b7} \u{00d7}{usage_count} \u{00b7} {}",
+                                        format_bytes(*byte_len)
+                                    )
+                                } else {
+                                    format!(
+                                        "\u{00d7}{usage_count} \u{00b7} {}",
+                                        format_bytes(*byte_len)
+                                    )
+                                };
+                                (label, *is_animated)
                             }
-                            ImageAssetHealth::Missing { .. } => "Missing".to_string(),
+                            ImageAssetHealth::Missing { .. } => ("Missing".to_string(), false),
                         };
 
                         let name_tip = if is_missing {
                             format!("Missing image: {source}")
+                        } else if is_animated {
+                            format!("{source} \u{00B7} Animated \u{00B7} Drag onto canvas to place")
                         } else {
                             format!("{source} \u{00B7} Drag onto canvas to place")
                         };
@@ -736,6 +752,7 @@ impl AssetSidebarState {
             Some(ImageFit::Contain),
             None,
             Some(6.0),
+            ImagePlayback::default(),
             (220.0, 110.0),
             &*theme,
         );
@@ -819,6 +836,8 @@ mod tests {
                 alt: "Hero".into(),
                 tint: None,
                 corner_radius: None,
+                playing: true,
+                loop_mode: None,
             }));
         project.screens[0]
             .root
@@ -876,6 +895,8 @@ mod tests {
                 alt: "A".into(),
                 tint: None,
                 corner_radius: None,
+                playing: true,
+                loop_mode: None,
             }));
         project.screens[0]
             .root
@@ -886,6 +907,8 @@ mod tests {
                 alt: "B".into(),
                 tint: None,
                 corner_radius: None,
+                playing: true,
+                loop_mode: None,
             }));
 
         let sidebar = test_sidebar(project);

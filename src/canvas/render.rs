@@ -680,6 +680,8 @@ impl CanvasState {
                         alt,
                         tint: None,
                         corner_radius: None,
+                        playing: true,
+                        loop_mode: None,
                     })
                     .with_style(NodeStyle {
                         width: Some(crate::description::Dimension::Px(init_w)),

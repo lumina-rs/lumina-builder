@@ -2217,7 +2217,7 @@ mod tests {
         let mut triggers = Vec::new();
         layer.tree.for_each_view(|v| {
             if let Some(k) = v.get_key()
-                && k.contains("dropdown")
+                && (v.a11y().role == lumina::Role::ComboBox || k.contains("dropdown"))
             {
                 triggers.push(k.to_owned());
             }

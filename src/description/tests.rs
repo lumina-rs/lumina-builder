@@ -414,6 +414,8 @@ fn all_27_type_names_unique() {
             alt: String::new(),
             tint: None,
             corner_radius: None,
+            playing: true,
+            loop_mode: None,
         },
         Widget::Icon {
             name: String::new(),
@@ -1871,4 +1873,43 @@ fn node_style_control_size_roundtrips_and_merges() {
         base.merged_with(&NodeStyle::default()).control_size,
         Some(ControlSize::Small)
     );
+}
+
+#[test]
+fn image_animation_fields_are_backwards_compatible_and_omit_defaults() {
+    // Legacy Widget::Image JSON without `playing` or `loop_mode` still loads with defaults.
+    let legacy = r#"{"type":"Image","source":"assets/hero.png","alt":"Hero"}"#;
+    let decoded: Widget = serde_json::from_str(legacy).unwrap();
+    assert_eq!(
+        decoded,
+        Widget::Image {
+            source: "assets/hero.png".into(),
+            fit: None,
+            alt: "Hero".into(),
+            tint: None,
+            corner_radius: None,
+            playing: true,
+            loop_mode: None,
+        }
+    );
+    let reserialized = serde_json::to_string(&decoded).unwrap();
+    assert!(
+        !reserialized.contains("playing") && !reserialized.contains("loop_mode"),
+        "default playback fields should be omitted from JSON: {reserialized}"
+    );
+
+    // Non-default animation settings round-trip cleanly.
+    let custom = Widget::Image {
+        source: "assets/loader.gif".into(),
+        fit: Some(ImageFit::Contain),
+        alt: "Loading".into(),
+        tint: None,
+        corner_radius: None,
+        playing: false,
+        loop_mode: Some(ImageLoopMode::Repeat(3)),
+    };
+    let json = serde_json::to_string(&custom).unwrap();
+    assert!(json.contains("\"playing\":false"));
+    let back: Widget = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, custom);
 }
