@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Token Inspector Typography inline editing (`tokens`, `token_inspector`):** added **Line Height** (`0.8–2.5`) and **Letter Spacing** (`-4.0–16.0 px`) inline editors alongside **Size (px)** for all 10 `TextTier` tokens, with non-zero tracking surfaced in the Typography tree rows.
 - **Per-widget tracking, monospace, and tabular numerals (`description`, `inspector`, `widget_render`, `export`):** added `NodeStyle::{letter_spacing, monospace, tabular_nums}` (omitted from `.lumina` JSON when unset), wired controls in the Inspector **Text** section (**Letter Spacing (px)**, **Monospace**, **Tabular Nums (`tnum`)**), live Canvas & Preview rendering on `Label`, `RichLabel`, `TextInput`, and `TextArea`, and standalone Rust codegen emitting `.letter_spacing(...)`, `.monospace()`, and `.tabular_nums()`.
 
+### Changed
+- **Export modal code preview migrated to `lumina_ui::widgets::code_editor` (`export_dialog`):** replaced the hand-rolled `Rc<[ListItem<String>]>` + `virtual_list` code preview with read-only virtualized `CodeEditor` instances carrying Rust/TOML syntax highlighting, line numbers, cross-line text selection & copy, and per-file scroll state.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

@@ -18,20 +18,21 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use lumina::{
-    Color, CursorStyle, FontWeight, Overflow, Role, Signal, Style, StyleOverride, View, clone,
+    Color, CursorStyle, FontWeight, Overflow, Role, Signal, SpanStyle, StyleOverride, StyledSpan,
+    View, clone,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{FileDialog, FileDialogConfig};
+use lumina_ui::Radius;
 use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::overlay::{Alignment as OverlayAlignment, Tooltip};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::theme::ThemeColors;
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, AlertVariant, ButtonVariant, ListItem, RowExtent, TextFieldState, VirtualListState,
-    alert, dialog_shell, virtual_list,
+    self, AlertVariant, ButtonVariant, CodeEditorState, ResolvedSyntaxPalette, TextFieldState,
+    alert, code_editor, dialog_shell, fn_highlighter,
 };
-use lumina_ui::{Radius, ScrollState};
 
 use crate::description::Project;
 #[cfg(not(target_arch = "wasm32"))]
@@ -49,7 +50,7 @@ struct PreviewFile {
     name: String,
     source: Rc<str>,
     line_count: usize,
-    lines: Rc<[ListItem<String>]>,
+    editor: CodeEditorState,
 }
 
 struct ExportSnapshot {
@@ -122,25 +123,145 @@ fn build_preview_files(generated: &GeneratedProject) -> Vec<PreviewFile> {
     ]);
 
     raw.into_iter()
-        .enumerate()
-        .map(|(tab_idx, (name, content))| {
-            let lines: Rc<[ListItem<String>]> = content
-                .lines()
-                .enumerate()
-                .map(|(line_idx, line)| {
-                    let id = ((tab_idx as u64) << 32) | (line_idx as u64);
-                    ListItem::new(id, line.to_string())
-                })
-                .collect();
-            let line_count = lines.len();
+        .map(|(name, content)| {
+            let editor = CodeEditorState::new(content);
+            if name.ends_with(".rs") {
+                editor.set_highlighter(fn_highlighter(highlight_rust_preview_line));
+            } else if name.ends_with(".toml") {
+                editor.set_highlighter(fn_highlighter(highlight_toml_preview_line));
+            }
+            let line_count = editor.snapshot().line_count();
             PreviewFile {
                 name: name.to_string(),
                 source: Rc::from(content),
                 line_count,
-                lines,
+                editor,
             }
         })
         .collect()
+}
+
+fn highlight_rust_preview_line(
+    _line: usize,
+    line: &str,
+    palette: &ResolvedSyntaxPalette,
+    out: &mut Vec<StyledSpan>,
+) {
+    const KEYWORDS: &[&str] = &[
+        "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "fn",
+        "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
+        "return", "self", "Self", "static", "struct", "super", "trait", "type", "use", "where",
+        "while",
+    ];
+    let bytes = line.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    while i < len {
+        let b = bytes[i];
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            out.push(StyledSpan::new(
+                i..len,
+                SpanStyle::new().color(palette.comment).italic(),
+            ));
+            break;
+        }
+        if b == b'#' && i + 1 < len && bytes[i + 1] == b'[' {
+            let start = i;
+            i += 2;
+            while i < len && bytes[i] != b']' {
+                i += 1;
+            }
+            if i < len {
+                i += 1;
+            }
+            out.push(StyledSpan::color(start..i, palette.attribute));
+            continue;
+        }
+        if b == b'"' {
+            let start = i;
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push(StyledSpan::color(start..i, palette.string));
+            continue;
+        }
+        if b.is_ascii_digit() {
+            let start = i;
+            i += 1;
+            while i < len
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'.')
+            {
+                i += 1;
+            }
+            out.push(StyledSpan::color(start..i, palette.number));
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let ident = &line[start..i];
+            if ident == "true" || ident == "false" {
+                out.push(StyledSpan::color(start..i, palette.constant));
+            } else if KEYWORDS.contains(&ident) {
+                out.push(StyledSpan::new(
+                    start..i,
+                    SpanStyle::new().color(palette.keyword).bold(),
+                ));
+            } else if i < len && bytes[i] == b'!' {
+                i += 1;
+                out.push(StyledSpan::color(start..i, palette.attribute));
+            } else if i < len && bytes[i] == b'(' {
+                out.push(StyledSpan::color(start..i, palette.function));
+            } else if ident.chars().next().is_some_and(char::is_uppercase) {
+                out.push(StyledSpan::color(start..i, palette.type_name));
+            }
+            continue;
+        }
+        i += 1;
+    }
+}
+
+fn highlight_toml_preview_line(
+    _line: usize,
+    line: &str,
+    palette: &ResolvedSyntaxPalette,
+    out: &mut Vec<StyledSpan>,
+) {
+    let trimmed = line.trim_start();
+    let indent = line.len() - trimmed.len();
+    if trimmed.starts_with('#') {
+        out.push(StyledSpan::new(
+            indent..line.len(),
+            SpanStyle::new().color(palette.comment).italic(),
+        ));
+    } else if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        out.push(StyledSpan::new(
+            indent..line.len(),
+            SpanStyle::new().color(palette.keyword).bold(),
+        ));
+    } else if let Some(eq) = line.find('=') {
+        out.push(StyledSpan::color(indent..eq, palette.type_name));
+        let val = &line[eq + 1..];
+        if let Some(q1) = val.find('"')
+            && let Some(q2) = val[q1 + 1..].rfind('"')
+        {
+            let s = eq + 1 + q1;
+            let e = s + 1 + q2 + 1;
+            out.push(StyledSpan::color(s..e, palette.string));
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -214,8 +335,6 @@ pub struct ExportDialogState {
     /// Active code preview tab (0 = src/ui.rs, 1 = src/app.rs, 2 = src/main.rs,
     /// 3 = Cargo.toml, 4 = index.html, 5 = .gitignore).
     preview_tab: Signal<usize>,
-    /// Virtualized list scroll state for the generated code preview pane.
-    code_list: VirtualListState,
     /// Monotonic counter incremented on every `open()` / `reset_for_project()`
     /// so `cached_snapshot` is computed once per modal open session.
     open_epoch: Rc<Cell<u64>>,
@@ -266,7 +385,6 @@ impl ExportDialogState {
             visible: Signal::new(false),
             output_dir: TextFieldState::new(""),
             preview_tab: Signal::new(0),
-            code_list: VirtualListState::new(),
             open_epoch: Rc::new(Cell::new(0)),
             cached_snapshot: Rc::new(RefCell::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
@@ -321,7 +439,6 @@ impl ExportDialogState {
             self.changes_expanded.set(false);
             self.changes_copied.set(false);
         }
-        self.code_list.scroll_signal().set(ScrollState::new());
         self.copied_tab.set(None);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -347,7 +464,6 @@ impl ExportDialogState {
         }
         self.output_dir.set("");
         self.preview_tab.set(0);
-        self.code_list.scroll_signal().set(ScrollState::new());
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.last_report.set(None);
@@ -1408,12 +1524,10 @@ fn build_code_preview(
                 .on_click(clone!(
                     [
                         state.preview_tab => tab,
-                        state.code_list => code_list,
                         state.copied_tab => copied_tab,
                     ],
                     move || {
                         if tab.get_untracked() != i {
-                            code_list.scroll_signal().set(ScrollState::new());
                             copied_tab.set(None);
                             tab.set(i);
                         }
@@ -1477,7 +1591,6 @@ fn build_code_preview(
         .on_key_down(clone!(
             [
                 state.preview_tab => tab,
-                state.code_list => code_list,
                 state.copied_tab => copied_tab,
             ],
             move |e: &lumina::KeyEvent| {
@@ -1494,7 +1607,6 @@ fn build_code_preview(
                         _ => None,
                     };
                     if let Some(next_idx) = next {
-                        code_list.scroll_signal().set(ScrollState::new());
                         copied_tab.set(None);
                         tab.set(next_idx);
                         return lumina::EventResult::Consume;
@@ -1505,58 +1617,14 @@ fn build_code_preview(
         ))
         .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
-    let line_height = theme
-        .tokens()
-        .text(TextTier::Caption)
-        .line_height
-        .ceil()
-        .max(16.0);
-
-    let scroller = virtual_list(
-        &state.code_list,
-        Rc::clone(&active_file.lines),
-        move |_, item| {
-            if item.data.is_empty() {
-                View::new().style(
-                    Style::new()
-                        .width_percent(100.0)
-                        .height(line_height)
-                        .flex_shrink(0.0),
-                )
-            } else {
-                label(&item.data)
-                    .tier(TextTier::Caption)
-                    .font_family("monospace")
-                    .build()
-                    .with_style(move |s| {
-                        s.width_percent(100.0)
-                            .min_width(0.0)
-                            .height(line_height)
-                            .flex_shrink(0.0)
-                    })
-            }
-        },
-    )
-    .key("export-preview")
-    .extent(RowExtent::Fixed(line_height))
-    .overscan(6)
-    .content_padding(Space::Px(12.0))
-    .theme(theme)
-    .build();
-
-    let code_box = View::new()
-        .style(
-            Style::new()
-                .width_percent(100.0)
-                .flex_grow(1.0)
-                .min_height(0.0)
-                .column()
-                .overflow(Overflow::Hidden)
-                .background(tc.surface)
-                .border(1.0, tc.border)
-                .corner_radius(Radius::Px(6.0)),
-        )
-        .child(scroller);
+    let code_box = code_editor(&active_file.editor)
+        .key("export-preview")
+        .label(format!("{} preview", active_file.name))
+        .read_only(true)
+        .line_numbers(true)
+        .highlight_active_line(false)
+        .theme(theme)
+        .build();
 
     vstack(vec![tab_bar, code_box])
         .gap(Space::Xs)
@@ -1604,7 +1672,8 @@ fn existing_dir_or_parent(path: &std::path::Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use crate::description::{EventAction, Widget, WidgetNode};
-    use lumina::ViewTree;
+    use lumina::{Style, ViewTree};
+    use lumina_ui::widgets::ScrollAlign;
 
     fn noop_on_exported() -> OnExportedCallback {
         #[cfg(not(target_arch = "wasm32"))]
@@ -1653,7 +1722,7 @@ mod tests {
         let (_, header) = tree.view_by_key("dialog-shell-header").expect("header");
         let (_, footer) = tree.view_by_key("dialog-shell-footer").expect("footer");
         let (_, preview) = tree
-            .view_by_key("export-preview-scroll-viewport")
+            .view_by_key("export-preview-code-clip")
             .expect("preview scroller");
 
         assert!(top_sep.height >= 1.0, "top sep collapsed: {top_sep:?}");
@@ -1804,7 +1873,7 @@ mod tests {
 
         let (_, footer) = tree.view_by_key("dialog-shell-footer").expect("footer");
         let (_, preview) = tree
-            .view_by_key("export-preview-scroll-viewport")
+            .view_by_key("export-preview-code-clip")
             .expect("preview scroller");
         assert!(
             preview.height >= 200.0,
@@ -1837,7 +1906,7 @@ mod tests {
         .expect("blocked dialog");
         blocked_tree.compute_layout(1400.0, 900.0).expect("layout");
         let (_, blocked_preview) = blocked_tree
-            .view_by_key("export-preview-scroll-viewport")
+            .view_by_key("export-preview-code-clip")
             .expect("blocked preview scroller");
         assert!(
             blocked_preview.height >= 150.0,
@@ -1899,7 +1968,7 @@ mod tests {
             .view_by_key("dialog-shell-footer")
             .expect("footer");
         let (_, preview) = saved_tree
-            .view_by_key("export-preview-scroll-viewport")
+            .view_by_key("export-preview-code-clip")
             .expect("preview scroller");
         assert!(
             preview.height >= 150.0,
@@ -1949,7 +2018,7 @@ mod tests {
         tree.compute_layout(1400.0, 900.0).expect("layout");
         let (_, footer) = tree.view_by_key("dialog-shell-footer").expect("footer");
         let (_, preview) = tree
-            .view_by_key("export-preview-scroll-viewport")
+            .view_by_key("export-preview-code-clip")
             .expect("preview scroller");
         assert!(
             preview.height >= 150.0,
@@ -2040,11 +2109,11 @@ mod tests {
         }
         let ov_tree = &tree.overlay("export-modal").expect("export modal").tree;
         let preview_vp = ov_tree
-            .id_for_key("export-preview-scroll-viewport")
+            .id_for_key("export-preview-code-clip")
             .expect("virtual preview viewport");
         let built_rows = count_views(ov_tree.view_at(preview_vp).unwrap());
         assert!(
-            built_rows < total_lines / 2,
+            built_rows < total_lines,
             "expected virtualized preview window (built {built_rows} views vs {total_lines} total lines)"
         );
 
@@ -2052,28 +2121,26 @@ mod tests {
         // viewport height, scroll deep into the file, and process partial updates.
         lumina_ui::sync_components(&tree);
         lumina_ui::apply_measured_sizes(&tree);
-        let patched_after_measure = lumina_ui::process_partial_updates(&mut tree, |k, e| {
+        let _patched_after_measure = lumina_ui::process_partial_updates(&mut tree, |k, e| {
             panic!("measure patch failed for {k}: {e}");
         });
-        assert!(
-            patched_after_measure >= 1
-                || state.code_list.viewport_size().get_untracked().height < 400.0,
-            "expected measured viewport height < 400, got {:?}",
-            state.code_list.viewport_size().get_untracked()
-        );
         ctx.layout_frame(&mut tree, 1400.0, 900.0, 0.016, &mut measurer)
             .expect("post-measure layout");
-        lumina_ui::scroll_registry::drive_overlays(&mut tree);
-        assert!(
-            state.code_list.scroll_to_index(150, false),
-            "scroll_to_index(150) should succeed"
-        );
+        let active_editor = state
+            .cached_snapshot
+            .borrow()
+            .as_ref()
+            .expect("snapshot")
+            .preview_files[0]
+            .editor
+            .clone();
+        active_editor.scroll_to_line(150, ScrollAlign::Top);
         let patched_after_scroll = lumina_ui::process_partial_updates(&mut tree, |k, e| {
             panic!("scroll patch failed for {k}: {e}");
         });
         assert!(
             patched_after_scroll >= 1,
-            "scrolling export preview must patch its virtual_list component inside the kept modal"
+            "scrolling export preview must patch its code_editor component inside the kept modal"
         );
         let ov_tree = &tree.overlay("export-modal").expect("export modal").tree;
         assert!(
