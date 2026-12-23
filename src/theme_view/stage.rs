@@ -269,7 +269,7 @@ impl ThemeViewState {
             .key("theme-stage-top-bar")
             .with_style(move |s| s.flex_shrink(0.0).background(tc.surface));
 
-        let preview_theme: Rc<dyn Theme> = Rc::new(resolved.to_theme());
+        let preview_theme: Rc<dyn Theme> = Rc::new(doc.to_custom_theme(resolved));
         let stage_body = match active_stage {
             ThemeStageMode::Specimen => {
                 self.build_specimen_view(preview_theme, &self.stage_scroll, true)
@@ -472,7 +472,7 @@ impl ThemeViewState {
         let (ref_label, ref_cfg) =
             doc.resolve_diff_reference(&target, resolved, companion_cfg, active_pole);
         let ref_theme: Rc<dyn Theme> = Rc::new(ref_cfg.to_theme());
-        let active_theme: Rc<dyn Theme> = Rc::new(resolved.to_theme());
+        let active_theme: Rc<dyn Theme> = Rc::new(doc.to_custom_theme(resolved));
 
         let diff_mode_pill = |key: &'static str, title: &str, layout: SplitDiffLayout| -> View {
             let on = diff_layout == layout;

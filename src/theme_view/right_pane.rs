@@ -820,11 +820,10 @@ impl ThemeViewState {
             Some("Distinguish 0 from O in IDs, metrics, and code (OpenType `zero`)."),
             &zero_sig,
             clone!([self => st], move |on| {
-                st.edit_doc(|doc, res| {
+                st.edit_doc(|doc, _res| {
                     let updated = doc
                         .font_features
                         .clone()
-                        .or_else(|| res.font_features.clone())
                         .unwrap_or_default()
                         .merged_with(&lumina::FontFeatures::new().set(b"zero", u32::from(on)));
                     doc.font_features = Some(updated);
@@ -838,11 +837,10 @@ impl ThemeViewState {
             Some("Enable or disable standard OpenType ligatures (`liga`)."),
             &liga_sig,
             clone!([self => st], move |on| {
-                st.edit_doc(|doc, res| {
+                st.edit_doc(|doc, _res| {
                     let updated = doc
                         .font_features
                         .clone()
-                        .or_else(|| res.font_features.clone())
                         .unwrap_or_default()
                         .merged_with(&lumina::FontFeatures::new().set(b"liga", u32::from(on)));
                     doc.font_features = Some(updated);
@@ -860,12 +858,10 @@ impl ThemeViewState {
                 .placeholder("cv11, ss01, -cv05, salt=2")
                 .on_change(clone!([self => st], move |text| {
                     let parsed = parse_font_feature_tags(text);
-                    st.edit_doc(|doc, res| {
+                    st.edit_doc(|doc, _res| {
                         // Preserve explicit `zero`/`liga` toggles while replacing all other tags.
                         let mut kept = lumina::FontFeatures::new();
-                        if let Some(existing) =
-                            doc.font_features.as_ref().or(res.font_features.as_ref())
-                        {
+                        if let Some(existing) = doc.font_features.as_ref() {
                             for f in existing.as_slice() {
                                 if &f.tag == b"zero" || &f.tag == b"liga" {
                                     kept = kept.set(&f.tag, f.value);

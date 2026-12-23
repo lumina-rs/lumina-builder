@@ -657,6 +657,23 @@ impl ThemeDocument {
         ThemeConfig::from_overlay_value(self.to_overlay_value())
     }
 
+    /// Builds a live [`lumina_ui::CustomTheme`] from a resolved [`ThemeConfig`]
+    /// with this document's monospace family and OpenType font features applied.
+    pub fn to_custom_theme(&self, resolved: &ThemeConfig) -> lumina_ui::CustomTheme {
+        let mut theme = resolved.to_theme();
+        if let Some(ref mono) = self.monospace_font_family
+            && !mono.trim().is_empty()
+        {
+            theme = theme.with_monospace_font_family(mono.trim());
+        }
+        if let Some(ref features) = self.font_features
+            && !features.is_empty()
+        {
+            theme = theme.with_font_features(features.clone());
+        }
+        theme
+    }
+
     /// Serializes this sparse document cleanly to TOML or JSON.
     pub fn to_source(&self) -> Result<String, String> {
         let val = self.to_overlay_value();
@@ -2981,12 +2998,11 @@ mod tests {
         );
         assert_eq!(decoded.font_features, doc.font_features);
 
+        use lumina_ui::theme::Theme as _;
         let resolved = decoded.resolve().expect("resolve config");
-        assert_eq!(
-            resolved.monospace_font_family.as_deref(),
-            Some("JetBrains Mono")
-        );
-        assert_eq!(resolved.font_features, doc.font_features);
+        let preview = decoded.to_custom_theme(&resolved);
+        assert_eq!(preview.monospace_font_family(), "JetBrains Mono");
+        assert_eq!(preview.font_features(), doc.font_features);
 
         let dark = doc.synthesize_dark_companion(&resolved);
         assert_eq!(
