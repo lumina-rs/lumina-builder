@@ -1442,8 +1442,11 @@ impl StudioTheme {
             },
 
             split_view: SplitViewTheme {
+                divider_width: 1.0,
                 divider_color: Some(pal!(BORDER)),
-                divider_hover_color: Some(accent_ui),
+                divider_hover_color: Some(accent_ui.with_alpha(0.55)),
+                divider_drag_color: Some(accent_ui),
+                show_handle: false,
                 handle_color: Some(pal!(TEXT_TERTIARY)),
                 ..SplitViewTheme::default()
             },
@@ -2183,6 +2186,57 @@ mod tests {
             let _ = t.dialog();
             let _ = t.shadow_preset(ShadowLevel::None);
             let _ = t.shadow_preset(ShadowLevel::Md);
+        }
+    }
+
+    #[test]
+    fn studio_theme_uses_1px_split_dividers_with_ergonomic_hit_zone() {
+        use lumina::{PointerEvent, PointerEventKind, Signal, Style, View, ViewTree};
+        use lumina_ui::widgets::split_view;
+
+        for theme in [StudioTheme::light(), StudioTheme::dark()] {
+            let sv = theme.split_view();
+            assert!((sv.divider_width - 1.0).abs() < 0.01);
+            assert!(!sv.show_handle);
+
+            let width = Signal::new(220.0);
+            let divider_key = format!("__split_divider_px_{:?}", width.id());
+            let root = View::new()
+                .style(Style::new().width(800.0).height(400.0))
+                .child(
+                    split_view(
+                        View::new().style(Style::new().width_percent(100.0).height_percent(100.0)),
+                        View::new().style(Style::new().width_percent(100.0).height_percent(100.0)),
+                    )
+                    .first_size(&width)
+                    .theme(&theme)
+                    .build(),
+                );
+            let mut tree = ViewTree::new(root).expect("tree");
+            tree.compute_layout(800.0, 400.0).expect("layout");
+
+            let div_id = tree.find_view_by_key(&divider_key).expect("divider");
+            let bounds = tree.get_bounds(div_id).expect("bounds");
+            assert!((bounds.width - 1.0).abs() < 0.01);
+
+            // Grabbing 3px left of the 1px divider still hits and drags smoothly.
+            let mut ctx = lumina::InteractionContext::new();
+            let mut down = PointerEvent::new(bounds.x - 3.0, 200.0);
+            down.buttons_down = 1;
+            tree.handle_pointer_event(&mut ctx, down, PointerEventKind::Down);
+            let mut drag = PointerEvent::new(bounds.x + 27.0, 200.0);
+            drag.buttons_down = 1;
+            tree.handle_pointer_event(&mut ctx, drag, PointerEventKind::Move);
+            tree.handle_pointer_event(
+                &mut ctx,
+                PointerEvent::new(bounds.x + 27.0, 200.0),
+                PointerEventKind::Up,
+            );
+            assert!(
+                (width.get() - 250.0).abs() < 0.5,
+                "expected +30px drag to resize 220 -> 250, got {}",
+                width.get()
+            );
         }
     }
 

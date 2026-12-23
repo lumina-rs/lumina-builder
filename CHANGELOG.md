@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Per-widget tracking, monospace, and tabular numerals (`description`, `inspector`, `widget_render`, `export`):** added `NodeStyle::{letter_spacing, monospace, tabular_nums}` (omitted from `.lumina` JSON when unset), wired controls in the Inspector **Text** section (**Letter Spacing (px)**, **Monospace**, **Tabular Nums (`tnum`)**), live Canvas & Preview rendering on `Label`, `RichLabel`, `TextInput`, and `TextArea`, and standalone Rust codegen emitting `.letter_spacing(...)`, `.monospace()`, and `.tabular_nums()`.
 
 ### Changed
+- **Studio theme 1 px panel dividers (`StudioTheme::split_view`):** updated Studio Light and Studio Dark `SplitViewTheme` to `1.0` px hairlines (`show_handle: false`, translucent amber hover bloom, solid amber drag highlight) matching `DESIGN_SYSTEM.md`, backed by `lumina-ui`'s decoupled `8.0` px pointer reaction zone so panes sit flush while remaining easy to grab.
 - **Export modal code preview migrated to `lumina_ui::widgets::code_editor` (`export_dialog`):** replaced the hand-rolled `Rc<[ListItem<String>]>` + `virtual_list` code preview with read-only virtualized `CodeEditor` instances carrying Rust/TOML syntax highlighting, line numbers, cross-line text selection & copy, and per-file scroll state.
 
 ## [0.3.0] - 2026-12-22
