@@ -1883,3 +1883,136 @@ fn inspector_image_shows_animation_controls_for_animated_or_overridden_images() 
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn inspector_visual_section_renders_texture_mask_controls_and_counts_override() {
+    use crate::description::{TextureMaskFit, TextureMaskMode, TextureMaskStyle};
+
+    let tmp = std::env::temp_dir().join(format!(
+        "lumina_builder_inspector_mask_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let png_path = tmp.join("mask.png");
+    std::fs::write(
+        &png_path,
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ],
+    )
+    .unwrap();
+    let svg_path = tmp.join("vector.svg");
+    std::fs::write(&svg_path, b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"6\"/></svg>").unwrap();
+
+    // 1. style_override_counts counts texture_mask under Visual.
+    let style_with_mask = NodeStyle {
+        texture_mask: Some(TextureMaskStyle {
+            source: png_path.to_string_lossy().into_owned(),
+            fit: TextureMaskFit::Contain,
+            mode: TextureMaskMode::Luminance,
+            offset: [4.0, -2.0],
+            invert: true,
+            blur_radius: 6.0,
+        }),
+        ..NodeStyle::default()
+    };
+    let counts = super::style::style_override_counts(&style_with_mask);
+    let visual_count = counts
+        .iter()
+        .find(|(n, _)| *n == "Visual")
+        .map_or(0, |&(_, c)| c);
+    assert_eq!(visual_count, 1);
+
+    // 2. Populated Visual section renders Texture Mask controls cleanly with centered preview.
+    let h = Inspecting::new(Widget::Panel { glass: None });
+    h.project.update(|p| {
+        p.screens[0].root.children[0].style = style_with_mask.clone();
+    });
+    let root = View::new()
+        .style(Style::new().width(320.0).height(3000.0))
+        .child(h.inspector.build());
+    let mut tree = ViewTree::new(root).expect("mask inspector view");
+    tree.compute_layout_with_text(320.0, 3000.0, &mut FlatMeasurer)
+        .expect("mask inspector layout");
+
+    let mut labels = Vec::new();
+    let mut invert_box = None;
+    let mut img_bounds = None;
+    let mut field_bounds = None;
+    tree.for_each_view(|v| {
+        if let Some(t) = v.text_content() {
+            labels.push(t.text.clone());
+        }
+        if v.a11y().role == Role::Checkbox
+            && v.a11y()
+                .label
+                .as_deref()
+                .is_some_and(|l| l.contains("Invert Mask"))
+        {
+            invert_box = tree.get_bounds(v.id());
+        }
+        if v.a11y().role == Role::Image && img_bounds.is_none() {
+            img_bounds = tree.get_bounds(v.id());
+        }
+        if v.a11y().role == Role::TextField && field_bounds.is_none() {
+            field_bounds = tree.get_bounds(v.id());
+        }
+    });
+    for expected in [
+        "Texture Mask",
+        "Mask Source",
+        "Mask Fit",
+        "Mask Mode",
+        "Mask Blur",
+        "Offset X",
+        "Offset Y",
+    ] {
+        assert!(
+            labels.iter().any(|t| t == expected),
+            "expected Texture Mask control label '{expected}' in {labels:?}"
+        );
+    }
+    let inv = invert_box.expect("Invert Mask checkbox bounds");
+    assert!(
+        inv.height > 12.0 && inv.width > 40.0,
+        "invert checkbox={inv:?}"
+    );
+    let img_b = img_bounds.expect("mask thumbnail Role::Image");
+    let field_b = field_bounds.expect("inspector text field");
+    assert!(
+        ((img_b.x + img_b.width / 2.0) - (field_b.x + field_b.width / 2.0)).abs() <= 1.0,
+        "mask thumbnail should center horizontally with inspector fields: img={img_b:?}, field={field_b:?}"
+    );
+
+    // 3. SVG mask path surfaces an inline raster-only warning.
+    h.project.update(|p| {
+        p.screens[0].root.children[0].style.texture_mask = Some(TextureMaskStyle::new(
+            svg_path.to_string_lossy().into_owned(),
+        ));
+    });
+    let root = View::new()
+        .style(Style::new().width(320.0).height(3000.0))
+        .child(h.inspector.build());
+    let mut tree = ViewTree::new(root).expect("svg warning inspector view");
+    tree.compute_layout_with_text(320.0, 3000.0, &mut FlatMeasurer)
+        .expect("svg warning layout");
+    let mut svg_labels = Vec::new();
+    tree.for_each_view(|v| {
+        if let Some(t) = v.text_content() {
+            svg_labels.push(t.text.clone());
+        }
+    });
+    assert!(
+        svg_labels
+            .iter()
+            .any(|t| t.contains("SVG is not supported")),
+        "SVG mask path should surface inline warning: {svg_labels:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

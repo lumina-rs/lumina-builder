@@ -423,7 +423,14 @@ fn render_widget_with_validation_inner(
         resolved_material
     };
     let apply_padding = !matches!(widget, Widget::ScrollView);
-    let mut view = apply_node_style(view, style, apply_material, apply_padding, ctx.tokens);
+    let view = apply_node_style(view, style, apply_material, apply_padding, ctx.tokens);
+    let mut view = crate::assets::apply_node_texture_mask(
+        view,
+        style,
+        ctx.assets,
+        #[cfg(not(target_arch = "wasm32"))]
+        ctx.project_dir,
+    );
     if is_active_route && !matches!(widget, Widget::Button { .. } | Widget::IconButton { .. }) {
         let active_bg = theme.colors().primary.with_alpha(0.14);
         view = view.with_style(move |s| s.background(active_bg));

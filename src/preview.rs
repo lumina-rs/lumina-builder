@@ -2932,6 +2932,20 @@ impl PreviewState {
             apply_padding,
             &resolved_tokens,
         );
+        let view = if eff_style.texture_mask.is_some() {
+            let _ = self.assets_revision.get();
+            #[cfg(not(target_arch = "wasm32"))]
+            let proj_dir = self.project_dir();
+            crate::assets::apply_node_texture_mask(
+                view,
+                &eff_style,
+                &self.assets,
+                #[cfg(not(target_arch = "wasm32"))]
+                proj_dir.as_deref(),
+            )
+        } else {
+            view
+        };
         let mut view = widget_render::apply_outer_layout_style(
             view,
             &eff_widget,

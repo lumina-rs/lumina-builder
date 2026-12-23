@@ -1913,3 +1913,73 @@ fn image_animation_fields_are_backwards_compatible_and_omit_defaults() {
     let back: Widget = serde_json::from_str(&json).unwrap();
     assert_eq!(back, custom);
 }
+
+#[test]
+fn texture_mask_style_round_trips_omits_defaults_and_merges() {
+    // NodeStyle with no texture_mask omits the field entirely.
+    let empty = NodeStyle::default();
+    let empty_json = serde_json::to_string(&empty).unwrap();
+    assert!(!empty_json.contains("texture_mask"));
+
+    // Default TextureMaskStyle omits fit/mode/offset/invert/blur_radius.
+    let minimal = NodeStyle {
+        texture_mask: Some(TextureMaskStyle::new("assets/circle.png")),
+        ..NodeStyle::default()
+    };
+    let min_json = serde_json::to_string(&minimal).unwrap();
+    assert!(min_json.contains("\"texture_mask\""));
+    assert!(min_json.contains("\"source\":\"assets/circle.png\""));
+    assert!(!min_json.contains("\"fit\""));
+    assert!(!min_json.contains("\"mode\""));
+    assert!(!min_json.contains("\"offset\""));
+    assert!(!min_json.contains("\"invert\""));
+    assert!(!min_json.contains("\"blur_radius\""));
+    let decoded_min: NodeStyle = serde_json::from_str(&min_json).unwrap();
+    assert_eq!(decoded_min, minimal);
+    assert!(
+        decoded_min
+            .texture_mask
+            .as_ref()
+            .unwrap()
+            .is_default_config()
+    );
+
+    // Full non-default TextureMaskStyle round-trips and overrides in merged_with.
+    let custom = TextureMaskStyle {
+        source: "assets/fade.png".into(),
+        fit: TextureMaskFit::Contain,
+        mode: TextureMaskMode::Luminance,
+        offset: [12.0, -8.0],
+        invert: true,
+        blur_radius: 10.0,
+    };
+    assert!(!custom.is_default_config());
+    let styled = NodeStyle {
+        texture_mask: Some(custom.clone()),
+        ..NodeStyle::default()
+    };
+    let full_json = serde_json::to_string(&styled).unwrap();
+    let decoded_full: NodeStyle = serde_json::from_str(&full_json).unwrap();
+    assert_eq!(decoded_full, styled);
+
+    let merged = minimal.merged_with(&styled);
+    assert_eq!(merged.texture_mask, Some(custom));
+    let keep_base = styled.merged_with(&NodeStyle::default());
+    assert_eq!(keep_base.texture_mask, styled.texture_mask);
+
+    // Validation catches out-of-range blur_radius (> MAX_MASK_BLUR_RADIUS).
+    let mut bad_project = Project::new("Mask Validation");
+    bad_project.screens[0].root.style.texture_mask = Some(TextureMaskStyle {
+        source: "assets/fade.png".into(),
+        blur_radius: lumina::MAX_MASK_BLUR_RADIUS + 1.0,
+        ..TextureMaskStyle::default()
+    });
+    let err = crate::validation::validate(&bad_project).unwrap_err();
+    assert!(
+        err.problems
+            .iter()
+            .any(|p| p.issue.contains("texture_mask.blur_radius")),
+        "expected blur_radius validation error: {:?}",
+        err.problems
+    );
+}

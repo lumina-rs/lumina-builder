@@ -76,6 +76,14 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
+fn is_zero_f32(v: &f32) -> bool {
+    *v == 0.0
+}
+
+fn is_zero_offset(v: &[f32; 2]) -> bool {
+    v[0] == 0.0 && v[1] == 0.0
+}
+
 fn default_true() -> bool {
     true
 }
@@ -593,6 +601,179 @@ impl BorderColors {
 }
 
 // =============================================================================
+// Texture Mask (NodeStyle)
+// =============================================================================
+
+/// How a [`TextureMaskStyle`] image fits within the masked element's layout box,
+/// mirroring `lumina::MaskFit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextureMaskFit {
+    /// Stretch the mask texture to fill the element's bounds exactly.
+    #[default]
+    Fill,
+    /// Scale uniformly to cover the element, cropping excess while preserving
+    /// aspect ratio.
+    Cover,
+    /// Scale uniformly to fit inside the element, preserving aspect ratio.
+    Contain,
+    /// Place the mask at natural 1:1 size from top-left plus `offset`.
+    None,
+}
+
+impl TextureMaskFit {
+    /// All fit modes in inspector display order.
+    pub const ALL: &'static [TextureMaskFit] = &[
+        TextureMaskFit::Fill,
+        TextureMaskFit::Cover,
+        TextureMaskFit::Contain,
+        TextureMaskFit::None,
+    ];
+
+    /// Human-readable label shown in the Inspector.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fill => "Fill",
+            Self::Cover => "Cover",
+            Self::Contain => "Contain",
+            Self::None => "None (1:1)",
+        }
+    }
+
+    /// Returns `true` when `self` is the default fit mode (`Fill`).
+    pub fn is_default(&self) -> bool {
+        matches!(self, Self::Fill)
+    }
+
+    /// Converts to `lumina::MaskFit`.
+    pub fn to_lumina(self) -> lumina::MaskFit {
+        match self {
+            Self::Fill => lumina::MaskFit::Fill,
+            Self::Cover => lumina::MaskFit::Cover,
+            Self::Contain => lumina::MaskFit::Contain,
+            Self::None => lumina::MaskFit::None,
+        }
+    }
+
+    /// Rust expression emitted by codegen.
+    pub fn rust_expr(self) -> &'static str {
+        match self {
+            Self::Fill => "MaskFit::Fill",
+            Self::Cover => "MaskFit::Cover",
+            Self::Contain => "MaskFit::Contain",
+            Self::None => "MaskFit::None",
+        }
+    }
+}
+
+/// Which channel(s) of a [`TextureMaskStyle`] image determine element visibility,
+/// mirroring `lumina::MaskMode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextureMaskMode {
+    /// Use the mask texture's alpha channel (`sample.a`).
+    #[default]
+    Alpha,
+    /// Use CSS Masking Level 1 Rec. 709 luminance weighted by alpha.
+    Luminance,
+}
+
+impl TextureMaskMode {
+    /// All mask modes in inspector display order.
+    pub const ALL: &'static [TextureMaskMode] =
+        &[TextureMaskMode::Alpha, TextureMaskMode::Luminance];
+
+    /// Human-readable label shown in the Inspector.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Alpha => "Alpha",
+            Self::Luminance => "Luminance",
+        }
+    }
+
+    /// Returns `true` when `self` is the default mode (`Alpha`).
+    pub fn is_default(&self) -> bool {
+        matches!(self, Self::Alpha)
+    }
+
+    /// Converts to `lumina::MaskMode`.
+    pub fn to_lumina(self) -> lumina::MaskMode {
+        match self {
+            Self::Alpha => lumina::MaskMode::Alpha,
+            Self::Luminance => lumina::MaskMode::Luminance,
+        }
+    }
+
+    /// Rust expression emitted by codegen.
+    pub fn rust_expr(self) -> &'static str {
+        match self {
+            Self::Alpha => "MaskMode::Alpha",
+            Self::Luminance => "MaskMode::Luminance",
+        }
+    }
+}
+
+/// Raster texture mask applied to a node and its entire descendant subtree.
+///
+/// Mirrors [`lumina::TextureMaskConfig`]: where the evaluated mask is `1.0`
+/// content is visible; where it is `0.0` content is hidden.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TextureMaskStyle {
+    /// Relative or absolute path to a raster image asset (PNG, WebP, GIF, JPEG, etc.).
+    pub source: String,
+    /// How the mask texture maps onto the element's bounds (default: `Fill`).
+    #[serde(default, skip_serializing_if = "TextureMaskFit::is_default")]
+    pub fit: TextureMaskFit,
+    /// Channel evaluation mode: `Alpha` (default) or `Luminance`.
+    #[serde(default, skip_serializing_if = "TextureMaskMode::is_default")]
+    pub mode: TextureMaskMode,
+    /// Offset from the element's top-left corner in logical pixels.
+    #[serde(default, skip_serializing_if = "is_zero_offset")]
+    pub offset: [f32; 2],
+    /// Invert the evaluated mask (`1.0 - mask`), punching a cutout where the mask is opaque.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub invert: bool,
+    /// Gaussian blur radius in logical pixels (`0.0` = sharp, max `64.0`).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub blur_radius: f32,
+}
+
+impl TextureMaskStyle {
+    /// Creates a new texture mask referencing `source` with default settings.
+    pub fn new(source: impl Into<String>) -> Self {
+        Self {
+            source: source.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Returns `true` when all mask options are at their default values
+    /// (`Fill`, `Alpha`, `[0.0, 0.0]`, not inverted, zero blur).
+    pub fn is_default_config(&self) -> bool {
+        self.fit.is_default()
+            && self.mode.is_default()
+            && self.offset[0].abs() < 1e-4
+            && self.offset[1].abs() < 1e-4
+            && !self.invert
+            && self.blur_radius.abs() < 1e-4
+    }
+
+    /// Builds the corresponding [`lumina::TextureMaskConfig`] (with placeholder
+    /// `TextureId::NONE`, populated by [`lumina::View::texture_mask_image_config`]).
+    pub fn to_lumina_config(&self) -> lumina::TextureMaskConfig {
+        let mut cfg = lumina::TextureMaskConfig::default()
+            .fit(self.fit.to_lumina())
+            .mode(self.mode.to_lumina())
+            .offset(self.offset[0], self.offset[1])
+            .inverted(self.invert);
+        if self.blur_radius > 0.0 {
+            cfg = cfg.blur(self.blur_radius);
+        }
+        cfg
+    }
+}
+
+// =============================================================================
 // Node Style (common overrides)
 // =============================================================================
 
@@ -648,6 +829,9 @@ pub struct NodeStyle {
     /// Elevation shadow token resolved via `theme.shadow_preset(level)` (§3.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow: Option<ShadowToken>,
+    /// Raster texture mask applied to this node and its entire descendant subtree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texture_mask: Option<TextureMaskStyle>,
     /// Named design-token bindings for padding, margin, gap, corner radius,
     /// and opacity (§3.1). Resolved through the active theme and [`ProjectTokens`].
     #[serde(default, skip_serializing_if = "TokenBindings::is_empty")]
@@ -739,6 +923,10 @@ impl NodeStyle {
                 .clone()
                 .or_else(|| self.material.clone()),
             shadow: override_style.shadow.or(self.shadow),
+            texture_mask: override_style
+                .texture_mask
+                .clone()
+                .or_else(|| self.texture_mask.clone()),
             tokens: self.tokens.merged_with(&override_style.tokens),
             text_tier: override_style.text_tier.or(self.text_tier),
             font_size: override_style.font_size.or(self.font_size),

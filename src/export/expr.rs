@@ -562,14 +562,12 @@ fn render_chain(head: &Expr, links: &[Link], indent: usize) -> String {
 }
 
 /// Renders a chain flat up to its final `.method(`, letting that method's
-/// block-like argument hang off the line — the shape of an event handler
-/// attached to a short widget call.
+/// block-like argument hang off the line — or, when the final call's arguments
+/// break vertically and the prefix stays within `CHAIN_WIDTH`, keeping the
+/// short prefix chain on the opening line as `rustfmt` does.
 fn overflow_chain(head: &Expr, links: &[Link], indent: usize) -> Option<String> {
     let (last, rest) = links.split_last()?;
     let (arg, earlier) = last.args.split_last()?;
-    if !arg.overflows() {
-        return None;
-    }
     // Breaking the chain is the better fix when the offending link would fit
     // on a line of its own; only a link that still overflows there hangs.
     if last
@@ -579,20 +577,38 @@ fn overflow_chain(head: &Expr, links: &[Link], indent: usize) -> Option<String> 
         return None;
     }
 
-    let mut prefix = head.flat()?;
+    let mut base = head.flat()?;
     for link in rest {
-        prefix.push_str(&link.flat()?);
+        base.push_str(&link.flat()?);
     }
-    prefix.push('.');
-    prefix.push_str(&last.name);
-    prefix.push('(');
-    if !earlier.is_empty() {
-        prefix.push_str(&flat_list(earlier)?);
-        prefix.push_str(", ");
+    let call_prefix = format!("{base}.{}(", last.name);
+    if arg.overflows() {
+        let mut prefix = call_prefix.clone();
+        if !earlier.is_empty() {
+            prefix.push_str(&flat_list(earlier)?);
+            prefix.push_str(", ");
+        }
+        let body = arg.render_overflowed(indent);
+        if hangs(&body) && fits_opening(indent, &prefix, &body, CHAIN_WIDTH) {
+            return Some(format!("{prefix}{body})"));
+        }
     }
-    let body = arg.render_overflowed(indent);
-    (hangs(&body) && fits_opening(indent, &prefix, &body, CHAIN_WIDTH))
-        .then(|| format!("{prefix}{body})"))
+    if !arg.overflows()
+        && call_prefix.len() <= CHAIN_WIDTH
+        && indent + call_prefix.len() <= MAX_WIDTH
+    {
+        let rendered = render_args(
+            &format!("{base}.{}", last.name),
+            "(",
+            ")",
+            &last.args,
+            indent,
+        );
+        if rendered.starts_with(&format!("{call_prefix}\n")) {
+            return Some(rendered);
+        }
+    }
+    None
 }
 
 /// Whether `prefix` followed by the first line of `body` may open a hanging

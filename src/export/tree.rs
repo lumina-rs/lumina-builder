@@ -31,8 +31,8 @@ use crate::description::{
     BadgeVariant, ButtonVariant, ColorValue, ComponentDef, ComponentId, ComponentPropKind,
     ComponentPropValue, Dimension, Edges, EventAction, FontWeight, ImageFit, ImageLoopMode,
     MaterialDef, MaterialRef, NodeStyle, ResponsiveSizeClass, TableColumnDef, TextTier,
-    TooltipPlacement, ValidationRule, ValidationTrigger, ValidationType, Widget, WidgetNode,
-    parse_prop_binding,
+    TextureMaskMode, TextureMaskStyle, TooltipPlacement, ValidationRule, ValidationTrigger,
+    ValidationType, Widget, WidgetNode, parse_prop_binding,
 };
 use crate::materials::emit_material_expr;
 
@@ -1007,6 +1007,7 @@ impl<'a> Lowerer<'a> {
                 Some(closure) => expr.method("with_style", vec![closure]),
                 None => expr,
             };
+            let expr = self.apply_node_texture_mask(expr, node);
 
             let expr = match self.tier_binding(&node.style, node) {
                 Some(stmt) => {
@@ -1152,6 +1153,7 @@ impl<'a> Lowerer<'a> {
                 }
                 None => widget_expr,
             };
+            let e = self.apply_node_texture_mask(e, node);
             if !has_resp_builder && let Some(stmt) = self.tier_binding(&node.style, node) {
                 ctx.needs_theme = true;
                 Expr::Block {
@@ -1176,6 +1178,7 @@ impl<'a> Lowerer<'a> {
                 }
                 None => widget_expr,
             };
+            let tail = self.apply_node_texture_mask(tail, node);
             Expr::StmtsBlock {
                 stmts: prelude,
                 tail: Box::new(tail),
@@ -1725,6 +1728,109 @@ impl<'a> Lowerer<'a> {
             arms_by_class.push((class, e));
         }
         Ok(fold_responsive_arms(arms_by_class))
+    }
+
+    /// Attaches `.texture_mask_image(...)` or `.texture_mask_image_config(...)`
+    /// for a single resolved [`TextureMaskStyle`].
+    fn texture_mask_expr(&mut self, expr: Expr, mask: &TextureMaskStyle) -> Expr {
+        let Some((const_name, is_svg)) = self.claim_image_asset(&mask.source) else {
+            return expr;
+        };
+        if is_svg {
+            return expr;
+        }
+        if mask.is_default_config() {
+            return expr.method("texture_mask_image", vec![Expr::atom(const_name)]);
+        }
+        let mut cfg = Expr::call("TextureMaskConfig::default", vec![]);
+        if !mask.fit.is_default() {
+            cfg = cfg.method("fit", vec![Expr::atom(mask.fit.rust_expr())]);
+        }
+        if mask.mode == TextureMaskMode::Luminance {
+            cfg = cfg.method("luminance", vec![]);
+        }
+        if mask.offset[0].abs() >= 1e-4 || mask.offset[1].abs() >= 1e-4 {
+            cfg = cfg.method(
+                "offset",
+                vec![
+                    Expr::atom(float(mask.offset[0])),
+                    Expr::atom(float(mask.offset[1])),
+                ],
+            );
+        }
+        if mask.invert {
+            cfg = cfg.method("invert", vec![]);
+        }
+        if mask.blur_radius > 0.0 {
+            cfg = cfg.method("blur", vec![Expr::atom(float(mask.blur_radius))]);
+        }
+        expr.method(
+            "texture_mask_image_config",
+            vec![Expr::atom(const_name), cfg],
+        )
+    }
+
+    /// Attaches base or responsive `NodeStyle::texture_mask` calls onto `expr`.
+    fn apply_node_texture_mask(&mut self, expr: Expr, node: &WidgetNode) -> Expr {
+        let has_resp_mask = node
+            .responsive
+            .values()
+            .any(|ov| ov.style.texture_mask.is_some());
+        if !has_resp_mask {
+            let Some(mask) = node.style.texture_mask.as_ref() else {
+                return expr;
+            };
+            if matches!(
+                expr,
+                Expr::Match { .. }
+                    | Expr::Block { .. }
+                    | Expr::StmtsBlock { .. }
+                    | Expr::IfElse { .. }
+            ) {
+                let masked = self.texture_mask_expr(Expr::atom("view"), mask);
+                if masked == Expr::atom("view") {
+                    return expr;
+                }
+                return Expr::StmtsBlock {
+                    stmts: vec![BlockStmt::Let {
+                        name: "view".to_string(),
+                        value: expr,
+                    }],
+                    tail: Box::new(masked),
+                };
+            }
+            return self.texture_mask_expr(expr, mask);
+        }
+
+        let mut arms_by_class = Vec::with_capacity(ResponsiveSizeClass::ALL.len());
+        let mut any_applied = false;
+        for class in ResponsiveSizeClass::ALL {
+            let eff_mask = node
+                .responsive_override(class)
+                .and_then(|ov| ov.style.texture_mask.as_ref())
+                .or(node.style.texture_mask.as_ref());
+            let arm = match eff_mask {
+                Some(mask) => {
+                    let m = self.texture_mask_expr(Expr::atom("view"), mask);
+                    if m != Expr::atom("view") {
+                        any_applied = true;
+                    }
+                    m
+                }
+                None => Expr::atom("view"),
+            };
+            arms_by_class.push((class, arm));
+        }
+        if !any_applied {
+            return expr;
+        }
+        Expr::StmtsBlock {
+            stmts: vec![BlockStmt::Let {
+                name: "view".to_string(),
+                value: expr,
+            }],
+            tail: Box::new(fold_responsive_arms(arms_by_class)),
+        }
     }
 
     /// Combines base `NodeStyle` statements with any per-size-class `NodeStyle`

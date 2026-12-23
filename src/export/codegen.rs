@@ -2894,7 +2894,10 @@ fn required_ui_features(
     if ui_rs_src.contains("IconSource::Svg") || ui_rs_src.contains(".svg_image(") {
         features.push("svg");
     }
-    if ui_rs_src.contains("image_bytes(") || ui_rs_src.contains(".raster_image(") {
+    if ui_rs_src.contains("image_bytes(")
+        || ui_rs_src.contains(".raster_image(")
+        || ui_rs_src.contains(".texture_mask_image")
+    {
         let needs_extra = assets.iter().any(|(rel, _)| {
             let ext = rel
                 .rsplit_once('.')

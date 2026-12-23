@@ -13,13 +13,14 @@ use lumina_ui::widgets::{
 
 use crate::description::{
     AlignItems, BorderColors, ColorValue, ControlSize as DescControlSize, Dimension, Edges,
-    FontWeight as DescFontWeight, JustifyContent, LayoutDirection, MaterialDef, MaterialPreset,
-    MaterialRef, NodeStyle, Project, ShadowToken, TextTier as DescTextTier, Widget,
+    FontWeight as DescFontWeight, ImageFit, JustifyContent, LayoutDirection, MaterialDef,
+    MaterialPreset, MaterialRef, NodeStyle, Project, ShadowToken, TextTier as DescTextTier,
+    TextureMaskFit, TextureMaskMode, TextureMaskStyle, Widget,
 };
 use crate::edit;
 use crate::materials::unique_material_name;
 use crate::tokens::{ResolvedTokens, color_token_name};
-use crate::validation::{Bounds, FONT_SIZE, NON_NEGATIVE, NUMBER, UNIT};
+use crate::validation::{Bounds, FONT_SIZE, MASK_BLUR_RADIUS, NON_NEGATIVE, NUMBER, UNIT};
 
 use super::helpers::close_icon_btn;
 use super::{EditMaterialCallback, NodeEditorCtx};
@@ -919,6 +920,7 @@ pub(super) fn style_override_counts(style: &NodeStyle) -> [(&'static str, usize)
         style.border_color.is_some(),
         style.material.is_some(),
         style.shadow.is_some(),
+        style.texture_mask.is_some(),
     ]
     .into_iter()
     .filter(|&b| b)
@@ -1201,6 +1203,386 @@ pub(super) fn material_picker_row(
     }
 
     vstack(children).gap(Space::Xs).build().fill_width()
+}
+
+/// Texture Mask editor inside the Visual style section.
+///
+/// Stays compact when unset (`Browse…` / `Set Path`); when configured, surfaces
+/// a centered thumbnail preview, source path input, `Fit`, `Mode`, `Invert Mask`,
+/// `Blur Radius`, and `Offset X` / `Offset Y` controls, plus an inline warning
+/// if a non-raster (SVG) asset is referenced.
+pub(super) fn texture_mask_editor(
+    ctx: NodeEditorCtx<'_>,
+    current: Option<&TextureMaskStyle>,
+) -> View {
+    let theme = ctx.theme;
+    let tc = theme.colors();
+
+    let mut header_items = vec![label("Texture Mask").caption().build(), spacer().into()];
+    if current.is_some() {
+        let handle = ctx.handle();
+        header_items.push(
+            widgets::button("Clear")
+                .key("style-texture-mask-clear")
+                .variant(UiButtonVariant::Ghost)
+                .theme(theme)
+                .on_click(move || {
+                    handle.update_style(|s| s.texture_mask = None);
+                })
+                .build(),
+        );
+    }
+    let header = hstack(header_items).gap(Space::Xs).build().fill_width();
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let make_browse_button = |label_text: &'static str, key: &'static str| {
+        let handle_browse = ctx.handle();
+        widgets::button(label_text)
+            .key(key)
+            .variant(UiButtonVariant::Secondary)
+            .theme(theme)
+            .on_click(clone!([ctx.doc => doc_browse], move || {
+                let dir = doc_browse.project_dir();
+                let mut cfg = lumina::FileDialogConfig::new()
+                    .title("Select Mask Image")
+                    .filter(lumina::FileFilter::new(
+                        "Mask Images",
+                        &[
+                            "png", "webp", "gif", "jpg", "jpeg", "bmp", "tif", "tiff", "avif",
+                            "qoi",
+                        ],
+                    ));
+                if let Some(ref d) = dir {
+                    cfg = cfg.directory(d.clone());
+                }
+                if let Some(picked) = lumina::FileDialog::open_file(cfg) {
+                    match crate::assets::import_image_into_project(&picked, dir.as_deref()) {
+                        Ok(rel) => {
+                            handle_browse.update_style(move |s| match &mut s.texture_mask {
+                                Some(existing) => existing.source = rel,
+                                None => s.texture_mask = Some(TextureMaskStyle::new(rel)),
+                            });
+                            doc_browse
+                                .assets_revision
+                                .update(|r| *r = r.wrapping_add(1));
+                        }
+                        Err(err) => {
+                            doc_browse.toasts.error(err);
+                        }
+                    }
+                }
+            }))
+            .build()
+    };
+
+    let Some(mask) = current else {
+        let mut actions: Vec<View> = Vec::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        actions.push(make_browse_button(
+            "Browse\u{2026}",
+            "style-texture-mask-browse",
+        ));
+        let handle = ctx.handle();
+        actions.push(
+            widgets::button("Set Path")
+                .key("style-texture-mask-add")
+                .variant({
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        UiButtonVariant::Ghost
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        UiButtonVariant::Secondary
+                    }
+                })
+                .theme(theme)
+                .on_click(move || {
+                    handle.update_style(|s| {
+                        s.texture_mask = Some(TextureMaskStyle::default());
+                    });
+                })
+                .build(),
+        );
+        return vstack(vec![header, hstack(actions).gap(Space::Xs).build()])
+            .gap(Space::Xs)
+            .build()
+            .fill_width();
+    };
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let status = {
+        let dir = ctx.doc.project_dir();
+        ctx.doc
+            .assets
+            .borrow_mut()
+            .load_image(&mask.source, dir.as_deref())
+    };
+    #[cfg(target_arch = "wasm32")]
+    let status = ctx.doc.assets.borrow_mut().load_image(&mask.source);
+
+    let is_svg = matches!(
+        &status,
+        crate::assets::ImageAssetStatus::Loaded(loaded)
+            if loaded.kind == crate::assets::ImageKind::Svg
+    );
+
+    let thumbnail = crate::assets::render_image_thumbnail(
+        &status,
+        &mask.source,
+        Some(ImageFit::Contain),
+        None,
+        None,
+        crate::assets::ImagePlayback::default(),
+        72.0,
+        theme,
+    );
+
+    let mut rows = vec![header, thumbnail];
+
+    if is_svg {
+        rows.push(
+            label(
+                "Texture masks require a raster image (PNG, WebP, GIF, JPEG); SVG is not supported.",
+            )
+            .caption()
+            .color(tc.warning)
+            .build(),
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let browse_label = if matches!(status, crate::assets::ImageAssetStatus::Missing { .. }) {
+            "Re-link\u{2026}"
+        } else {
+            "Browse\u{2026}"
+        };
+        rows.push(
+            hstack(vec![make_browse_button(
+                browse_label,
+                "style-texture-mask-browse",
+            )])
+            .gap(Space::Xs)
+            .build(),
+        );
+    }
+
+    // Source path
+    let src_state = ctx.text_state("__style_texture_mask_source__", &mask.source);
+    let src_input = widgets::text_input(&src_state)
+        .key("style-texture-mask-source")
+        .placeholder("assets/mask.png")
+        .on_change({
+            let handle = ctx.handle();
+            move |val: &str| {
+                let val = val.to_string();
+                handle.update_style(move |s| match &mut s.texture_mask {
+                    Some(m) => m.source = val,
+                    None => s.texture_mask = Some(TextureMaskStyle::new(val)),
+                });
+            }
+        })
+        .build()
+        .fill_width();
+    rows.push(
+        vstack(vec![label("Mask Source").caption().build(), src_input])
+            .gap(Space::Xs)
+            .build()
+            .fill_width(),
+    );
+
+    // Fit select
+    let fit_idx = TextureMaskFit::ALL
+        .iter()
+        .position(|&f| f == mask.fit)
+        .unwrap_or(0);
+    let fit_opts: Vec<SelectOption> = TextureMaskFit::ALL
+        .iter()
+        .map(|&fit_val| {
+            let handle = ctx.handle();
+            select_option(fit_val.label()).on_select(move || {
+                handle.update_style(move |s| {
+                    if let Some(m) = &mut s.texture_mask {
+                        m.fit = fit_val;
+                    }
+                });
+            })
+        })
+        .collect();
+    let fit_state = ctx.select_state("__style_texture_mask_fit__", fit_idx);
+    rows.push(
+        vstack(vec![
+            label("Mask Fit").caption().build(),
+            select_items_with_state(&fit_opts, &fit_state)
+                .build()
+                .key("style-texture-mask-fit")
+                .fill_width(),
+        ])
+        .gap(Space::Xs)
+        .build()
+        .fill_width(),
+    );
+
+    // Mode select
+    let mode_idx = TextureMaskMode::ALL
+        .iter()
+        .position(|&m| m == mask.mode)
+        .unwrap_or(0);
+    let mode_opts: Vec<SelectOption> = TextureMaskMode::ALL
+        .iter()
+        .map(|&mode_val| {
+            let handle = ctx.handle();
+            select_option(mode_val.label()).on_select(move || {
+                handle.update_style(move |s| {
+                    if let Some(m) = &mut s.texture_mask {
+                        m.mode = mode_val;
+                    }
+                });
+            })
+        })
+        .collect();
+    let mode_state = ctx.select_state("__style_texture_mask_mode__", mode_idx);
+    rows.push(
+        vstack(vec![
+            label("Mask Mode").caption().build(),
+            select_items_with_state(&mode_opts, &mode_state)
+                .build()
+                .key("style-texture-mask-mode")
+                .fill_width(),
+        ])
+        .gap(Space::Xs)
+        .build()
+        .fill_width(),
+    );
+
+    // Invert toggle
+    let next_invert = !mask.invert;
+    rows.push(
+        widgets::checkbox(mask.invert, "Invert Mask")
+            .build()
+            .key("style-texture-mask-invert")
+            .on_click_event({
+                let handle = ctx.handle();
+                move |_| {
+                    handle.update_style(move |s| {
+                        if let Some(m) = &mut s.texture_mask {
+                            m.invert = next_invert;
+                        }
+                    });
+                    EventResult::Consume
+                }
+            }),
+    );
+
+    // Blur radius slider + numeric input
+    let blur_num = ctx.number_state("__style_texture_mask_blur__", mask.blur_radius);
+    let blur_sig = blur_num.signal();
+    let blur_slider = widgets::slider(&blur_sig)
+        .key("style-texture-mask-blur")
+        .range(MASK_BLUR_RADIUS.min, MASK_BLUR_RADIUS.max)
+        .on_change({
+            let handle = ctx.handle();
+            move |val: f32| {
+                let clamped = val.clamp(MASK_BLUR_RADIUS.min, MASK_BLUR_RADIUS.max);
+                handle.update_style(move |s| {
+                    if let Some(m) = &mut s.texture_mask {
+                        m.blur_radius = clamped;
+                    }
+                });
+            }
+        })
+        .build()
+        .flex_fill();
+    let blur_input = widgets::number_input(&blur_num)
+        .range(MASK_BLUR_RADIUS.min, MASK_BLUR_RADIUS.max)
+        .step(1.0)
+        .precision(1)
+        .on_change({
+            let handle = ctx.handle();
+            move |val: f32| {
+                let clamped = val.clamp(MASK_BLUR_RADIUS.min, MASK_BLUR_RADIUS.max);
+                handle.update_style(move |s| {
+                    if let Some(m) = &mut s.texture_mask {
+                        m.blur_radius = clamped;
+                    }
+                });
+            }
+        })
+        .build()
+        .with_style(|s| s.width(76.0).flex_shrink(0.0));
+    rows.push(
+        vstack(vec![
+            label("Mask Blur").caption().build(),
+            hstack(vec![blur_slider, blur_input])
+                .gap(Space::Sm)
+                .build()
+                .fill_width(),
+        ])
+        .gap(Space::Xs)
+        .build()
+        .fill_width(),
+    );
+
+    // Offset X / Y
+    let ox_num = ctx.number_state("__style_texture_mask_offset_x__", mask.offset[0]);
+    let oy_num = ctx.number_state("__style_texture_mask_offset_y__", mask.offset[1]);
+    let ox_cell = vstack(vec![
+        label("Offset X").caption().build(),
+        widgets::number_input(&ox_num)
+            .key("style-texture-mask-offset-x")
+            .range(NUMBER.min, NUMBER.max)
+            .step(1.0)
+            .precision(1)
+            .on_change({
+                let handle = ctx.handle();
+                move |val: f32| {
+                    let clamped = val.clamp(NUMBER.min, NUMBER.max);
+                    handle.update_style(move |s| {
+                        if let Some(m) = &mut s.texture_mask {
+                            m.offset[0] = clamped;
+                        }
+                    });
+                }
+            })
+            .build()
+            .fill_width(),
+    ])
+    .gap(Space::Px(2.0))
+    .build()
+    .flex_fill();
+    let oy_cell = vstack(vec![
+        label("Offset Y").caption().build(),
+        widgets::number_input(&oy_num)
+            .key("style-texture-mask-offset-y")
+            .range(NUMBER.min, NUMBER.max)
+            .step(1.0)
+            .precision(1)
+            .on_change({
+                let handle = ctx.handle();
+                move |val: f32| {
+                    let clamped = val.clamp(NUMBER.min, NUMBER.max);
+                    handle.update_style(move |s| {
+                        if let Some(m) = &mut s.texture_mask {
+                            m.offset[1] = clamped;
+                        }
+                    });
+                }
+            })
+            .build()
+            .fill_width(),
+    ])
+    .gap(Space::Px(2.0))
+    .build()
+    .flex_fill();
+    rows.push(
+        hstack(vec![ox_cell, oy_cell])
+            .gap(Space::Sm)
+            .build()
+            .fill_width(),
+    );
+
+    vstack(rows).gap(Space::Xs).build().fill_width()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1558,6 +1940,7 @@ pub(super) fn build_style_editors(
                 style.material.as_ref(),
                 on_edit_material,
             ));
+            visual_rows.push(texture_mask_editor(ctx, style.texture_mask.as_ref()));
             visual_rows
         },
     ));

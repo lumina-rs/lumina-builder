@@ -4628,6 +4628,95 @@ mod tests {
     }
 
     #[test]
+    fn texture_mask_export_emits_shorthand_config_and_enables_raster_images() {
+        use crate::description::{TextureMaskFit, TextureMaskMode, TextureMaskStyle};
+
+        let tmp =
+            std::env::temp_dir().join(format!("lumina_builder_mask_export_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("assets")).unwrap();
+        let png_bytes = [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(tmp.join("assets/circle_mask.png"), png_bytes).unwrap();
+
+        let mut project = Project::new("Mask Export");
+        // No Widget::Image anywhere — only NodeStyle::texture_mask on Panels!
+        let mut simple_card = node(Widget::Panel { glass: None });
+        simple_card.style.texture_mask = Some(TextureMaskStyle::new("assets/circle_mask.png"));
+
+        let mut custom_card = node(Widget::Panel { glass: None });
+        custom_card.style.texture_mask = Some(TextureMaskStyle {
+            source: "assets/circle_mask.png".into(),
+            fit: TextureMaskFit::Contain,
+            mode: TextureMaskMode::Luminance,
+            offset: [8.0, -4.0],
+            invert: true,
+            blur_radius: 12.0,
+        });
+
+        project.screens[0]
+            .root
+            .children
+            .extend([simple_card, custom_card]);
+
+        let generated = generate_with_assets(&project, Some(&tmp)).unwrap();
+
+        assert!(
+            generated.cargo_toml.contains("\"raster-images\""),
+            "texture mask export should enable raster-images even without Widget::Image: {}",
+            generated.cargo_toml
+        );
+        assert!(
+            !generated.cargo_toml.contains("\"raster-images-extra\""),
+            "PNG texture mask must not pull raster-images-extra: {}",
+            generated.cargo_toml
+        );
+        assert_eq!(
+            generated.assets.len(),
+            1,
+            "shared mask PNG should be deduplicated to a single embedded asset"
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains(".texture_mask_image(ASSET_IMG_CIRCLE_MASK)"),
+            "default mask should emit concise .texture_mask_image(...): {}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains(".texture_mask_image_config("),
+            "configured mask should emit .texture_mask_image_config(...): {}",
+            generated.ui_rs
+        );
+        assert!(generated.ui_rs.contains("TextureMaskConfig::default()"));
+        assert!(generated.ui_rs.contains(".fit(MaskFit::Contain)"));
+        assert!(generated.ui_rs.contains(".luminance()"));
+        assert!(generated.ui_rs.contains(".offset(8.0, -4.0)"));
+        assert!(generated.ui_rs.contains(".invert()"));
+        assert!(generated.ui_rs.contains(".blur(12.0)"));
+
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            if let Some(formatted) = rustfmt(src) {
+                assert_eq!(
+                    src, &formatted,
+                    "texture mask export {name} must be rustfmt-clean"
+                );
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn responsive_breakpoints_and_overrides_export_rustfmt_clean() {
         use crate::description::{
             Dimension, Edges, ProjectBreakpoints, ResponsiveSizeClass, StackDirection,

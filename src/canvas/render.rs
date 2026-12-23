@@ -1058,12 +1058,14 @@ pub(super) fn build_node_widget(
             .material
             .as_ref()
             .and_then(|r| r.resolve(ctx.materials, ctx.scheme));
-        return super::widgets::apply_node_style(
-            rendered,
+        let styled =
+            super::widgets::apply_node_style(rendered, &eff_style, resolved_mat, true, ctx.tokens);
+        return crate::assets::apply_node_texture_mask(
+            styled,
             &eff_style,
-            resolved_mat,
-            true,
-            ctx.tokens,
+            ctx.assets,
+            #[cfg(not(target_arch = "wasm32"))]
+            ctx.project_dir,
         );
     }
 
@@ -1244,6 +1246,13 @@ fn render_component_master_node(
             .and_then(|r| r.resolve(ctx.materials, ctx.scheme));
         let styled =
             super::widgets::apply_node_style(inner, &eff_style, resolved_mat, true, ctx.tokens);
+        let styled = crate::assets::apply_node_texture_mask(
+            styled,
+            &eff_style,
+            ctx.assets,
+            #[cfg(not(target_arch = "wasm32"))]
+            ctx.project_dir,
+        );
         let wrapper_style = wrapper_layout_style(eff_widget, &eff_style, false, ctx.tokens);
         return View::new().style(wrapper_style).child(styled);
     }

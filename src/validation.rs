@@ -155,6 +155,9 @@ pub const SPECULAR_POWER: Bounds = Bounds::new(0.5, 256.0);
 /// Material Fresnel rim intensity (matches `lumina`'s `Material::fresnel` clamp).
 pub const FRESNEL_INTENSITY: Bounds = Bounds::new(0.0, 2.0);
 
+/// Texture mask Gaussian blur radius in logical pixels (matches `lumina::MAX_MASK_BLUR_RADIUS`).
+pub const MASK_BLUR_RADIUS: Bounds = Bounds::new(0.0, lumina::MAX_MASK_BLUR_RADIUS);
+
 /// Theme spring bounce within `lumina`'s `(-1.0, 1.0]` spring domain at 2-decimal precision.
 pub const SPRING_BOUNCE: Bounds = Bounds::new(-0.99, 1.0);
 
@@ -891,6 +894,15 @@ impl Checker<'_> {
         self.optional("opacity", style.opacity, UNIT);
         if let Some(MaterialRef::Inline(def)) = &style.material {
             self.material_config("material", &def.config);
+        }
+        if let Some(mask) = &style.texture_mask {
+            self.number("texture_mask.offset.x", mask.offset[0], NUMBER);
+            self.number("texture_mask.offset.y", mask.offset[1], NUMBER);
+            self.number(
+                "texture_mask.blur_radius",
+                mask.blur_radius,
+                MASK_BLUR_RADIUS,
+            );
         }
         self.optional("font_size", style.font_size, FONT_SIZE);
         self.color("text_color", style.text_color.as_ref());

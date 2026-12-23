@@ -2137,6 +2137,36 @@ pub fn render_image_thumbnail(
     .fill_width()
 }
 
+/// Applies `style.texture_mask` to `view` when a raster mask asset resolves.
+///
+/// Non-raster (SVG) and missing mask sources leave `view` unmodified; the
+/// Inspector and Asset Sidebar surface inline diagnostics for those states.
+pub fn apply_node_texture_mask(
+    view: View,
+    style: &crate::description::NodeStyle,
+    assets: &std::cell::RefCell<AssetStore>,
+    #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&Path>,
+) -> View {
+    let Some(mask) = style.texture_mask.as_ref() else {
+        return view;
+    };
+    let trimmed = mask.source.trim();
+    if trimmed.is_empty() {
+        return view;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let status = assets.borrow_mut().load_image(trimmed, project_dir);
+    #[cfg(target_arch = "wasm32")]
+    let status = assets.borrow_mut().load_image(trimmed);
+    if let ImageAssetStatus::Loaded(loaded) = status
+        && loaded.kind == ImageKind::Raster
+    {
+        view.texture_mask_image_config(loaded.bytes, mask.to_lumina_config())
+    } else {
+        view
+    }
+}
+
 // =============================================================================
 // Project Asset Scanner & Mutations
 // =============================================================================
@@ -2411,6 +2441,27 @@ fn collect_node_assets(
         _ => {}
     }
 
+    if let Some(mask) = &node.style.texture_mask {
+        let trimmed = mask.source.trim();
+        if !trimmed.is_empty() {
+            images
+                .entry(trimmed.to_string())
+                .or_default()
+                .push(make_usage("texture_mask".to_string()));
+        }
+    }
+    for (class, ov) in &node.responsive {
+        if let Some(mask) = &ov.style.texture_mask {
+            let trimmed = mask.source.trim();
+            if !trimmed.is_empty() {
+                images
+                    .entry(trimmed.to_string())
+                    .or_default()
+                    .push(make_usage(format!("texture_mask ({})", class.label())));
+            }
+        }
+    }
+
     for child in &node.children {
         collect_node_assets(child, screen_idx, screen_name, images, icons);
     }
@@ -2419,16 +2470,33 @@ fn collect_node_assets(
     }
 }
 
-/// Rewrites every `Widget::Image` whose `source` matches `old_source` to
-/// `new_source` across all screens and state variants. Returns the count updated.
+/// Rewrites every image asset reference (`Widget::Image::source` and
+/// `NodeStyle::texture_mask.source`, including responsive overrides) matching
+/// `old_source` to `new_source` across all screens, components, and state
+/// variants. Returns the count updated.
 pub fn relink_image_source(project: &mut Project, old_source: &str, new_source: &str) -> usize {
     fn walk(node: &mut WidgetNode, old_source: &str, new_source: &str) -> usize {
         let mut count = 0;
+        let old_trimmed = old_source.trim();
         if let Widget::Image { source, .. } = &mut node.widget
-            && source.trim() == old_source.trim()
+            && source.trim() == old_trimmed
         {
             *source = new_source.to_string();
             count += 1;
+        }
+        if let Some(mask) = &mut node.style.texture_mask
+            && mask.source.trim() == old_trimmed
+        {
+            mask.source = new_source.to_string();
+            count += 1;
+        }
+        for ov in node.responsive.values_mut() {
+            if let Some(mask) = &mut ov.style.texture_mask
+                && mask.source.trim() == old_trimmed
+            {
+                mask.source = new_source.to_string();
+                count += 1;
+            }
         }
         for child in &mut node.children {
             count += walk(child, old_source, new_source);
@@ -2666,6 +2734,68 @@ mod tests {
         let report2 = scan_project_assets(&project, &mut store, Some(&tmp));
         assert_eq!(report2.images.len(), 1);
         assert_eq!(report2.images[0].usages.len(), 2);
+        assert_eq!(report2.broken_image_count(), 0);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn scan_and_relink_cover_node_style_texture_mask_and_responsive_overrides() {
+        use crate::description::{ResponsiveOverride, ResponsiveSizeClass, TextureMaskStyle};
+
+        let tmp = std::env::temp_dir().join(format!(
+            "lumina-builder-mask-asset-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let assets_dir = tmp.join("assets");
+        std::fs::create_dir_all(&assets_dir).unwrap();
+        std::fs::write(
+            assets_dir.join("circle.png"),
+            [
+                0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+                0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+                0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+                0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+                0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+            ],
+        )
+        .unwrap();
+
+        let mut project = Project::new("Mask Assets");
+        let mut card = WidgetNode::new(Widget::Panel { glass: None });
+        card.style.texture_mask = Some(TextureMaskStyle::new("assets/missing-mask.png"));
+        let mut compact_ov = ResponsiveOverride::default();
+        compact_ov.style.texture_mask = Some(TextureMaskStyle::new("assets/missing-mask.png"));
+        card.responsive
+            .insert(ResponsiveSizeClass::Compact, compact_ov);
+        project.screens[0].root.children.push(card);
+
+        let mut store = AssetStore::new();
+        let report = scan_project_assets(&project, &mut store, Some(&tmp));
+        assert_eq!(report.images.len(), 1);
+        assert_eq!(report.images[0].usages.len(), 2);
+        assert!(
+            report.images[0]
+                .usages
+                .iter()
+                .any(|u| u.slot == "texture_mask")
+        );
+        assert!(
+            report.images[0]
+                .usages
+                .iter()
+                .any(|u| u.slot == "texture_mask (Compact)")
+        );
+        assert_eq!(report.broken_image_count(), 1);
+
+        let changed =
+            relink_image_source(&mut project, "assets/missing-mask.png", "assets/circle.png");
+        assert_eq!(changed, 2);
+
+        let report2 = scan_project_assets(&project, &mut store, Some(&tmp));
+        assert_eq!(report2.images.len(), 1);
+        assert_eq!(report2.images[0].source, "assets/circle.png");
         assert_eq!(report2.broken_image_count(), 0);
 
         let _ = std::fs::remove_dir_all(&tmp);
