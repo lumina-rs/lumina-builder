@@ -194,6 +194,7 @@ impl CanvasState {
                     scheme,
                     size_class,
                     font_scale: sim.font_scale(),
+                    pseudolocalize: sim.pseudolocalize,
                     error_preview: None,
                     assets: &self.assets,
                     custom_widgets: Some(&self.custom_widgets),

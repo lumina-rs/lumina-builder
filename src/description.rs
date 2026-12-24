@@ -27,8 +27,11 @@ mod widget;
 pub use crate::materials::{MaterialDef, MaterialPreset, MaterialPresetCategory, MaterialRef};
 pub use crate::tokens::{ProjectTokens, ShadowToken, TokenBindings};
 
+#[allow(unused_imports)]
 pub use binding::{
-    RepeaterBinding, json_value_to_display_string, resolve_binding_value, resolve_bound_widget,
+    I18N_BINDING_PREFIX, RepeaterBinding, format_i18n_binding, json_value_to_display_string,
+    parse_i18n_binding, resolve_binding_value, resolve_bound_widget,
+    resolve_widget_i18n_and_pseudo,
 };
 #[allow(unused_imports)]
 pub use component::{
@@ -48,8 +51,8 @@ pub use node::{Screen, WidgetNode, state_variant_name, validate_state_name};
 #[allow(unused_imports)]
 pub use project::{
     AppTheme, AppearanceMode, BrokenNavRef, ExportSettings, HighContrastMode, NavEdge, OverlayRef,
-    Project, ProjectCustomTheme, ProjectMetadata, SCHEMA_VERSION, SearchHit, ShipSettings,
-    ThemeFileFormat,
+    Project, ProjectCustomTheme, ProjectI18n, ProjectMetadata, SCHEMA_VERSION, SearchHit,
+    ShipSettings, ThemeFileFormat,
 };
 #[allow(unused_imports)]
 pub use reactions::{
@@ -64,8 +67,8 @@ pub use responsive::{
     StackDirection,
 };
 pub use widget::{
-    AccessibilityConfig, AccessibleRole, TableColumnDef, TooltipConfig, TooltipPlacement,
-    ValidationRule, ValidationTrigger, ValidationType, Widget, WidgetFocusKind,
+    AccessibilityConfig, AccessibleRole, BuilderCalendarSystem, TableColumnDef, TooltipConfig,
+    TooltipPlacement, ValidationRule, ValidationTrigger, ValidationType, Widget, WidgetFocusKind,
     WidgetTextContrastModel,
 };
 

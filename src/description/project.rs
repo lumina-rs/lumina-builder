@@ -434,6 +434,10 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<super::LayoutDirection>,
 
+    /// Optional project-level ICU4X locale and Fluent `.ftl` localization settings.
+    #[serde(default, skip_serializing_if = "ProjectI18n::is_empty")]
+    pub i18n: ProjectI18n,
+
     /// When `true`, configure the exported app for transparent window
     /// compositing (`AppBuilder::transparent(true)` and transparent `index.html`
     /// backdrop) and render artboards over a transparency checkerboard in Canvas
@@ -508,6 +512,71 @@ pub struct Project {
     /// Suppressed design lint issue IDs (§1.8), persisted per project.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub suppressed_lints: BTreeSet<String>,
+}
+
+/// Project-level internationalization and Project Fluent localization settings.
+///
+/// Stored on [`Project::i18n`]; omitted from serialized `.lumina` files when
+/// empty so existing projects stay byte-identical.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ProjectI18n {
+    /// Default BCP-47 locale tag for the exported app (for example `"en-US"`,
+    /// `"de-DE"`, `"ar-SA-u-ca-islamic-umalqura"`), or `"system"` to follow the
+    /// user's OS / browser locale via `AppBuilder::system_locale()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_locale: Option<String>,
+    /// When `true`, export scaffolds a `FluentCatalog` with `locales/<tag>.ftl`
+    /// files and enables the `fluent` feature on `lumina-ui`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fluent_enabled: bool,
+    /// Per-locale Fluent `.ftl` resource sources keyed by BCP-47 tag.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub locales: BTreeMap<String, String>,
+}
+
+impl ProjectI18n {
+    /// Returns `true` when no i18n or Fluent settings are configured.
+    pub fn is_empty(&self) -> bool {
+        self.default_locale.is_none() && !self.fluent_enabled && self.locales.is_empty()
+    }
+
+    /// Resolves `default_locale` to a validated [`LocaleTag`](lumina_ui::i18n::LocaleTag)
+    /// for live Canvas/Preview rendering (`"system"` resolves via `LocaleTag::system()`).
+    pub fn resolved_locale(&self) -> Option<lumina_ui::i18n::LocaleTag> {
+        let raw = self.default_locale.as_deref()?.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        if raw.eq_ignore_ascii_case("system") {
+            Some(lumina_ui::i18n::LocaleTag::system())
+        } else {
+            lumina_ui::i18n::LocaleTag::parse(raw).ok()
+        }
+    }
+
+    /// Builds a live [`FluentCatalog`](lumina_ui::i18n::FluentCatalog) from
+    /// [`Self::locales`] for Canvas and Live Preview rendering.
+    pub fn build_preview_catalog(
+        &self,
+    ) -> Option<std::sync::Arc<dyn lumina_ui::i18n::MessageCatalog>> {
+        if self.locales.is_empty() {
+            return None;
+        }
+        let mut cat = lumina_ui::i18n::FluentCatalog::new();
+        if let Some(def) = self.resolved_locale() {
+            cat = cat.with_default_locale(def);
+        } else if let Some(first_tag) = self.locales.keys().next()
+            && let Ok(parsed) = lumina_ui::i18n::LocaleTag::parse(first_tag)
+        {
+            cat = cat.with_default_locale(parsed);
+        }
+        for (tag, ftl) in &self.locales {
+            if let Ok(loc) = lumina_ui::i18n::LocaleTag::parse(tag) {
+                let _ = cat.add_ftl(loc, ftl);
+            }
+        }
+        Some(cat.into_arc())
+    }
 }
 
 /// Persisted Build & Distribute configuration stored on a `.lumina` project file.
@@ -696,6 +765,7 @@ impl Project {
             high_contrast_mode: HighContrastMode::BuiltIn,
             high_contrast_theme: None,
             direction: None,
+            i18n: ProjectI18n::default(),
             transparent_window: false,
             export: ExportSettings::default(),
             ship: ShipSettings::default(),
@@ -718,13 +788,75 @@ impl Project {
     /// Resolves the effective root layout direction for this project,
     /// honoring an active canvas/preview RTL simulation override.
     pub fn resolved_direction(&self, rtl_preview: bool) -> lumina::ResolvedDirection {
+        self.resolved_direction_for_locale(rtl_preview, None)
+    }
+
+    /// Resolves effective layout direction considering live `rtl_preview`,
+    /// explicit `project.direction`, optional `preview_locale` override, and
+    /// `project.i18n.default_locale` CLDR script directionality.
+    pub fn resolved_direction_for_locale(
+        &self,
+        rtl_preview: bool,
+        preview_locale: Option<&str>,
+    ) -> lumina::ResolvedDirection {
         if rtl_preview {
-            lumina::ResolvedDirection::Rtl
-        } else {
-            self.direction.map_or(lumina::ResolvedDirection::Ltr, |d| {
-                d.resolve_with(lumina::ResolvedDirection::Ltr)
-            })
+            return lumina::ResolvedDirection::Rtl;
         }
+        if let Some(dir) = self.direction {
+            return dir.resolve_with(lumina::ResolvedDirection::Ltr);
+        }
+        if let Some(loc) = self.effective_preview_locale(preview_locale) {
+            return loc.direction();
+        }
+        lumina::ResolvedDirection::Ltr
+    }
+
+    /// Resolves the active preview [`LocaleTag`](lumina_ui::i18n::LocaleTag)
+    /// from an optional toolbar simulation override or [`Project::i18n`].
+    pub fn effective_preview_locale(
+        &self,
+        preview_locale: Option<&str>,
+    ) -> Option<lumina_ui::i18n::LocaleTag> {
+        if let Some(tag) = preview_locale
+            && let Ok(parsed) = lumina_ui::i18n::LocaleTag::parse(tag)
+        {
+            return Some(parsed);
+        }
+        self.i18n.resolved_locale()
+    }
+
+    /// Returns `true` when any screen or component contains a `DatePicker` or
+    /// `Calendar` with an explicit `calendar_system`, or any node with an
+    /// `i18n:` binding.
+    pub fn uses_calendar_system(&self) -> bool {
+        fn check_node(node: &WidgetNode) -> bool {
+            let self_uses = matches!(
+                node.widget,
+                Widget::DatePicker {
+                    calendar_system: Some(_),
+                    ..
+                } | Widget::Calendar {
+                    calendar_system: Some(_),
+                    ..
+                }
+            );
+            self_uses || node.children.iter().any(check_node)
+        }
+        self.screens.iter().any(|s| check_node(&s.root))
+            || self.components.iter().any(|c| check_node(&c.root))
+    }
+
+    /// Returns `true` when any node binds a property via `"i18n:<key>"`.
+    pub fn uses_i18n_bindings(&self) -> bool {
+        fn check_node(node: &WidgetNode) -> bool {
+            let self_uses = node
+                .bindings
+                .values()
+                .any(|v| super::parse_i18n_binding(v).is_some());
+            self_uses || node.children.iter().any(check_node)
+        }
+        self.screens.iter().any(|s| check_node(&s.root))
+            || self.components.iter().any(|c| check_node(&c.root))
     }
 
     /// Returns `true` when any screen or component (or state variant) contains responsive overrides (§1.10).

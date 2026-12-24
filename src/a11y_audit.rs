@@ -190,7 +190,7 @@ impl ColorVisionMode {
 // =============================================================================
 
 /// Live accessibility simulation settings shared across Live Preview and Canvas.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AccessibilitySimulation {
     /// Keyboard-only navigation + spoken screen reader announcement simulation.
     pub screen_reader: bool,
@@ -206,6 +206,12 @@ pub struct AccessibilitySimulation {
     pub color_vision: ColorVisionMode,
     /// Simulates Right-to-Left (RTL) layout and text direction on the live canvas & preview.
     pub rtl_preview: bool,
+    /// Optional BCP-47 locale override for live canvas & preview formatting,
+    /// non-Gregorian calendars, Fluent catalogs, and automatic RTL direction.
+    pub preview_locale: Option<String>,
+    /// Wraps previewed translations in `PseudoCatalog` (+35% accented expansion)
+    /// to expose clipping, truncation, and hardcoded strings visually.
+    pub pseudolocalize: bool,
 }
 
 impl AccessibilitySimulation {
@@ -217,6 +223,8 @@ impl AccessibilitySimulation {
             || self.large_text
             || self.color_vision != ColorVisionMode::Normal
             || self.rtl_preview
+            || self.preview_locale.is_some()
+            || self.pseudolocalize
     }
 
     /// Returns `true` when any canvas-applicable visual simulation is enabled.
@@ -225,6 +233,8 @@ impl AccessibilitySimulation {
             || self.large_text
             || self.color_vision != ColorVisionMode::Normal
             || self.rtl_preview
+            || self.preview_locale.is_some()
+            || self.pseudolocalize
     }
 
     /// Effective text scale factor (`2.0` when `large_text` is active, else `1.0`).
@@ -234,24 +244,31 @@ impl AccessibilitySimulation {
 
     /// Short human-readable summary of active simulation modes for status badges.
     pub fn active_summary(&self) -> String {
-        let mut parts = Vec::new();
+        let mut parts: Vec<String> = Vec::new();
         if self.screen_reader {
-            parts.push("Screen Reader");
+            parts.push("Screen Reader".into());
         }
         if self.reduced_motion {
-            parts.push("Reduced Motion");
+            parts.push("Reduced Motion".into());
         }
         if self.high_contrast {
-            parts.push("High Contrast");
+            parts.push("High Contrast".into());
         }
         if self.large_text {
-            parts.push("200% Text");
+            parts.push("200% Text".into());
         }
         if self.color_vision != ColorVisionMode::Normal {
-            parts.push(self.color_vision.short_label());
+            parts.push(self.color_vision.short_label().into());
         }
         if self.rtl_preview {
-            parts.push("RTL");
+            parts.push("RTL".into());
+        }
+        if let Some(ref loc) = self.preview_locale {
+            let short = loc.split("-u-").next().unwrap_or(loc);
+            parts.push(short.to_string());
+        }
+        if self.pseudolocalize {
+            parts.push("Pseudo".into());
         }
         parts.join(" \u{00B7} ")
     }

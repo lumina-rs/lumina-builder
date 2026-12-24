@@ -1897,6 +1897,87 @@ impl Workspace {
                             sim_sig.update(|s| s.rtl_preview = !s.rtl_preview)
                         }));
 
+                    let pseudo_toggle =
+                        widgets::checkbox(cur.pseudolocalize, "Pseudolocalize (+35%)")
+                            .build()
+                            .key("a11y-sim-popover-pseudo")
+                            .on_click(clone!([sim_sig], move || {
+                                sim_sig.update(|s| s.pseudolocalize = !s.pseudolocalize)
+                            }));
+
+                    const ROW1_LOCALES: &[(Option<&str>, &str, &str)] = &[
+                        (None, "Auto", "Project Default"),
+                        (Some("en-US"), "en-US", "English · LTR"),
+                        (Some("de-DE"), "de-DE", "Deutsch · LTR"),
+                        (Some("ja-JP-u-ca-japanese"), "ja-JP", "Reiwa · LTR"),
+                    ];
+                    const ROW2_LOCALES: &[(&str, &str, &str)] = &[
+                        ("ar-SA-u-ca-islamic-umalqura", "ar-SA", "Hijri · RTL"),
+                        ("he-IL-u-ca-hebrew", "he-IL", "Hebrew · RTL"),
+                        ("fa-IR-u-ca-persian", "fa-IR", "Persian · RTL"),
+                        ("th-TH-u-ca-buddhist", "th-TH", "Buddhist · LTR"),
+                    ];
+                    let row1_idx = ROW1_LOCALES
+                        .iter()
+                        .position(|(tag, _, _)| *tag == cur.preview_locale.as_deref());
+                    let row2_idx = cur.preview_locale.as_deref().and_then(|active| {
+                        ROW2_LOCALES
+                            .iter()
+                            .position(|(tag, _, _)| *tag == active)
+                    });
+                    let active_locale_meta = row1_idx
+                        .map(|i| ROW1_LOCALES[i].2)
+                        .or_else(|| row2_idx.map(|i| ROW2_LOCALES[i].2))
+                        .unwrap_or("Custom");
+
+                    let row1_labels: Vec<&str> = ROW1_LOCALES.iter().map(|(_, s, _)| *s).collect();
+                    let row2_labels: Vec<&str> = ROW2_LOCALES.iter().map(|(_, s, _)| *s).collect();
+                    let locale_row1 = widgets::segmented_control_controlled(
+                        &row1_labels,
+                        row1_idx,
+                        clone!([sim_sig], move |idx| {
+                            if let Some((tag, _, _)) = ROW1_LOCALES.get(idx) {
+                                sim_sig.update(|s| {
+                                    s.preview_locale = tag.map(str::to_string);
+                                });
+                            }
+                        }),
+                    )
+                    .key("a11y-sim-popover-locale-row1")
+                    .size(widgets::ControlSize::Small)
+                    .full_width(true)
+                    .build();
+                    let locale_row2 = widgets::segmented_control_controlled(
+                        &row2_labels,
+                        row2_idx,
+                        clone!([sim_sig], move |idx| {
+                            if let Some((tag, _, _)) = ROW2_LOCALES.get(idx) {
+                                sim_sig.update(|s| {
+                                    s.preview_locale = Some((*tag).to_string());
+                                });
+                            }
+                        }),
+                    )
+                    .key("a11y-sim-popover-locale-row2")
+                    .size(widgets::ControlSize::Small)
+                    .full_width(true)
+                    .build();
+                    let locale_header = lumina_ui::layout::hstack(vec![
+                        label("Preview Locale")
+                            .caption()
+                            .weight(lumina::FontWeight::SemiBold)
+                            .build()
+                            .with_style(|s| s.flex_grow(1.0)),
+                        label(active_locale_meta).caption().tertiary().build(),
+                    ])
+                    .gap(Space::Sm)
+                    .build()
+                    .fill_width();
+                    let locale_picker = vstack(vec![locale_header, locale_row1, locale_row2])
+                        .gap(Space::Xs)
+                        .build()
+                        .fill_width();
+
                     vstack(vec![
                         header,
                         cvd_header,
@@ -1905,6 +1986,9 @@ impl Workspace {
                         hc_toggle,
                         lt_toggle,
                         rtl_toggle,
+                        pseudo_toggle,
+                        divider().build(),
+                        locale_picker,
                     ])
                     .gap(Space::Sm)
                     .build()

@@ -57,6 +57,8 @@ pub(super) struct RenderedFiles {
     pub(super) dark_theme_file: Option<(String, String)>,
     pub(super) hc_theme_file: Option<(String, String)>,
     pub(super) hc_dark_theme_file: Option<(String, String)>,
+    /// Bundled Fluent locale files (`("locales/<tag>.ftl", content)`).
+    pub(super) locale_files: Vec<(String, String)>,
     /// Deduplicated embedded asset files (`("assets/...", bytes)`).
     pub(super) assets: Vec<(String, Vec<u8>)>,
     /// Sorted `lumina-ui` features required by the emitted crate (used both to
@@ -127,11 +129,15 @@ pub(super) fn render(
         .iter()
         .map(|a| (a.rel_path.clone(), a.bytes.clone()))
         .collect();
+    let uses_fluent = project.i18n.fluent_enabled || project.uses_i18n_bindings();
+    let locale_files = build_locale_files(project, uses_fluent);
     let required_ui_features = required_ui_features(
+        project,
         &resolved,
         &ui_rs_src,
         &assets,
         theme_file.is_some() || hc_theme_file.is_some(),
+        uses_fluent,
     );
     let node_state_fields = resolved.node_state_fields;
     let has_slots = !idents.slots().is_empty();
@@ -150,11 +156,12 @@ pub(super) fn render(
             .collect(),
         repeater_scaffolds: idents.repeater_scaffolds().to_vec(),
         slots_rs: slots_rs_src,
-        main_rs: main_rs(project, &resolved.shortcuts, has_slots),
+        main_rs: main_rs(project, &resolved.shortcuts, has_slots, &locale_files),
         theme_file,
         dark_theme_file,
         hc_theme_file,
         hc_dark_theme_file,
+        locale_files,
         assets,
         required_ui_features,
         has_ui_state,
@@ -2497,7 +2504,58 @@ fn slots_rs(idents: &IdentMap) -> String {
 
 /// Emits `main.rs`: the module declarations and the `app(..).build(..).run()`
 /// glue, with Escape wired explicitly to navigation back (design §6).
-fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut], has_slots: bool) -> String {
+fn sanitize_locale_filename(tag: &str) -> String {
+    let cleaned: String = tag
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "en-US".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn build_locale_files(project: &Project, uses_fluent: bool) -> Vec<(String, String)> {
+    if !uses_fluent {
+        return Vec::new();
+    }
+    if project.i18n.locales.is_empty() {
+        let app_name = project.metadata.name.trim();
+        let title = if app_name.is_empty() {
+            "My App"
+        } else {
+            app_name
+        };
+        return vec![(
+            "locales/en-US.ftl".to_string(),
+            format!("app-title = {title}\nwelcome = Welcome to {title}\n"),
+        )];
+    }
+    project
+        .i18n
+        .locales
+        .iter()
+        .map(|(tag, content)| {
+            let safe = sanitize_locale_filename(tag);
+            (format!("locales/{safe}.ftl"), content.clone())
+        })
+        .collect()
+}
+
+fn main_rs(
+    project: &Project,
+    shortcuts: &[ResolvedShortcut],
+    has_slots: bool,
+    locale_files: &[(String, String)],
+) -> String {
     let title = escape_str(&project.metadata.name);
     let (width, height) = window_size(project);
     let theme_ctor = theme_constructor(&project.app_theme);
@@ -2675,6 +2733,23 @@ fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut], has_slots: bool) -
     if let Some(dir) = project.direction {
         let _ = writeln!(out, "        .direction({})", dir.rust_expr());
     }
+    if let Some(raw_locale) = project
+        .i18n
+        .default_locale
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if raw_locale.eq_ignore_ascii_case("system") {
+            out.push_str("        .system_locale()\n");
+        } else {
+            let escaped = escape_str(raw_locale);
+            let _ = writeln!(out, "        .locale(\"{escaped}\")");
+        }
+    }
+    if !locale_files.is_empty() {
+        out.push_str("        .catalog(build_catalog())\n");
+    }
     if project.transparent_window {
         out.push_str("        .transparent(true)\n");
     }
@@ -2720,6 +2795,37 @@ fn main_rs(project: &Project, shortcuts: &[ResolvedShortcut], has_slots: bool) -
     out.push_str("        .run()?;\n");
     out.push_str("    Ok(())\n");
     out.push_str("}\n");
+
+    if !locale_files.is_empty() {
+        out.push_str(
+            "\nfn build_catalog() -> std::sync::Arc<dyn lumina_ui::i18n::MessageCatalog> {\n",
+        );
+        out.push_str("    let mut catalog = lumina_ui::i18n::FluentCatalog::new();\n");
+        if project.i18n.locales.is_empty() {
+            out.push_str(
+                "    let _ = catalog.add_ftl(\"en-US\", include_str!(\"../locales/en-US.ftl\"));\n",
+            );
+        } else {
+            for tag in project.i18n.locales.keys() {
+                let safe = sanitize_locale_filename(tag);
+                let escaped_tag = escape_str(tag);
+                let line = format!(
+                    "    let _ = catalog.add_ftl(\"{escaped_tag}\", include_str!(\"../locales/{safe}.ftl\"));"
+                );
+                if line.len() <= 100 {
+                    out.push_str(&line);
+                    out.push('\n');
+                } else {
+                    out.push_str("    let _ = catalog.add_ftl(\n");
+                    let _ = writeln!(out, "        \"{escaped_tag}\",");
+                    let _ = writeln!(out, "        include_str!(\"../locales/{safe}.ftl\"),");
+                    out.push_str("    );\n");
+                }
+            }
+        }
+        out.push_str("    std::sync::Arc::new(catalog)\n");
+        out.push_str("}\n");
+    }
 
     out
 }
@@ -2856,10 +2962,12 @@ fn sanitize_semver(raw: &str) -> &str {
 /// `lumina-ui` via Cargo feature unification so `lumina` only needs
 /// `default-features = false`.
 fn required_ui_features(
+    project: &Project,
     resolved: &ResolvedProject,
     ui_rs_src: &str,
     assets: &[(String, Vec<u8>)],
     has_custom_theme: bool,
+    uses_fluent: bool,
 ) -> Vec<&'static str> {
     let mut features = vec!["a11y", "app-runner", "clipboard", "default-fonts"];
 
@@ -2916,6 +3024,14 @@ fn required_ui_features(
     }
     if has_custom_theme {
         features.push("serde");
+    }
+    if uses_fluent {
+        features.push("fluent");
+    } else if project.i18n.default_locale.is_some()
+        || project.uses_calendar_system()
+        || ui_rs_src.contains("lumina_ui::i18n::")
+    {
+        features.push("i18n");
     }
 
     features.sort_unstable();
@@ -3611,7 +3727,7 @@ mod tests {
             let mut project = Project::new("ThemeTest");
             project.appearance_mode = crate::description::AppearanceMode::Single;
             project.app_theme = theme.clone();
-            let main = main_rs(&project, &[], false);
+            let main = main_rs(&project, &[], false, &[]);
             assert!(
                 main.contains(
                     "#![cfg_attr(not(debug_assertions), windows_subsystem = \"windows\")]"

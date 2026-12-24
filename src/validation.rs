@@ -1788,6 +1788,7 @@ mod tests {
                 clearable: true,
                 show_today: true,
                 monday_first: false,
+                calendar_system: None,
                 min_date: Some("2026-01-01".into()),
                 max_date: Some("2026-12-31".into()),
             }));
@@ -1801,6 +1802,7 @@ mod tests {
                 show_today: true,
                 show_clear: true,
                 monday_first: true,
+                calendar_system: None,
                 min_date: Some("2026-06-01".into()),
                 max_date: Some("2026-06-30".into()),
             }));
@@ -1817,6 +1819,7 @@ mod tests {
                 clearable: false,
                 show_today: true,
                 monday_first: false,
+                calendar_system: None,
                 min_date: None,
                 max_date: None,
             }));
@@ -1837,6 +1840,7 @@ mod tests {
                 show_today: false,
                 show_clear: false,
                 monday_first: false,
+                calendar_system: None,
                 min_date: Some("2026-12-31".into()),
                 max_date: Some("2026-01-01".into()),
             }));

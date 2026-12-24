@@ -311,6 +311,7 @@ fn render_widget_label() {
         scheme: ColorScheme::Light,
         size_class: ResponsiveSizeClass::Regular,
         font_scale: 1.0,
+        pseudolocalize: false,
         error_preview: None,
         assets: &assets,
         custom_widgets: None,
@@ -350,6 +351,7 @@ fn render_widget_vstack_with_children() {
         scheme: ColorScheme::Light,
         size_class: ResponsiveSizeClass::Regular,
         font_scale: 1.0,
+        pseudolocalize: false,
         error_preview: None,
         assets: &assets,
         custom_widgets: None,
@@ -3153,6 +3155,7 @@ fn canvas_divider_uses_app_theme_color_and_explicit_overrides() {
         scheme: ColorScheme::Dark,
         size_class: ResponsiveSizeClass::Regular,
         font_scale: 1.0,
+        pseudolocalize: false,
         error_preview: None,
         assets: &assets,
         custom_widgets: None,
@@ -3228,6 +3231,7 @@ fn canvas_date_picker_and_calendar_render_real_widgets() {
         clearable: true,
         show_today: true,
         monday_first: false,
+        calendar_system: None,
         min_date: None,
         max_date: None,
     });
@@ -3240,6 +3244,7 @@ fn canvas_date_picker_and_calendar_render_real_widgets() {
         show_today: true,
         show_clear: true,
         monday_first: false,
+        calendar_system: None,
         min_date: None,
         max_date: None,
     });
@@ -3288,6 +3293,68 @@ fn canvas_date_picker_and_calendar_render_real_widgets() {
     assert!(
         saw_month_header,
         "Calendar canvas preview should show December 2026 for seeded date 2026-12-10"
+    );
+}
+
+#[test]
+fn canvas_calendar_hebrew_and_pseudolocalize_preview() {
+    use lumina::ViewTree;
+    use lumina_ui::theme::ObsidianTheme;
+
+    let cal = WidgetNode::new(Widget::Calendar {
+        value: Some("2026-12-10".into()),
+        range_mode: false,
+        range_end: None,
+        show_today: false,
+        show_clear: false,
+        monday_first: false,
+        calendar_system: Some(crate::description::BuilderCalendarSystem::Hebrew),
+        min_date: None,
+        max_date: None,
+    });
+    let lbl = WidgetNode::new(Widget::Label {
+        text: "Save Changes".into(),
+    });
+    let root = WidgetNode::new(Widget::VStack { gap: Some(12.0) })
+        .with_child(cal)
+        .with_child(lbl);
+
+    let canvas = test_canvas();
+    canvas.a11y_simulation.update(|s| {
+        s.preview_locale = Some("he-IL-u-ca-hebrew".into());
+        s.pseudolocalize = true;
+    });
+    let theme = ObsidianTheme::new();
+    let view = canvas.build(&root, 400.0, 600.0, &theme);
+    let mut tree = ViewTree::new(view).expect("tree");
+    tree.compute_layout(600.0, 700.0).expect("layout");
+
+    let mut saw_hebrew_header = false;
+    let mut saw_pseudo_label = false;
+    let mut texts = Vec::new();
+    tree.for_each_view(|v| {
+        if let Some(tc) = v.text_content() {
+            texts.push(tc.text.clone());
+            if tc.text.contains("5787")
+                || tc
+                    .text
+                    .chars()
+                    .any(|c| ('\u{0590}'..='\u{05FF}').contains(&c))
+            {
+                saw_hebrew_header = true;
+            }
+            if tc.text.starts_with('[') && tc.text.ends_with(']') && tc.text.chars().count() > 14 {
+                saw_pseudo_label = true;
+            }
+        }
+    });
+    assert!(
+        saw_hebrew_header,
+        "Hebrew calendar canvas preview should render Hebrew month/year for 2026-12-10, got: {texts:?}"
+    );
+    assert!(
+        saw_pseudo_label,
+        "Pseudolocalize simulation should expand static Label text with brackets, got: {texts:?}"
     );
 }
 

@@ -269,6 +269,7 @@ fn widget_date_picker_defaults_and_roundtrip() {
         clearable,
         show_today,
         monday_first,
+        calendar_system,
         min_date,
         max_date,
     } = w
@@ -279,6 +280,7 @@ fn widget_date_picker_defaults_and_roundtrip() {
         assert!(!clearable);
         assert!(show_today);
         assert!(!monday_first);
+        assert_eq!(calendar_system, None);
         assert_eq!(min_date, None);
         assert_eq!(max_date, None);
     } else {
@@ -292,6 +294,7 @@ fn widget_date_picker_defaults_and_roundtrip() {
         clearable: true,
         show_today: false,
         monday_first: true,
+        calendar_system: Some(BuilderCalendarSystem::Japanese),
         min_date: Some("2026-01-01".into()),
         max_date: Some("2026-12-31".into()),
     };
@@ -311,6 +314,7 @@ fn widget_calendar_defaults_and_roundtrip() {
         show_today,
         show_clear,
         monday_first,
+        calendar_system,
         min_date,
         max_date,
     } = w
@@ -321,6 +325,7 @@ fn widget_calendar_defaults_and_roundtrip() {
         assert!(!show_today);
         assert!(!show_clear);
         assert!(!monday_first);
+        assert_eq!(calendar_system, None);
         assert_eq!(min_date, None);
         assert_eq!(max_date, None);
     } else {
@@ -334,12 +339,78 @@ fn widget_calendar_defaults_and_roundtrip() {
         show_today: true,
         show_clear: true,
         monday_first: true,
+        calendar_system: Some(BuilderCalendarSystem::Hebrew),
         min_date: Some("2026-06-01".into()),
         max_date: Some("2026-06-30".into()),
     };
     let json = serde_json::to_string(&full).unwrap();
     let restored: Widget = serde_json::from_str(&json).unwrap();
     assert_eq!(full, restored);
+}
+
+#[test]
+fn project_i18n_roundtrip_direction_and_bindings() {
+    let mut proj = Project::new("GlobalApp");
+    proj.i18n.default_locale = Some("ar-SA-u-ca-islamic-umalqura".into());
+    proj.i18n.fluent_enabled = true;
+    proj.i18n
+        .locales
+        .insert("en-US".into(), "greeting = Hello World\n".into());
+    proj.i18n
+        .locales
+        .insert("ar-SA".into(), "greeting = مرحبا بالعالم\n".into());
+    let mut lbl = WidgetNode::new(Widget::Label {
+        text: "Fallback".into(),
+    });
+    lbl.bindings
+        .insert("text".into(), format_i18n_binding("greeting"));
+    proj.screens[0].root.children.push(lbl.clone());
+
+    let json = serde_json::to_string(&proj).unwrap();
+    let restored: Project = serde_json::from_str(&json).unwrap();
+    assert_eq!(restored.i18n, proj.i18n);
+    assert!(restored.uses_i18n_bindings());
+    assert_eq!(
+        restored.resolved_direction_for_locale(false, None),
+        lumina::ResolvedDirection::Rtl,
+        "Arabic default locale should resolve to RTL when direction is unset"
+    );
+    assert_eq!(
+        restored.resolved_direction_for_locale(false, Some("de-DE")),
+        lumina::ResolvedDirection::Ltr,
+        "German preview locale should override to LTR"
+    );
+
+    let cat = restored
+        .i18n
+        .build_preview_catalog()
+        .expect("fluent catalog");
+    let ar_loc = lumina_ui::i18n::LocaleTag::parse("ar-SA").unwrap();
+    let resolved = lumina_ui::i18n::with_locale_scope(ar_loc, || {
+        lumina_ui::i18n::with_catalog(cat, || {
+            resolve_widget_i18n_and_pseudo(&lbl, &lbl.widget, false)
+        })
+    })
+    .expect("i18n binding resolved");
+    match resolved {
+        Widget::Label { text } => assert_eq!(text, "مرحبا بالعالم"),
+        other => panic!("unexpected widget: {other:?}"),
+    }
+
+    let plain = WidgetNode::new(Widget::Button {
+        text: "Save".into(),
+        variant: Default::default(),
+        icon: None,
+    });
+    let pseudo = resolve_widget_i18n_and_pseudo(&plain, &plain.widget, true)
+        .expect("pseudolocalize transforms static button text");
+    match pseudo {
+        Widget::Button { text, .. } => {
+            assert!(text.starts_with('[') && text.ends_with(']'), "got: {text}");
+            assert!(text.chars().count() > "Save".chars().count());
+        }
+        other => panic!("unexpected widget: {other:?}"),
+    }
 }
 
 #[test]
@@ -624,6 +695,7 @@ fn screen_start_screen_falls_back_to_first() {
         high_contrast_mode: HighContrastMode::BuiltIn,
         high_contrast_theme: None,
         direction: None,
+        i18n: ProjectI18n::default(),
         transparent_window: false,
         export: ExportSettings::default(),
         ship: ShipSettings::default(),

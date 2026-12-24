@@ -9,6 +9,127 @@ use super::{
     ImageLoopMode, TextTier, is_false,
 };
 
+/// Calendar system selectable on [`Widget::DatePicker`] and [`Widget::Calendar`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuilderCalendarSystem {
+    /// Proleptic Gregorian calendar (`gregory`).
+    Gregorian,
+    /// ISO 8601 calendar (`iso8601`).
+    Iso,
+    /// Japanese imperial era calendar (`japanese`).
+    Japanese,
+    /// Thai Buddhist era calendar (`buddhist`).
+    Buddhist,
+    /// Traditional Hebrew calendar (`hebrew`, 12 or 13 months).
+    Hebrew,
+    /// Saudi Umm al-Qura Hijri calendar (`islamic-umalqura`).
+    HijriUmmAlQura,
+    /// Tabular arithmetic Hijri calendar (`islamic-tbla`).
+    HijriTabular,
+    /// Persian / Solar Hijri calendar (`persian`).
+    Persian,
+    /// Traditional Chinese lunisolar calendar (`chinese`).
+    Chinese,
+    /// Traditional Korean Dangi lunisolar calendar (`dangi`).
+    Dangi,
+    /// Coptic calendar (`coptic`, 13 months).
+    Coptic,
+    /// Ethiopian calendar (`ethiopic`, 13 months).
+    Ethiopian,
+    /// Indian National civil calendar (`indian`).
+    Indian,
+    /// Republic of China / Minguo calendar (`roc`).
+    Roc,
+    /// Julian calendar (`julian`).
+    Julian,
+}
+
+impl BuilderCalendarSystem {
+    /// All calendar systems in inspector dropdown order.
+    pub const ALL: &'static [Self] = &[
+        Self::Gregorian,
+        Self::Iso,
+        Self::Japanese,
+        Self::Buddhist,
+        Self::Hebrew,
+        Self::HijriUmmAlQura,
+        Self::HijriTabular,
+        Self::Persian,
+        Self::Chinese,
+        Self::Dangi,
+        Self::Coptic,
+        Self::Ethiopian,
+        Self::Indian,
+        Self::Roc,
+        Self::Julian,
+    ];
+
+    /// Human-readable label shown in the Inspector dropdown.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Gregorian => "Gregorian",
+            Self::Iso => "ISO 8601",
+            Self::Japanese => "Japanese (Reiwa)",
+            Self::Buddhist => "Thai Buddhist (BE)",
+            Self::Hebrew => "Hebrew (12/13 mo)",
+            Self::HijriUmmAlQura => "Hijri (Umm al-Qura)",
+            Self::HijriTabular => "Hijri (Tabular)",
+            Self::Persian => "Persian (Solar Hijri)",
+            Self::Chinese => "Chinese",
+            Self::Dangi => "Korean (Dangi)",
+            Self::Coptic => "Coptic (13 mo)",
+            Self::Ethiopian => "Ethiopian (13 mo)",
+            Self::Indian => "Indian National",
+            Self::Roc => "ROC (Minguo)",
+            Self::Julian => "Julian",
+        }
+    }
+
+    /// Converts to `lumina_ui::i18n::CalendarSystem`.
+    pub const fn to_ui(self) -> lumina_ui::i18n::CalendarSystem {
+        use lumina_ui::i18n::CalendarSystem;
+        match self {
+            Self::Gregorian => CalendarSystem::Gregorian,
+            Self::Iso => CalendarSystem::Iso,
+            Self::Japanese => CalendarSystem::Japanese,
+            Self::Buddhist => CalendarSystem::Buddhist,
+            Self::Hebrew => CalendarSystem::Hebrew,
+            Self::HijriUmmAlQura => CalendarSystem::HijriUmmAlQura,
+            Self::HijriTabular => CalendarSystem::HijriTabular,
+            Self::Persian => CalendarSystem::Persian,
+            Self::Chinese => CalendarSystem::Chinese,
+            Self::Dangi => CalendarSystem::Dangi,
+            Self::Coptic => CalendarSystem::Coptic,
+            Self::Ethiopian => CalendarSystem::Ethiopian,
+            Self::Indian => CalendarSystem::Indian,
+            Self::Roc => CalendarSystem::Roc,
+            Self::Julian => CalendarSystem::Julian,
+        }
+    }
+
+    /// Rust expression emitted in generated `ui.rs`.
+    pub const fn rust_expr(self) -> &'static str {
+        match self {
+            Self::Gregorian => "lumina_ui::i18n::CalendarSystem::Gregorian",
+            Self::Iso => "lumina_ui::i18n::CalendarSystem::Iso",
+            Self::Japanese => "lumina_ui::i18n::CalendarSystem::Japanese",
+            Self::Buddhist => "lumina_ui::i18n::CalendarSystem::Buddhist",
+            Self::Hebrew => "lumina_ui::i18n::CalendarSystem::Hebrew",
+            Self::HijriUmmAlQura => "lumina_ui::i18n::CalendarSystem::HijriUmmAlQura",
+            Self::HijriTabular => "lumina_ui::i18n::CalendarSystem::HijriTabular",
+            Self::Persian => "lumina_ui::i18n::CalendarSystem::Persian",
+            Self::Chinese => "lumina_ui::i18n::CalendarSystem::Chinese",
+            Self::Dangi => "lumina_ui::i18n::CalendarSystem::Dangi",
+            Self::Coptic => "lumina_ui::i18n::CalendarSystem::Coptic",
+            Self::Ethiopian => "lumina_ui::i18n::CalendarSystem::Ethiopian",
+            Self::Indian => "lumina_ui::i18n::CalendarSystem::Indian",
+            Self::Roc => "lumina_ui::i18n::CalendarSystem::Roc",
+            Self::Julian => "lumina_ui::i18n::CalendarSystem::Julian",
+        }
+    }
+}
+
 // =============================================================================
 // Widget Enum (27 types)
 // =============================================================================
@@ -166,6 +287,9 @@ pub enum Widget {
         show_today: bool,
         #[serde(default)]
         monday_first: bool,
+        /// Optional non-Gregorian or explicit calendar system (`i18n` feature).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        calendar_system: Option<BuilderCalendarSystem>,
         /// Optional earliest selectable ISO date (`YYYY-MM-DD`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         min_date: Option<String>,
@@ -190,6 +314,9 @@ pub enum Widget {
         show_clear: bool,
         #[serde(default)]
         monday_first: bool,
+        /// Optional non-Gregorian or explicit calendar system (`i18n` feature).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        calendar_system: Option<BuilderCalendarSystem>,
         /// Optional earliest selectable ISO date (`YYYY-MM-DD`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         min_date: Option<String>,
@@ -1085,6 +1212,7 @@ impl Widget {
                 clearable: false,
                 show_today: true,
                 monday_first: false,
+                calendar_system: None,
                 min_date: None,
                 max_date: None,
             },
@@ -1095,6 +1223,7 @@ impl Widget {
                 show_today: true,
                 show_clear: false,
                 monday_first: false,
+                calendar_system: None,
                 min_date: None,
                 max_date: None,
             },

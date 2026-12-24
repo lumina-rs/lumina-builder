@@ -660,6 +660,7 @@ fn render_input_widget(
             clearable,
             show_today,
             monday_first,
+            calendar_system,
             min_date,
             max_date,
         } => widget_render::render_date_picker_static(
@@ -669,6 +670,7 @@ fn render_input_widget(
             *clearable,
             *show_today,
             *monday_first,
+            *calendar_system,
             min_date.as_deref(),
             max_date.as_deref(),
             validation,
@@ -681,6 +683,7 @@ fn render_input_widget(
             show_today,
             show_clear,
             monday_first,
+            calendar_system,
             min_date,
             max_date,
         } => widget_render::render_calendar_static(
@@ -690,6 +693,7 @@ fn render_input_widget(
             *show_today,
             *show_clear,
             *monday_first,
+            *calendar_system,
             min_date.as_deref(),
             max_date.as_deref(),
             theme,

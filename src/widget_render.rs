@@ -728,6 +728,7 @@ pub(crate) fn render_date_picker_static(
     clearable: bool,
     show_today: bool,
     monday_first: bool,
+    calendar_system: Option<crate::description::BuilderCalendarSystem>,
     min_date: Option<&str>,
     max_date: Option<&str>,
     validation: Option<lumina_ui::ValidationResult>,
@@ -744,6 +745,9 @@ pub(crate) fn render_date_picker_static(
     }
     if monday_first {
         dp = dp.week_start(Weekday::Monday);
+    }
+    if let Some(sys) = calendar_system {
+        dp = dp.calendar_system(sys.to_ui());
     }
     if let Some(min) = parse_optional_date(min_date) {
         dp = dp.min_date(min);
@@ -765,6 +769,7 @@ pub(crate) fn render_calendar_static(
     show_today: bool,
     show_clear: bool,
     monday_first: bool,
+    calendar_system: Option<crate::description::BuilderCalendarSystem>,
     min_date: Option<&str>,
     max_date: Option<&str>,
     theme: &dyn Theme,
@@ -782,6 +787,9 @@ pub(crate) fn render_calendar_static(
         .theme(theme);
     if monday_first {
         cal = cal.week_start(Weekday::Monday);
+    }
+    if let Some(sys) = calendar_system {
+        cal = cal.calendar_system(sys.to_ui());
     }
     if let Some(min) = parse_optional_date(min_date) {
         cal = cal.min_date(min);

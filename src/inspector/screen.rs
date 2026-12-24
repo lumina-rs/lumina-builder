@@ -607,6 +607,114 @@ pub(super) fn build_screen_inspector(
         doc.update_project(|proj| proj.export.logical_edges = !proj.export.logical_edges);
     }));
 
+    // Project Default Locale & Fluent (.ftl) localization controls
+    const DEFAULT_LOCALE_PRESETS: &[(&str, Option<&str>)] = &[
+        ("Default (Unset)", None),
+        ("System Locale (Auto)", Some("system")),
+        ("English (en-US)", Some("en-US")),
+        ("German (de-DE)", Some("de-DE")),
+        ("French (fr-FR)", Some("fr-FR")),
+        (
+            "Japanese (ja-JP-u-ca-japanese)",
+            Some("ja-JP-u-ca-japanese"),
+        ),
+        (
+            "Arabic — Islamic (ar-SA-u-ca-islamic-umalqura)",
+            Some("ar-SA-u-ca-islamic-umalqura"),
+        ),
+        ("Hebrew (he-IL-u-ca-hebrew)", Some("he-IL-u-ca-hebrew")),
+        ("Persian (fa-IR-u-ca-persian)", Some("fa-IR-u-ca-persian")),
+        (
+            "Thai — Buddhist (th-TH-u-ca-buddhist)",
+            Some("th-TH-u-ca-buddhist"),
+        ),
+    ];
+    let cur_locale = proj
+        .i18n
+        .default_locale
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mut loc_idx = DEFAULT_LOCALE_PRESETS
+        .iter()
+        .position(|(_, tag)| *tag == cur_locale)
+        .unwrap_or(0);
+    let mut loc_opts: Vec<SelectOption> = Vec::with_capacity(DEFAULT_LOCALE_PRESETS.len() + 1);
+    for &(lbl, tag) in DEFAULT_LOCALE_PRESETS {
+        let tag_owned = tag.map(str::to_string);
+        loc_opts.push(
+            select_option(lbl).on_select(clone!([doc, tag_owned], move || {
+                doc.update_project(clone!([tag_owned], move |proj| {
+                    proj.i18n.default_locale = tag_owned;
+                }));
+            })),
+        );
+    }
+    if let Some(custom) = cur_locale
+        && !DEFAULT_LOCALE_PRESETS
+            .iter()
+            .any(|(_, t)| *t == Some(custom))
+    {
+        loc_idx = loc_opts.len();
+        loc_opts.push(select_option(format!("Custom ({custom})")));
+    }
+    let loc_state = cache.select_index("__screen_project_locale__", loc_idx);
+    let project_locale_row = vstack(vec![
+        label("Default Locale").caption().build(),
+        select_items_with_state(&loc_opts, &loc_state)
+            .theme(theme)
+            .build()
+            .fill_width(),
+    ])
+    .gap(Space::Xs)
+    .build()
+    .fill_width();
+
+    let fluent_toggle = widgets::checkbox(proj.i18n.fluent_enabled, "Fluent Localization (.ftl)")
+        .build()
+        .key("inspector-fluent-enabled")
+        .on_click(clone!([doc], move || {
+            doc.update_project(|proj| {
+                proj.i18n.fluent_enabled = !proj.i18n.fluent_enabled;
+                if proj.i18n.fluent_enabled && proj.i18n.locales.is_empty() {
+                    let app_name = proj.metadata.name.trim();
+                    let title = if app_name.is_empty() {
+                        "My App"
+                    } else {
+                        app_name
+                    };
+                    proj.i18n.locales.insert(
+                        "en-US".to_string(),
+                        format!("app-title = {title}\nwelcome = Welcome to {title}\n"),
+                    );
+                }
+            });
+        }));
+
+    let mut i18n_children = vec![project_locale_row, fluent_toggle];
+    if proj.i18n.fluent_enabled || !proj.i18n.locales.is_empty() {
+        let tags_summary = if proj.i18n.locales.is_empty() {
+            "none".to_string()
+        } else {
+            proj.i18n
+                .locales
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        i18n_children.push(
+            label(format!(
+                "Locales: {tags_summary}. Bind text properties with \"i18n:<key>\"."
+            ))
+            .caption()
+            .tertiary()
+            .wrap()
+            .build(),
+        );
+    }
+    let i18n_group = vstack(i18n_children).gap(Space::Xs).build().fill_width();
+
     let transparent_window_toggle =
         widgets::checkbox(proj.transparent_window, "Transparent window")
             .build()
@@ -635,6 +743,7 @@ pub(super) fn build_screen_inspector(
         bezel_toggle,
         project_dir_row,
         logical_edges_toggle,
+        i18n_group,
         transparent_window_row,
     ];
     let target_w = screen.width;

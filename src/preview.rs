@@ -549,7 +549,7 @@ impl PreviewState {
     /// Motion preference override and Screen Reader focus state).
     pub fn set_simulation(&self, next: AccessibilitySimulation) {
         let prev = self.simulation.get_untracked();
-        self.simulation.set(next);
+        self.simulation.set(next.clone());
         if prev.reduced_motion != next.reduced_motion {
             self.sync_reduced_motion_override(next.reduced_motion);
         }
@@ -2766,40 +2766,65 @@ impl PreviewState {
             .control_size
             .map_or_else(lumina_ui::current_control_size, |c| c.to_ui());
         let sim = self.simulation.get_untracked();
+        let preview_locale = proj.effective_preview_locale(sim.preview_locale.as_deref());
+        let preview_catalog = if is_root {
+            proj.i18n.build_preview_catalog().map(|cat| {
+                if sim.pseudolocalize {
+                    std::sync::Arc::new(lumina_ui::i18n::PseudoCatalog::new(cat))
+                        as std::sync::Arc<dyn lumina_ui::i18n::MessageCatalog>
+                } else {
+                    cat
+                }
+            })
+        } else {
+            None
+        };
         let inherited_dir = if is_root {
-            if sim.rtl_preview {
-                lumina::ResolvedDirection::Rtl
-            } else {
-                proj.direction.map_or(lumina::ResolvedDirection::Ltr, |d| {
-                    d.resolve_with(lumina::ResolvedDirection::Ltr)
-                })
-            }
+            proj.resolved_direction_for_locale(sim.rtl_preview, sim.preview_locale.as_deref())
         } else {
             lumina_ui::current_direction()
         };
         let scoped_dir = eff_style
             .direction
             .map_or(inherited_dir, |d| d.resolve_with(inherited_dir));
-        let view = lumina_ui::with_resolved_direction(scoped_dir, || {
-            with_control_size(scoped_size, || {
-                self.render_interactive_node_body(
-                    node,
-                    is_root,
-                    elevated_overlay_root,
-                    size_class,
-                    proj,
-                    theme,
-                    scheme,
-                    item_ctx,
-                    outlet_slot,
-                )
+        let render_scoped = || {
+            lumina_ui::with_resolved_direction(scoped_dir, || {
+                with_control_size(scoped_size, || {
+                    self.render_interactive_node_body(
+                        node,
+                        is_root,
+                        elevated_overlay_root,
+                        size_class,
+                        proj,
+                        theme,
+                        scheme,
+                        item_ctx,
+                        outlet_slot,
+                    )
+                })
             })
-        });
+        };
+        let render_with_catalog = || {
+            if let Some(cat) = preview_catalog {
+                lumina_ui::i18n::with_catalog(cat, render_scoped)
+            } else {
+                render_scoped()
+            }
+        };
+        let view = if is_root && let Some(loc) = preview_locale {
+            lumina_ui::i18n::with_locale_scope(loc, render_with_catalog)
+        } else {
+            render_with_catalog()
+        };
         if is_root && eff_style.direction.is_none() {
             let root_dir = if sim.rtl_preview {
                 Some(lumina::Direction::Rtl)
+            } else if let Some(d) = proj.direction {
+                Some(d.to_lumina())
+            } else if scoped_dir.is_rtl() {
+                Some(lumina::Direction::Rtl)
             } else {
-                proj.direction.map(|d| d.to_lumina())
+                None
             };
             if let Some(dir) = root_dir {
                 return view.with_style(|s| {
@@ -3069,7 +3094,11 @@ impl PreviewState {
                 ctx.copy_index,
             )
         });
-        let effective_widget = bound_widget.as_ref().unwrap_or(widget);
+        let base_widget = bound_widget.as_ref().unwrap_or(widget);
+        let pseudo = self.simulation.get_untracked().pseudolocalize;
+        let i18n_widget =
+            crate::description::resolve_widget_i18n_and_pseudo(node, base_widget, pseudo);
+        let effective_widget = i18n_widget.as_ref().unwrap_or(base_widget);
         let is_active_route = node.active_route_target().is_some_and(|target| {
             let proj = self.project.get_untracked();
             self.nav
@@ -3744,6 +3773,7 @@ impl PreviewState {
                 clearable,
                 show_today,
                 monday_first,
+                calendar_system,
                 min_date,
                 max_date,
             } => {
@@ -3769,6 +3799,9 @@ impl PreviewState {
                 }
                 if *monday_first {
                     dp = dp.week_start(widgets::Weekday::Monday);
+                }
+                if let Some(sys) = calendar_system {
+                    dp = dp.calendar_system(sys.to_ui());
                 }
                 if let Some(min) = widget_render::parse_optional_date(min_date.as_deref()) {
                     dp = dp.min_date(min);
@@ -3813,6 +3846,7 @@ impl PreviewState {
                 show_today,
                 show_clear,
                 monday_first,
+                calendar_system,
                 min_date,
                 max_date,
             } => {
@@ -3833,6 +3867,9 @@ impl PreviewState {
                     .theme(theme);
                 if *monday_first {
                     cal = cal.week_start(widgets::Weekday::Monday);
+                }
+                if let Some(sys) = calendar_system {
+                    cal = cal.calendar_system(sys.to_ui());
                 }
                 if let Some(min) = widget_render::parse_optional_date(min_date.as_deref()) {
                     cal = cal.min_date(min);
@@ -5063,6 +5100,8 @@ mod tests {
             large_text: true,
             color_vision: ColorVisionMode::Deuteranopia,
             rtl_preview: false,
+            preview_locale: None,
+            pseudolocalize: false,
         });
 
         assert_eq!(
@@ -5448,6 +5487,7 @@ mod tests {
             clearable: true,
             show_today: true,
             monday_first: false,
+            calendar_system: None,
             min_date: Some("2026-12-01".into()),
             max_date: Some("2026-12-31".into()),
         })
@@ -5463,6 +5503,7 @@ mod tests {
             show_today: true,
             show_clear: true,
             monday_first: true,
+            calendar_system: None,
             min_date: None,
             max_date: None,
         });

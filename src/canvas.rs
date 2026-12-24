@@ -1256,6 +1256,7 @@ impl CanvasState {
             scheme,
             size_class,
             font_scale: 1.0,
+            pseudolocalize: false,
             error_preview: None,
             assets: &self.assets,
             custom_widgets: Some(&self.custom_widgets),

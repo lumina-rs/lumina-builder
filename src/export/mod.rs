@@ -324,6 +324,7 @@ fn inspect_lumina_ui_dep(cargo_toml: &str, feature: &str) -> Option<(String, boo
                 v.as_str() == Some(feature)
                     || (feature == "raster-images" && v.as_str() == Some("raster-images-extra"))
                     || (feature == "overlays" && v.as_str() == Some("toast"))
+                    || (feature == "i18n" && v.as_str() == Some("fluent"))
             })
         });
     let implicitly_enabled = default_features && LUMINA_UI_DEFAULT_FEATURES.contains(&feature);
@@ -1293,8 +1294,12 @@ pub fn write_to_dir(
         .any(|(rel, _)| dir.join(rel).exists());
     let is_reexport = prev_manifest.is_some() || any_existed;
 
-    let mut files =
-        Vec::with_capacity(generated_files.len() + user_owned_files.len() + generated.assets.len());
+    let mut files = Vec::with_capacity(
+        generated_files.len()
+            + user_owned_files.len()
+            + generated.assets.len()
+            + generated.locale_files.len(),
+    );
 
     for (rel, content) in generated_files {
         let path = dir.join(rel);
@@ -1337,6 +1342,23 @@ pub fn write_to_dir(
         };
         files.push(ExportFileOutcome {
             path: rel.to_string(),
+            action,
+        });
+    }
+
+    for (rel, content) in &generated.locale_files {
+        let path = dir.join(rel);
+        let action = if path.exists() {
+            FileWriteAction::Preserved
+        } else {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&path, content)?;
+            FileWriteAction::Created
+        };
+        files.push(ExportFileOutcome {
+            path: rel.clone(),
             action,
         });
     }
@@ -1397,6 +1419,9 @@ pub struct GeneratedProject {
     /// Optional paired dark custom high-contrast companion file
     /// (`("src/theme_hc_dark.toml", ...)` or `("src/theme_hc_dark.json", ...)`).
     pub hc_dark_theme_file: Option<(String, String)>,
+    /// Bundled Fluent locale files (`("locales/<tag>.ftl", content)`),
+    /// scaffolded once (preserved on re-export so translator edits are kept).
+    pub locale_files: Vec<(String, String)>,
     /// Deduplicated embedded asset files (`("assets/...", bytes)`), written to
     /// `<export_dir>/assets/` alongside the generated crate (§2.3).
     pub assets: Vec<(String, Vec<u8>)>,
@@ -1600,6 +1625,7 @@ pub fn generate_with_custom_widgets(
         dark_theme_file: files.dark_theme_file,
         hc_theme_file: files.hc_theme_file,
         hc_dark_theme_file: files.hc_dark_theme_file,
+        locale_files: files.locale_files,
         assets: files.assets,
         required_ui_features: files.required_ui_features,
         manifest,
@@ -5577,6 +5603,7 @@ mod tests {
                     clearable: true,
                     show_today: false,
                     monday_first: true,
+                    calendar_system: None,
                     min_date: Some("2026-01-01".into()),
                     max_date: Some("2026-12-31".into()),
                 },
@@ -5641,6 +5668,7 @@ mod tests {
                     show_today: true,
                     show_clear: true,
                     monday_first: true,
+                    calendar_system: None,
                     min_date: Some("2026-06-01".into()),
                     max_date: Some("2026-06-30".into()),
                 },
@@ -6595,6 +6623,134 @@ fn granular_rebuild_isolation_and_scaling() {
             }
         }
 
+        let _ = std::fs::remove_dir_all(&stage);
+    }
+
+    #[test]
+    fn i18n_and_fluent_export_codegen_feature_gating_and_preservation() {
+        // 1. Default project without i18n keeps Cargo.toml lean (no i18n/fluent).
+        let plain = Project::new("PlainApp");
+        let plain_gen = generate(&plain).expect("plain export succeeds");
+        assert!(
+            !plain_gen.required_ui_features.contains(&"i18n")
+                && !plain_gen.required_ui_features.contains(&"fluent"),
+            "plain app should not enable i18n/fluent: {:?}",
+            plain_gen.required_ui_features
+        );
+        assert!(plain_gen.locale_files.is_empty());
+
+        // 2. Locale + non-Gregorian CalendarSystem enables `"i18n"` (not `"fluent"`).
+        let mut cal_proj = Project::new("HebrewCalApp");
+        cal_proj.i18n.default_locale = Some("he-IL-u-ca-hebrew".into());
+        cal_proj.screens[0].root.children.push(named(
+            "Event Date",
+            Widget::Calendar {
+                value: Some("2024-03-15".into()),
+                range_mode: false,
+                range_end: None,
+                show_today: true,
+                show_clear: false,
+                monday_first: false,
+                calendar_system: Some(crate::description::BuilderCalendarSystem::Hebrew),
+                min_date: None,
+                max_date: None,
+            },
+        ));
+        let cal_gen = generate(&cal_proj).expect("i18n export succeeds");
+        assert!(cal_gen.required_ui_features.contains(&"i18n"));
+        assert!(!cal_gen.required_ui_features.contains(&"fluent"));
+        assert!(cal_gen.main_rs.contains(".locale(\"he-IL-u-ca-hebrew\")"));
+        assert!(
+            cal_gen
+                .ui_rs
+                .contains(".calendar_system(lumina_ui::i18n::CalendarSystem::Hebrew)")
+        );
+        if let Some(formatted) = rustfmt(&cal_gen.main_rs) {
+            assert_eq!(
+                cal_gen.main_rs, formatted,
+                "i18n main.rs must be rustfmt-clean"
+            );
+        }
+        if let Some(formatted) = rustfmt(&cal_gen.ui_rs) {
+            assert_eq!(cal_gen.ui_rs, formatted, "i18n ui.rs must be rustfmt-clean");
+        }
+
+        // 3. Fluent + `"i18n:<key>"` bindings enables `"fluent"`, emits `.system_locale()`,
+        //    `build_catalog()`, `&lumina_ui::i18n::t("...")`, and preserves user edits on re-export.
+        let mut fl_proj = Project::new("FluentApp");
+        fl_proj.i18n.default_locale = Some("system".into());
+        fl_proj.i18n.fluent_enabled = true;
+        fl_proj
+            .i18n
+            .locales
+            .insert("en-US".into(), "welcome = Welcome!\n".into());
+        fl_proj
+            .i18n
+            .locales
+            .insert("ar-SA".into(), "welcome = أهلاً وسهلاً!\n".into());
+        let mut title = WidgetNode::new(Widget::Label {
+            text: "Fallback".into(),
+        });
+        title.bindings.insert("text".into(), "i18n:welcome".into());
+        fl_proj.screens[0].root.children.push(title);
+
+        let fl_gen = generate(&fl_proj).expect("fluent export succeeds");
+        assert!(fl_gen.required_ui_features.contains(&"fluent"));
+        assert!(!fl_gen.required_ui_features.contains(&"i18n"));
+        assert!(fl_gen.main_rs.contains(".system_locale()"));
+        assert!(fl_gen.main_rs.contains(".catalog(build_catalog())"));
+        assert!(fl_gen.main_rs.contains("fn build_catalog()"));
+        assert!(
+            fl_gen
+                .main_rs
+                .contains("include_str!(\"../locales/en-US.ftl\")")
+        );
+        assert!(
+            fl_gen
+                .main_rs
+                .contains("include_str!(\"../locales/ar-SA.ftl\")")
+        );
+        assert!(fl_gen.ui_rs.contains("&lumina_ui::i18n::t(\"welcome\")"));
+        assert_eq!(fl_gen.locale_files.len(), 2);
+        if let Some(formatted) = rustfmt(&fl_gen.main_rs) {
+            assert_eq!(
+                fl_gen.main_rs, formatted,
+                "fluent main.rs must be rustfmt-clean"
+            );
+        }
+        if let Some(formatted) = rustfmt(&fl_gen.ui_rs) {
+            assert_eq!(
+                fl_gen.ui_rs, formatted,
+                "fluent ui.rs must be rustfmt-clean"
+            );
+        }
+
+        // Write to disk and verify `locales/*.ftl` created on first export and preserved on re-export.
+        let stage =
+            std::env::temp_dir().join(format!("lumina-builder-i18n-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&stage);
+        std::fs::create_dir_all(&stage).expect("create temp dir");
+        let report1 = write_to_dir(&stage, &fl_gen).expect("first write");
+        assert_eq!(
+            report1.action_for("locales/en-US.ftl"),
+            Some(FileWriteAction::Created)
+        );
+        assert_eq!(
+            report1.action_for("locales/ar-SA.ftl"),
+            Some(FileWriteAction::Created)
+        );
+        std::fs::write(
+            stage.join("locales/en-US.ftl"),
+            "welcome = Custom Translator Edit!\n",
+        )
+        .expect("custom edit");
+        let report2 = write_to_dir(&stage, &fl_gen).expect("second write");
+        assert_eq!(
+            report2.action_for("locales/en-US.ftl"),
+            Some(FileWriteAction::Preserved)
+        );
+        let kept = std::fs::read_to_string(stage.join("locales/en-US.ftl")).unwrap();
+        assert_eq!(kept, "welcome = Custom Translator Edit!\n");
         let _ = std::fs::remove_dir_all(&stage);
     }
 }

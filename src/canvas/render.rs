@@ -123,6 +123,7 @@ impl CanvasState {
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             size_class,
             font_scale: sim.font_scale(),
+            pseudolocalize: sim.pseudolocalize,
             error_preview: Some(&error_preview_nodes),
             assets: &self.assets,
             custom_widgets: Some(&self.custom_widgets),
@@ -144,7 +145,18 @@ impl CanvasState {
             return hidden_node_view();
         }
         let effective_root = root.resolve_active(&active_states);
-        let base_dir = project_snapshot.resolved_direction(sim.rtl_preview);
+        let preview_locale =
+            project_snapshot.effective_preview_locale(sim.preview_locale.as_deref());
+        let preview_catalog = project_snapshot.i18n.build_preview_catalog().map(|cat| {
+            if sim.pseudolocalize {
+                std::sync::Arc::new(lumina_ui::i18n::PseudoCatalog::new(cat))
+                    as std::sync::Arc<dyn lumina_ui::i18n::MessageCatalog>
+            } else {
+                cat
+            }
+        });
+        let base_dir = project_snapshot
+            .resolved_direction_for_locale(sim.rtl_preview, sim.preview_locale.as_deref());
         let root_eff_style = effective_root.effective_style(size_class);
         let root_control_size = root_eff_style
             .control_size
@@ -234,30 +246,48 @@ impl CanvasState {
             let is_token_highlighted = highlighted_nodes
                 .as_ref()
                 .is_some_and(|set| set.contains(&current.node.id.0));
-            let view = lumina_ui::with_resolved_direction(direction, || {
-                lumina_ui::with_control_size(control_size, || {
-                    self.node_view_for_artboard(
-                        current.node,
-                        current.child_views,
-                        &ctx,
-                        current.is_root,
-                        artboard_idx,
-                        is_active_artboard,
-                        is_token_highlighted,
-                        current.repeater_ctx,
-                    )
+            let build_node = || {
+                lumina_ui::with_resolved_direction(direction, || {
+                    lumina_ui::with_control_size(control_size, || {
+                        self.node_view_for_artboard(
+                            current.node,
+                            current.child_views,
+                            &ctx,
+                            current.is_root,
+                            artboard_idx,
+                            is_active_artboard,
+                            is_token_highlighted,
+                            current.repeater_ctx,
+                        )
+                    })
                 })
-            });
+            };
+            let build_with_catalog = || {
+                if let Some(ref cat) = preview_catalog {
+                    lumina_ui::i18n::with_catalog(std::sync::Arc::clone(cat), build_node)
+                } else {
+                    build_node()
+                }
+            };
+            let view = if let Some(ref loc) = preview_locale {
+                lumina_ui::i18n::with_locale_scope(loc.clone(), build_with_catalog)
+            } else {
+                build_with_catalog()
+            };
             if let Some(mut parent) = parents.pop() {
                 parent.child_views.push(view);
                 current = parent;
             } else {
-                // Propagate live RTL preview or project direction onto the root
-                // artboard view unless the root node explicitly overrides direction.
+                // Propagate live RTL preview, project direction, or RTL locale
+                // onto the root artboard view unless the root node overrides direction.
                 let fallback_dir = if sim.rtl_preview {
                     Some(lumina::Direction::Rtl)
+                } else if let Some(d) = project_snapshot.direction {
+                    Some(d.to_lumina())
+                } else if base_dir.is_rtl() {
+                    Some(lumina::Direction::Rtl)
                 } else {
-                    project_snapshot.direction.map(|d| d.to_lumina())
+                    None
                 };
                 if root_explicit_dir.is_none()
                     && let Some(dir) = fallback_dir
@@ -303,6 +333,7 @@ impl CanvasState {
             scheme: project_snapshot.color_scheme_for_preview(preview_dark),
             size_class: self.active_size_class(),
             font_scale: self.a11y_simulation.get_untracked().font_scale(),
+            pseudolocalize: self.a11y_simulation.get_untracked().pseudolocalize,
             error_preview: None,
             assets: &self.assets,
             custom_widgets: Some(&self.custom_widgets),
@@ -847,6 +878,7 @@ pub(super) struct RenderContext<'a> {
     pub(super) scheme: ColorScheme,
     pub(super) size_class: ResponsiveSizeClass,
     pub(super) font_scale: f32,
+    pub(super) pseudolocalize: bool,
     pub(super) error_preview: Option<&'a HashSet<String>>,
     pub(super) assets: &'a RefCell<crate::assets::AssetStore>,
     pub(super) custom_widgets: Option<&'a RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
@@ -918,6 +950,7 @@ pub(super) fn render_screen_with_theme_at_class(
         scheme,
         size_class,
         font_scale: 1.0,
+        pseudolocalize: false,
         error_preview: None,
         assets: &assets,
         custom_widgets: None,
@@ -1024,10 +1057,13 @@ pub(super) fn build_node_widget(
     let bound_widget = repeater_ctx.and_then(|rctx| {
         crate::description::resolve_bound_widget(node, rctx.item_var, rctx.sample, rctx.copy_index)
     });
-    let eff_widget: &Widget = prop_widget
+    let base_widget: &Widget = prop_widget
         .as_ref()
         .or(bound_widget.as_ref())
         .unwrap_or(resp_widget.as_ref());
+    let i18n_widget =
+        crate::description::resolve_widget_i18n_and_pseudo(node, base_widget, ctx.pseudolocalize);
+    let eff_widget: &Widget = i18n_widget.as_ref().unwrap_or(base_widget);
     let mut eff_style = match prop_style {
         Some(s) => std::borrow::Cow::Owned(s),
         None => node.effective_style(ctx.size_class),
@@ -1194,7 +1230,10 @@ fn render_component_master_node(
     }
 
     let resp_widget = node.effective_widget(ctx.size_class);
-    let eff_widget: &Widget = prop_widget.as_ref().unwrap_or(resp_widget.as_ref());
+    let base_widget: &Widget = prop_widget.as_ref().unwrap_or(resp_widget.as_ref());
+    let i18n_widget =
+        crate::description::resolve_widget_i18n_and_pseudo(node, base_widget, ctx.pseudolocalize);
+    let eff_widget: &Widget = i18n_widget.as_ref().unwrap_or(base_widget);
     let eff_style = match prop_style {
         Some(s) => std::borrow::Cow::Owned(s),
         None => node.effective_style(ctx.size_class),

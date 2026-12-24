@@ -766,9 +766,23 @@ pub(super) fn build_property_editors(
             clearable,
             show_today,
             monday_first,
+            calendar_system,
             min_date,
             max_date,
         } => {
+            let mut cal_opts =
+                Vec::with_capacity(crate::description::BuilderCalendarSystem::ALL.len() + 1);
+            cal_opts.push("Locale Default");
+            for cal in crate::description::BuilderCalendarSystem::ALL {
+                cal_opts.push(cal.label());
+            }
+            let cal_idx = calendar_system
+                .and_then(|c| {
+                    crate::description::BuilderCalendarSystem::ALL
+                        .iter()
+                        .position(|&v| v == c)
+                })
+                .map_or(0, |i| i + 1);
             vec![
                 bindable_prop(ctx, "value", "Initial Date", bctx, || {
                     optional_date_editor(
@@ -789,6 +803,20 @@ pub(super) fn build_property_editors(
                             *placeholder = val;
                         }
                     })
+                }),
+                enum_editor(ctx, "Calendar System", &cal_opts, cal_idx, |w, idx| {
+                    if let Widget::DatePicker {
+                        calendar_system, ..
+                    } = w
+                    {
+                        *calendar_system = if idx == 0 {
+                            None
+                        } else {
+                            crate::description::BuilderCalendarSystem::ALL
+                                .get(idx - 1)
+                                .copied()
+                        };
+                    }
                 }),
                 bool_editor(ctx, "Editable (Text Entry)", *editable, |w, val| {
                     if let Widget::DatePicker { editable, .. } = w {
@@ -841,9 +869,23 @@ pub(super) fn build_property_editors(
             show_today,
             show_clear,
             monday_first,
+            calendar_system,
             min_date,
             max_date,
         } => {
+            let mut cal_opts =
+                Vec::with_capacity(crate::description::BuilderCalendarSystem::ALL.len() + 1);
+            cal_opts.push("Locale Default");
+            for cal in crate::description::BuilderCalendarSystem::ALL {
+                cal_opts.push(cal.label());
+            }
+            let cal_idx = calendar_system
+                .and_then(|c| {
+                    crate::description::BuilderCalendarSystem::ALL
+                        .iter()
+                        .position(|&v| v == c)
+                })
+                .map_or(0, |i| i + 1);
             let mut rows = vec![
                 bindable_prop(ctx, "value", "Initial Date", bctx, || {
                     optional_date_editor(
@@ -857,6 +899,20 @@ pub(super) fn build_property_editors(
                             }
                         },
                     )
+                }),
+                enum_editor(ctx, "Calendar System", &cal_opts, cal_idx, |w, idx| {
+                    if let Widget::Calendar {
+                        calendar_system, ..
+                    } = w
+                    {
+                        *calendar_system = if idx == 0 {
+                            None
+                        } else {
+                            crate::description::BuilderCalendarSystem::ALL
+                                .get(idx - 1)
+                                .copied()
+                        };
+                    }
                 }),
                 bool_editor(ctx, "Range Mode", *range_mode, |w, val| {
                     if let Widget::Calendar { range_mode, .. } = w {

@@ -116,6 +116,9 @@ fn build_preview_files(generated: &GeneratedProject) -> Vec<PreviewFile> {
     if let Some((rel, content)) = &generated.hc_dark_theme_file {
         raw.push((rel.as_str(), content.as_str()));
     }
+    for (rel, content) in &generated.locale_files {
+        raw.push((rel.as_str(), content.as_str()));
+    }
     raw.extend([
         ("Cargo.toml", generated.cargo_toml.as_str()),
         ("index.html", generated.index_html.as_str()),
@@ -305,6 +308,9 @@ fn compute_dir_preflight(
             candidates.push(rel.as_str());
         }
         if let Some((rel, _)) = &generated.hc_dark_theme_file {
+            candidates.push(rel.as_str());
+        }
+        for (rel, _) in &generated.locale_files {
             candidates.push(rel.as_str());
         }
         for rel in candidates {
@@ -969,6 +975,14 @@ fn build_dialog_from_snapshot(
                             "Create"
                         },
                         exists("src/slots.rs"),
+                        tc,
+                    ));
+                }
+                for (rel, _) in &generated.locale_files {
+                    owned_pills.push(file_status_pill(
+                        rel,
+                        if exists(rel) { "Preserve" } else { "Create" },
+                        exists(rel),
                         tc,
                     ));
                 }

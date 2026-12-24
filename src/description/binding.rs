@@ -164,6 +164,22 @@ fn binding_placeholder_string(expr: &str, copy_index: usize) -> String {
     }
 }
 
+/// Prefix used in `WidgetNode::bindings` to reference a localized message key
+/// (`"i18n:<message-id>"`).
+pub const I18N_BINDING_PREFIX: &str = "i18n:";
+
+/// Extracts `<message-id>` from an i18n binding expression `"i18n:<message-id>"`.
+pub fn parse_i18n_binding(expr: &str) -> Option<&str> {
+    let trimmed = expr.trim();
+    let rest = trimmed.strip_prefix(I18N_BINDING_PREFIX)?.trim();
+    (!rest.is_empty()).then_some(rest)
+}
+
+/// Formats a message key as an i18n binding expression (`"i18n:<key>"`).
+pub fn format_i18n_binding(key: &str) -> String {
+    format!("{I18N_BINDING_PREFIX}{key}")
+}
+
 /// Produces a [`Widget`] with any `node.bindings` resolved against `sample`
 /// (or numbered placeholders when `sample` is `None`). Returns `None` when the
 /// node has no bindings so callers can borrow `&node.widget` with zero clones.
@@ -181,6 +197,9 @@ pub fn resolve_bound_widget(
         let expr = node.bindings.get(key)?.trim();
         if expr.is_empty() {
             return None;
+        }
+        if let Some(msg_id) = parse_i18n_binding(expr) {
+            return Some(lumina_ui::i18n::t(msg_id));
         }
         if let Some(item) = sample
             && let Some(v) = resolve_binding_value(expr, item_var, item)
@@ -282,7 +301,9 @@ pub fn resolve_bound_widget(
                 *step = Some(v);
             }
         }
-        Widget::Select { placeholder, .. } | Widget::Combobox { placeholder, .. } => {
+        Widget::Select { placeholder, .. }
+        | Widget::Combobox { placeholder, .. }
+        | Widget::DatePicker { placeholder, .. } => {
             if let Some(s) = resolve_str("placeholder") {
                 *placeholder = s;
             }
@@ -376,4 +397,112 @@ pub fn resolve_bound_widget(
     }
 
     Some(widget)
+}
+
+/// Resolves any `"i18n:<key>"` bindings on `node` (even outside repeaters) and,
+/// when `pseudolocalize` is `true`, transforms visible static text strings via
+/// [`lumina_ui::i18n::pseudolocalize`] for +35% expansion overflow testing.
+///
+/// Returns `None` when no transformation is needed so callers can borrow the
+/// original `&Widget` without cloning.
+pub fn resolve_widget_i18n_and_pseudo(
+    node: &WidgetNode,
+    widget: &Widget,
+    pseudolocalize: bool,
+) -> Option<Widget> {
+    let has_i18n_binding = node
+        .bindings
+        .values()
+        .any(|expr| parse_i18n_binding(expr).is_some());
+    if !has_i18n_binding && !pseudolocalize {
+        return None;
+    }
+
+    let mut out = widget.clone();
+    let i18n_for = |key: &str| -> Option<String> {
+        let expr = node.bindings.get(key)?;
+        let msg_id = parse_i18n_binding(expr)?;
+        Some(lumina_ui::i18n::t(msg_id))
+    };
+    let apply_str = |field: &mut String, key: &str| {
+        if let Some(localized) = i18n_for(key) {
+            *field = localized;
+        } else if pseudolocalize && !field.is_empty() {
+            *field = lumina_ui::i18n::pseudolocalize(field, 35, true);
+        }
+    };
+    let apply_opt_str = |field: &mut Option<String>, key: &str| {
+        if let Some(localized) = i18n_for(key) {
+            *field = Some(localized);
+        } else if pseudolocalize
+            && let Some(cur) = field.as_mut()
+            && !cur.is_empty()
+        {
+            *cur = lumina_ui::i18n::pseudolocalize(cur, 35, true);
+        }
+    };
+
+    match &mut out {
+        Widget::Label { text } | Widget::RichLabel { text } => {
+            apply_str(text, "text");
+        }
+        Widget::Button { text, .. } => {
+            apply_str(text, "text");
+        }
+        Widget::Checkbox { label, .. } | Widget::Toggle { label, .. } => {
+            apply_str(label, "label");
+        }
+        Widget::TextInput { placeholder, .. }
+        | Widget::TextArea { placeholder, .. }
+        | Widget::DatePicker { placeholder, .. } => {
+            apply_str(placeholder, "placeholder");
+        }
+        Widget::Select {
+            placeholder,
+            options,
+            ..
+        }
+        | Widget::Combobox {
+            placeholder,
+            options,
+            ..
+        } => {
+            apply_str(placeholder, "placeholder");
+            if pseudolocalize {
+                for opt in options.iter_mut() {
+                    if !opt.is_empty() {
+                        *opt = lumina_ui::i18n::pseudolocalize(opt, 35, true);
+                    }
+                }
+            }
+        }
+        Widget::ProgressBar { label, .. } | Widget::Spinner { label, .. } => {
+            apply_opt_str(label, "label");
+        }
+        Widget::Badge { text, .. } | Widget::Chip { text, .. } => {
+            apply_str(text, "text");
+        }
+        Widget::IconButton { label, .. } => {
+            apply_str(label, "label");
+        }
+        Widget::Tabs { labels, .. } if pseudolocalize => {
+            for lbl in labels.iter_mut() {
+                if !lbl.is_empty() {
+                    *lbl = lumina_ui::i18n::pseudolocalize(lbl, 35, true);
+                }
+            }
+        }
+        Widget::SegmentedControl { options, .. } | Widget::RadioGroup { options, .. }
+            if pseudolocalize =>
+        {
+            for opt in options.iter_mut() {
+                if !opt.is_empty() {
+                    *opt = lumina_ui::i18n::pseudolocalize(opt, 35, true);
+                }
+            }
+        }
+        _ => {}
+    }
+
+    Some(out)
 }

@@ -2530,6 +2530,7 @@ impl<'a> Lowerer<'a> {
                 clearable,
                 show_today,
                 monday_first,
+                calendar_system,
                 min_date,
                 max_date,
             } => {
@@ -2569,6 +2570,9 @@ impl<'a> Lowerer<'a> {
                 }
                 if *monday_first {
                     e = e.method("week_start", vec![Expr::atom("Weekday::Monday")]);
+                }
+                if let Some(cal) = calendar_system {
+                    e = e.method("calendar_system", vec![Expr::atom(cal.rust_expr())]);
                 }
                 if let Some(d) = crate::widget_render::parse_optional_date(min_date.as_deref()) {
                     e = e.method(
@@ -2620,6 +2624,7 @@ impl<'a> Lowerer<'a> {
                 show_today,
                 show_clear,
                 monday_first,
+                calendar_system,
                 min_date,
                 max_date,
             } => {
@@ -2660,6 +2665,9 @@ impl<'a> Lowerer<'a> {
                 }
                 if *monday_first {
                     e = e.method("week_start", vec![Expr::atom("Weekday::Monday")]);
+                }
+                if let Some(cal) = calendar_system {
+                    e = e.method("calendar_system", vec![Expr::atom(cal.rust_expr())]);
                 }
                 if let Some(d) = crate::widget_render::parse_optional_date(min_date.as_deref()) {
                     e = e.method(
@@ -4515,7 +4523,13 @@ fn bound_str_ctx(node: &WidgetNode, key: &str, fallback: &str, ctx: &mut NodeCon
         };
     }
     match bound_expr(node, key) {
-        Some(expr) => Expr::atom(format!("&{expr}")),
+        Some(expr) => {
+            if let Some(msg_id) = crate::description::parse_i18n_binding(expr) {
+                Expr::atom(format!("&lumina_ui::i18n::t({})", string(msg_id).render(0)))
+            } else {
+                Expr::atom(format!("&{expr}"))
+            }
+        }
         None => string(fallback),
     }
 }
@@ -4538,7 +4552,16 @@ fn bound_opt_str_ctx(
         };
     }
     match bound_expr(node, key) {
-        Some(expr) => Some(Expr::atom(format!("&{expr}"))),
+        Some(expr) => {
+            if let Some(msg_id) = crate::description::parse_i18n_binding(expr) {
+                Some(Expr::atom(format!(
+                    "&lumina_ui::i18n::t({})",
+                    string(msg_id).render(0)
+                )))
+            } else {
+                Some(Expr::atom(format!("&{expr}")))
+            }
+        }
         None => fallback.map(string),
     }
 }
