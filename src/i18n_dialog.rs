@@ -434,7 +434,9 @@ fn build_dialog_content(
                 return;
             }
             if let Err(err) = LocaleTag::parse(&trimmed) {
-                toasts.warning(format!("Invalid BCP-47 locale tag: {err}"));
+                toasts.warning(format!(
+                    "Invalid language code (e.g. en-US, de-DE): {err}"
+                ));
                 return;
             }
             let already = project.get_untracked().i18n.locales.contains_key(&trimmed);
@@ -656,7 +658,7 @@ fn build_dialog_content(
                 ))
                 .placement(OverlayAlignment::Bottom)
                 .trigger(
-                    button(format!("Seed {missing_for_active} Missing"))
+                    button(format!("Copy {missing_for_active} Missing"))
                         .key("i18n-seed-missing-btn")
                         .variant(ButtonVariant::Secondary)
                         .build()
@@ -667,7 +669,7 @@ fn build_dialog_content(
                             });
                             if added > 0 {
                                 toasts.success(format!(
-                                    "Seeded {added} missing {} into {tag_seed}.ftl",
+                                    "Added {added} missing {} to {tag_seed}",
                                     if added == 1 { "key" } else { "keys" }
                                 ));
                             }
@@ -698,24 +700,32 @@ fn build_dialog_content(
         if proj.i18n.locales.len() > 1 && active_tag != primary_tag {
             let tag_rm = active_tag.clone();
             editor_header_items.push(
-                button("Remove")
-                    .key("i18n-remove-locale-btn")
-                    .variant(ButtonVariant::Ghost)
-                    .build()
-                    .on_click_event(clone!(
-                        [project, undo, state.selected_locale => sel],
-                        move |_| {
-                            let mut next_tag = None;
-                            mutate_project(&project, &undo, |p| {
-                                p.i18n.locales.remove(&tag_rm);
-                                next_tag = p.i18n.locales.keys().next().cloned();
-                            });
-                            if let Some(t) = next_tag {
-                                sel.set(t);
-                            }
-                            EventResult::Consume
-                        }
-                    )),
+                Tooltip::new(format!("Remove {active_tag} translations (can be undone)"))
+                    .placement(OverlayAlignment::Bottom)
+                    .trigger(
+                        button("Remove")
+                            .key("i18n-remove-locale-btn")
+                            .variant(ButtonVariant::Ghost)
+                            .build()
+                            .on_click_event(clone!(
+                                [project, undo, toasts, state.selected_locale => sel],
+                                move |_| {
+                                    let mut next_tag = None;
+                                    mutate_project(&project, &undo, |p| {
+                                        p.i18n.locales.remove(&tag_rm);
+                                        next_tag = p.i18n.locales.keys().next().cloned();
+                                    });
+                                    if let Some(t) = next_tag {
+                                        sel.set(t);
+                                    }
+                                    toasts.info(format!(
+                                        "Removed {tag_rm} translations (Undo to restore)"
+                                    ));
+                                    EventResult::Consume
+                                }
+                            )),
+                    )
+                    .build(),
             );
         }
 
@@ -823,7 +833,7 @@ fn build_dialog_content(
         let mut right_children = vec![editor_header];
         if let Some(diags) = parse_errors.get(&active_tag) {
             right_children.push(
-                alert("Fluent syntax error")
+                alert("Translation syntax error")
                     .variant(AlertVariant::Error)
                     .detail(diags.join(" · "))
                     .compact()
@@ -862,7 +872,7 @@ fn build_dialog_content(
         right_children.push(editor_area);
         right_children.push(
             label(
-                "Fluent syntax:  key = value  \u{00B7}  { $var }  \u{00B7}  CURRENCY($amount, currency: \"USD\")",
+                "Syntax:  key = value  \u{00B7}  { $var }  \u{00B7}  CURRENCY($amount, currency: \"USD\")",
             )
             .caption()
             .tertiary()
@@ -892,8 +902,8 @@ fn build_dialog_content(
                     .gap(Space::Sm),
             )
             .children(vec![
-                label("No locale bundles yet").subheading().build(),
-                label("Add a locale on the left (e.g. en-US) to start authoring translations.")
+                label("No languages added yet").subheading().build(),
+                label("Add a language on the left (e.g. en-US) to start authoring translations.")
                     .body()
                     .secondary()
                     .wrap()
@@ -922,7 +932,7 @@ fn build_dialog_content(
         let primary_for_toast = primary_tag.clone();
         footer_actions.push(
             Tooltip::new(format!(
-                "Extract all unbound widget text across this project into {primary_tag}.ftl and bind them"
+                "Move all static widget text across this project into {primary_tag} translations and link them"
             ))
             .placement(OverlayAlignment::Top)
             .trigger(
@@ -944,7 +954,7 @@ fn build_dialog_content(
                     });
                     if count > 0 {
                         toasts.success(format!(
-                            "Extracted {count} {} into {primary_for_toast}.ftl",
+                            "Extracted {count} {} into {primary_for_toast} translations",
                             if count == 1 { "string" } else { "strings" }
                         ));
                     }
@@ -981,7 +991,7 @@ fn build_dialog_content(
                                 }
                                 Ok((0, skipped)) => {
                                     toasts.warning(format!(
-                                        "Skipped {} file(s) with non-BCP-47 names: {}",
+                                        "Skipped {} file(s) with unrecognized language codes (expected e.g. en-US.ftl): {}",
                                         skipped.len(),
                                         skipped.join(", ")
                                     ));
@@ -1063,7 +1073,7 @@ fn build_dialog_content(
 
     dialog_shell("Localization & Translations", body)
         .subtitle(
-            "Manage multi-language .ftl bundles, audit missing keys, and preview live on the canvas.",
+            "Manage multi-language translations, catch missing keys, and preview live on the canvas.",
         )
         .header_trailing(header_trailing)
         .footer_leading(footer_leading)
@@ -1271,7 +1281,7 @@ mod tests {
                 if tc.text == "RTL" {
                     saw_rtl = true;
                 }
-                if tc.text.contains("Seed 2 Missing") {
+                if tc.text.contains("Copy 2 Missing") {
                     saw_seed_btn = true;
                 }
                 if tc.text.contains("Extract ") {

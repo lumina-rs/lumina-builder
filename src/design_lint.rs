@@ -231,8 +231,8 @@ impl LintTarget {
                     }
                 }
             }
-            Self::Event { event } => format!("Event `{event}`"),
-            Self::Locale { locale } => format!("Locale `{locale}.ftl`"),
+            Self::Event { event } => format!("Event \"{event}\""),
+            Self::Locale { locale } => format!("Translations ({locale})"),
         }
     }
 
@@ -357,8 +357,8 @@ impl LintFix {
             | Self::RemoveOrphanedGuard { .. }
             | Self::RemoveOrphanedShortcut { .. } => "Remove",
             Self::SwitchToAdaptiveAppearance => "Enable Follow OS",
-            Self::SeedMissingTranslations { .. } => "Seed Missing Keys",
-            Self::AddMissingI18nKey { .. } => "Add Key to .ftl",
+            Self::SeedMissingTranslations { .. } => "Copy Missing Keys",
+            Self::AddMissingI18nKey { .. } => "Add Translation Key",
         }
     }
 
@@ -1930,7 +1930,7 @@ fn check_node_text_contrast(
                 node_key(ctx.screen_idx, &node.id.0, state_name),
                 format!("Below WCAG AAA contrast ({ratio:.2}:1) on \"{node_name}\""),
                 format!(
-                    "{pole_str} pole measures {ratio:.2}:1 (WCAG AAA recommends {aaa_target:.1}:1)."
+                    "{pole_str} mode measures {ratio:.2}:1 (WCAG AAA recommends {aaa_target:.1}:1)."
                 ),
                 fix,
             );
@@ -2782,12 +2782,12 @@ fn evaluate_reaction_and_shortcut_lints(project: &Project, issues: &mut Vec<Lint
                 },
                 format!("shortcut-orphan::{}", sc.event),
                 format!(
-                    "Shortcut {} fires shortcut-only event `{}`",
+                    "Shortcut {} fires shortcut-only event \"{}\"",
                     sc.display_string(),
                     sc.event
                 ),
                 format!(
-                    "No visible widget fires `{}`. Bind a widget event or remove the shortcut.",
+                    "No visible widget fires \"{}\". Bind a widget event or remove the shortcut.",
                     sc.event
                 ),
                 Some(LintFix::RemoveOrphanedShortcut {
@@ -2832,8 +2832,8 @@ fn evaluate_reaction_and_shortcut_lints(project: &Project, issues: &mut Vec<Lint
                     event: event.clone(),
                 },
                 format!("toast-orphan::{event}"),
-                format!("Orphaned toast reaction for `{event}`"),
-                format!("No widget, shortcut, or reaction triggers `{event}`."),
+                format!("Orphaned toast reaction for \"{event}\""),
+                format!("No widget, shortcut, or reaction triggers \"{event}\"."),
                 Some(LintFix::RemoveOrphanedToast {
                     event: event.clone(),
                 }),
@@ -2853,8 +2853,8 @@ fn evaluate_reaction_and_shortcut_lints(project: &Project, issues: &mut Vec<Lint
                     event: event.clone(),
                 },
                 format!("guard-orphan::{event}"),
-                format!("Orphaned confirmation guard for `{event}`"),
-                format!("No widget, shortcut, or reaction triggers `{event}`."),
+                format!("Orphaned confirmation guard for \"{event}\""),
+                format!("No widget, shortcut, or reaction triggers \"{event}\"."),
                 Some(LintFix::RemoveOrphanedGuard {
                     event: event.clone(),
                 }),
@@ -2875,7 +2875,7 @@ fn evaluate_reaction_and_shortcut_lints(project: &Project, issues: &mut Vec<Lint
                         event: event.clone(),
                     },
                     format!("destructive-guard::{event}"),
-                    format!("Destructive event `{event}` has no confirmation guard"),
+                    format!("Destructive event \"{event}\" has no confirmation guard"),
                     "Adding a confirmation guard prevents accidental data loss.".to_string(),
                     Some(LintFix::AddConfirmationGuard {
                         event: event.clone(),
@@ -2897,7 +2897,7 @@ fn evaluate_reaction_and_shortcut_lints(project: &Project, issues: &mut Vec<Lint
                         event: event.clone(),
                     },
                     format!("destructive-toast::{event}"),
-                    format!("Destructive event `{event}` has no undo toast"),
+                    format!("Destructive event \"{event}\" has no undo toast"),
                     "Consider attaching a toast reaction with an Undo action button.".to_string(),
                     None,
                 );
@@ -2926,7 +2926,7 @@ fn evaluate_i18n_lints(project: &Project, issues: &mut Vec<LintIssue>) {
                 locale: tag.clone(),
             },
             format!("i18n-syntax::{tag}"),
-            format!("Fluent syntax error in `{tag}.ftl`"),
+            format!("Translation syntax error in {tag}"),
             diagnostics.join(" · "),
             None,
         );
@@ -2962,7 +2962,7 @@ fn evaluate_i18n_lints(project: &Project, issues: &mut Vec<LintIssue>) {
                 },
                 format!("i18n-missing::{tag}"),
                 format!(
-                    "`{tag}.ftl` is missing {count} {} from `{primary_tag}`",
+                    "{tag} is missing {count} {} from {primary_tag}",
                     if count == 1 { "key" } else { "keys" }
                 ),
                 format!("Missing: {}{suffix}", preview.join(", ")),
@@ -3036,11 +3036,11 @@ fn evaluate_i18n_lints(project: &Project, issues: &mut Vec<LintIssue>) {
                     },
                     format!("i18n-unresolved::{}::{prop_key}::{msg_id}", node.id.0),
                     format!(
-                        "Unresolved i18n key `{msg_id}` on \"{}\"",
+                        "Missing translation key \"{msg_id}\" on \"{}\"",
                         node.display_name()
                     ),
                     format!(
-                        "Property `{prop_key}` binds `i18n:{msg_id}`, which is not defined in `{primary_tag}.ftl`."
+                        "Property \"{prop_key}\" references translation key \"{msg_id}\", which is not defined in {primary_tag}."
                     ),
                     Some(LintFix::AddMissingI18nKey {
                         locale: primary_tag.to_string(),

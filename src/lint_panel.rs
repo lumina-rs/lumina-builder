@@ -730,12 +730,22 @@ impl LintPanelState {
 
         let mut actions = Vec::new();
 
-        // "Show on canvas" button
+        // Target reveal action
         if let Some(ref on_reveal) = self.on_reveal {
+            let (reveal_label, reveal_tip) = match issue.target {
+                crate::design_lint::LintTarget::Locale { .. } => (
+                    "Edit Translations",
+                    "Open Localization & Translations for this language",
+                ),
+                _ => (
+                    "Show on canvas",
+                    "Select and reveal this target on the canvas",
+                ),
+            };
             actions.push(
-                Tooltip::new("Select and reveal this target on the canvas")
+                Tooltip::new(reveal_tip)
                     .trigger(
-                        button("Show on canvas")
+                        button(reveal_label)
                             .variant(ButtonVariant::Ghost)
                             .theme(theme)
                             .build()

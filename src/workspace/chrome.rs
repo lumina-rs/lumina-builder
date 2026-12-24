@@ -308,6 +308,14 @@ impl Workspace {
                             let _ = &ws;
                         }))
                         .into(),
+                    menu_item("Localization & Translations\u{2026}")
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() {
+                                let proj = ws.project.get_untracked();
+                                ws.i18n_dialog.open_for(&proj, None);
+                            }
+                        }))
+                        .into(),
                     menu_separator(),
                     menu_item("Export\u{2026}")
                         .shortcut_opt(sc(keybindings::FILE_EXPORT))
@@ -1785,7 +1793,8 @@ impl Workspace {
                     let theme = ThemeContext::current_theme();
                     let density = theme.density().scale;
                     let cur = sim_sig.get();
-                    let hc_mode = proj_sig.get().high_contrast_mode;
+                    let proj_snap = proj_sig.get();
+                    let hc_mode = proj_snap.high_contrast_mode;
                     let _ = actions_for_pop.revision().get();
 
                     let mut header_items = vec![
@@ -1897,13 +1906,20 @@ impl Workspace {
                             sim_sig.update(|s| s.rtl_preview = !s.rtl_preview)
                         }));
 
-                    let pseudo_toggle =
+                    let pseudo_cb =
                         widgets::checkbox(cur.pseudolocalize, "Pseudolocalize (+35%)")
                             .build()
                             .key("a11y-sim-popover-pseudo")
                             .on_click(clone!([sim_sig], move || {
                                 sim_sig.update(|s| s.pseudolocalize = !s.pseudolocalize)
                             }));
+                    let pseudo_toggle = Tooltip::new(
+                        "Expand and accent translated text by ~35% to spot clipping, truncation, and unlocalized strings",
+                    )
+                    .key("a11y-sim-popover-pseudo-tip")
+                    .placement(OverlayAlignment::Start)
+                    .trigger(pseudo_cb)
+                    .build();
 
                     const ROW1_LOCALES: &[(Option<&str>, &str, &str)] = &[
                         (None, "Auto", "Project Default"),
@@ -1917,6 +1933,22 @@ impl Workspace {
                         ("fa-IR-u-ca-persian", "fa-IR", "Persian · RTL"),
                         ("th-TH-u-ca-buddhist", "th-TH", "Buddhist · LTR"),
                     ];
+                    let extra_project_locales: Vec<String> = proj_snap
+                        .i18n
+                        .locales
+                        .keys()
+                        .filter(|tag| {
+                            let base = tag.split("-u-").next().unwrap_or(tag.as_str());
+                            let in_row1 = ROW1_LOCALES
+                                .iter()
+                                .any(|(t, lbl, _)| *t == Some(tag.as_str()) || lbl.eq_ignore_ascii_case(base));
+                            let in_row2 = ROW2_LOCALES
+                                .iter()
+                                .any(|(t, lbl, _)| *t == tag.as_str() || lbl.eq_ignore_ascii_case(base));
+                            !in_row1 && !in_row2
+                        })
+                        .cloned()
+                        .collect();
                     let row1_idx = ROW1_LOCALES
                         .iter()
                         .position(|(tag, _, _)| *tag == cur.preview_locale.as_deref());
@@ -1925,10 +1957,18 @@ impl Workspace {
                             .iter()
                             .position(|(tag, _, _)| *tag == active)
                     });
-                    let active_locale_meta = row1_idx
-                        .map(|i| ROW1_LOCALES[i].2)
-                        .or_else(|| row2_idx.map(|i| ROW2_LOCALES[i].2))
-                        .unwrap_or("Custom");
+                    let active_locale_meta: String = row1_idx
+                        .map(|i| ROW1_LOCALES[i].2.to_string())
+                        .or_else(|| row2_idx.map(|i| ROW2_LOCALES[i].2.to_string()))
+                        .or_else(|| {
+                            cur.preview_locale.as_deref().map(|tag| {
+                                let dir = lumina_ui::i18n::LocaleTag::parse(tag)
+                                    .map(|l| if l.is_rtl() { "RTL" } else { "LTR" })
+                                    .unwrap_or("LTR");
+                                format!("Project · {dir}")
+                            })
+                        })
+                        .unwrap_or_else(|| "Project Default".to_string());
 
                     let row1_labels: Vec<&str> = ROW1_LOCALES.iter().map(|(_, s, _)| *s).collect();
                     let row2_labels: Vec<&str> = ROW2_LOCALES.iter().map(|(_, s, _)| *s).collect();
@@ -1973,7 +2013,34 @@ impl Workspace {
                     .gap(Space::Sm)
                     .build()
                     .fill_width();
-                    let locale_picker = vstack(vec![locale_header, locale_row1, locale_row2])
+                    let mut locale_picker_rows = vec![locale_header, locale_row1, locale_row2];
+                    if !extra_project_locales.is_empty() {
+                        for (chunk_idx, chunk) in extra_project_locales.chunks(4).enumerate() {
+                            let extra_labels: Vec<&str> =
+                                chunk.iter().map(String::as_str).collect();
+                            let chunk_owned: Vec<String> = chunk.to_vec();
+                            let chunk_sel = cur.preview_locale.as_deref().and_then(|active| {
+                                chunk.iter().position(|tag| tag == active)
+                            });
+                            let locale_extra_row = widgets::segmented_control_controlled(
+                                &extra_labels,
+                                chunk_sel,
+                                clone!([sim_sig], move |idx| {
+                                    if let Some(tag) = chunk_owned.get(idx) {
+                                        sim_sig.update(|s| {
+                                            s.preview_locale = Some(tag.clone());
+                                        });
+                                    }
+                                }),
+                            )
+                            .key(format!("a11y-sim-popover-locale-extra-{chunk_idx}"))
+                            .size(widgets::ControlSize::Small)
+                            .full_width(true)
+                            .build();
+                            locale_picker_rows.push(locale_extra_row);
+                        }
+                    }
+                    let locale_picker = vstack(locale_picker_rows)
                         .gap(Space::Xs)
                         .build()
                         .fill_width();

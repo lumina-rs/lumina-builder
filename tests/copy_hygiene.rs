@@ -301,6 +301,9 @@ fn check_literal(
     if contains_word(lit, "i18n", true) {
         push("developer abbreviation `i18n` in UI text (use plain language)");
     }
+    if lit.to_ascii_lowercase().contains("bcp-47") || lit.to_ascii_lowercase().contains("bcp 47") {
+        push("RFC jargon `BCP-47` in UI text (use `language code`)");
+    }
     if contains_word(lit, "Fork", false) {
         push("Git jargon `Fork` in UI text (use `Customize in Project`)");
     }
@@ -312,21 +315,46 @@ fn check_literal(
     }
 }
 
-/// Returns the zero-based argument index that carries user-visible copy for a
-/// UI widget call, or `None` if this call site is not a checked UI control.
-fn ui_text_arg_index(tokens: &[Token], idx: usize) -> Option<(usize, bool)> {
+/// Returns the zero-based argument indices that carry user-visible copy for a
+/// UI widget/diagnostic call, plus whether the call is a tooltip.
+fn ui_text_arg_spec(tokens: &[Token], idx: usize) -> Option<(&'static [usize], bool)> {
+    const ARG0: &[usize] = &[0];
+    const ARG1: &[usize] = &[1];
+    const LINT_ARGS: &[usize] = &[7, 8];
+
     let name = tokens[idx].text.as_str();
     let is_method =
         idx > 0 && tokens[idx - 1].kind == TokenKind::Punct && tokens[idx - 1].text == ".";
     if idx > 0 && tokens[idx - 1].kind == TokenKind::Ident && tokens[idx - 1].text == "fn" {
         return None;
     }
+    // `Tooltip::new("...")`
+    if name == "new"
+        && idx >= 3
+        && tokens[idx - 1].text == ":"
+        && tokens[idx - 2].text == ":"
+        && tokens[idx - 3].kind == TokenKind::Ident
+        && tokens[idx - 3].text == "Tooltip"
+    {
+        return Some((ARG0, true));
+    }
+    // `toasts.{info,success,warning,error}("...")`
+    if is_method
+        && matches!(name, "info" | "success" | "warning" | "error")
+        && idx >= 2
+        && tokens[idx - 2].kind == TokenKind::Ident
+        && tokens[idx - 2].text == "toasts"
+    {
+        return Some((ARG0, false));
+    }
     match (name, is_method) {
         ("label" | "button" | "alert" | "section_header" | "dialog_shell", false) => {
-            Some((0, false))
+            Some((ARG0, false))
         }
-        ("tooltip", true) => Some((0, true)),
-        ("tooltip", false) => Some((1, true)),
+        ("subtitle" | "placeholder", true) => Some((ARG0, false)),
+        ("tooltip", true) => Some((ARG0, true)),
+        ("tooltip", false) => Some((ARG1, true)),
+        ("push_issue", false) => Some((LINT_ARGS, false)),
         _ => None,
     }
 }
@@ -351,24 +379,28 @@ fn scan_source(file_label: &str, src: &str) -> Vec<Violation> {
         {
             continue;
         }
-        let Some((target_arg, is_tooltip)) = ui_text_arg_index(&tokens, idx) else {
+        let Some((target_args, is_tooltip)) = ui_text_arg_spec(&tokens, idx) else {
             continue;
         };
 
         let call_name = tokens[idx].text.as_str();
-        let mut depth = 1usize;
+        let mut paren_depth = 1usize;
+        let mut nest_depth = 0usize;
         let mut arg_idx = 0usize;
         let mut j = idx + 2;
 
-        while j < tokens.len() && depth > 0 {
+        while j < tokens.len() && paren_depth > 0 {
             let tok = &tokens[j];
-            if tok.kind == TokenKind::Punct && tok.text == "(" {
-                depth += 1;
-            } else if tok.kind == TokenKind::Punct && tok.text == ")" {
-                depth -= 1;
-            } else if tok.kind == TokenKind::Punct && tok.text == "," && depth == 1 {
-                arg_idx += 1;
-            } else if tok.kind == TokenKind::Str && arg_idx == target_arg {
+            if tok.kind == TokenKind::Punct {
+                match tok.text.as_str() {
+                    "(" => paren_depth += 1,
+                    ")" => paren_depth -= 1,
+                    "{" | "[" => nest_depth += 1,
+                    "}" | "]" => nest_depth = nest_depth.saturating_sub(1),
+                    "," if paren_depth == 1 && nest_depth == 0 => arg_idx += 1,
+                    _ => {}
+                }
+            } else if tok.kind == TokenKind::Str && target_args.contains(&arg_idx) {
                 let allowed = lines
                     .get(tok.line.saturating_sub(1))
                     .is_some_and(|l| l.contains("copy-hygiene: allow"));
@@ -459,11 +491,15 @@ fn view() {
     let _ = label(format!("Error: {err:?}"));
     let _ = icon_btn.tooltip("Save (⌘S)");
     let _ = tooltip(icon_btn, "Extract to i18n:<key>");
-    let _ = dialog_shell("i18n Settings", body);
+    let _ = dialog_shell("i18n Settings", body).subtitle("Manage `foo`");
+    let _ = Tooltip::new("Save (Alt+S)");
+    let _ = input.placeholder("i18n:welcome");
+    toasts.warning("Invalid BCP-47 tag");
+    push_issue(p, out, r, s, c, t, k, "Error in `en-US`", "Unresolved i18n key", None);
 }
 "#;
     let found = scan_source("sample.rs", bad);
-    assert_eq!(found.len(), 8, "unexpected violations: {found:#?}");
+    assert_eq!(found.len(), 14, "unexpected violations: {found:#?}");
 }
 
 #[test]

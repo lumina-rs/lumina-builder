@@ -615,17 +615,17 @@ pub(super) fn build_screen_inspector(
         ("German (de-DE)", Some("de-DE")),
         ("French (fr-FR)", Some("fr-FR")),
         (
-            "Japanese (ja-JP-u-ca-japanese)",
+            "Japanese \u{2014} Reiwa (ja-JP)",
             Some("ja-JP-u-ca-japanese"),
         ),
         (
-            "Arabic — Islamic (ar-SA-u-ca-islamic-umalqura)",
+            "Arabic \u{2014} Hijri (ar-SA)",
             Some("ar-SA-u-ca-islamic-umalqura"),
         ),
-        ("Hebrew (he-IL-u-ca-hebrew)", Some("he-IL-u-ca-hebrew")),
-        ("Persian (fa-IR-u-ca-persian)", Some("fa-IR-u-ca-persian")),
+        ("Hebrew (he-IL)", Some("he-IL-u-ca-hebrew")),
+        ("Persian (fa-IR)", Some("fa-IR-u-ca-persian")),
         (
-            "Thai — Buddhist (th-TH-u-ca-buddhist)",
+            "Thai \u{2014} Buddhist (th-TH)",
             Some("th-TH-u-ca-buddhist"),
         ),
     ];
@@ -737,6 +737,8 @@ pub(super) fn build_screen_inspector(
         }
         let extractable = proj.count_extractable_strings();
         if extractable > 0 {
+            let primary_tag = proj.i18n.primary_locale_tag();
+            let toasts = inspector.toasts.clone();
             let extract_label = format!(
                 "Extract {extractable} Untranslated {}",
                 if extractable == 1 {
@@ -745,18 +747,30 @@ pub(super) fn build_screen_inspector(
                     "Strings"
                 }
             );
+            let extract_btn = widgets::button(extract_label)
+                .key("inspector-extract-all-i18n")
+                .variant(widgets::ButtonVariant::Ghost)
+                .build()
+                .fill_width()
+                .on_click_event(clone!([doc, toasts, primary_tag], move |_| {
+                    doc.update_project(clone!([toasts, primary_tag], move |p| {
+                        let extracted = p.extract_all_localizable_strings();
+                        if extracted > 0 {
+                            toasts.success(format!(
+                                "Extracted {extracted} {} into {primary_tag} translations",
+                                if extracted == 1 { "string" } else { "strings" }
+                            ));
+                        }
+                    }));
+                    EventResult::Consume
+                }));
             i18n_children.push(
-                widgets::button(extract_label)
-                    .key("inspector-extract-all-i18n")
-                    .variant(widgets::ButtonVariant::Ghost)
-                    .build()
-                    .fill_width()
-                    .on_click_event(clone!([doc], move |_| {
-                        doc.update_project(|p| {
-                            let _ = p.extract_all_localizable_strings();
-                        });
-                        EventResult::Consume
-                    })),
+                lumina_ui::Tooltip::new(format!(
+                    "Move all static widget text across this project into {primary_tag} translations and link them"
+                ))
+                .trigger(extract_btn)
+                .build()
+                .fill_width(),
             );
         }
     }

@@ -112,7 +112,11 @@ fn bindable_prop(
         } else {
             tc.primary
         };
-        let state = ctx.text_state(&format!("__bind_{prop_key}__"), expr);
+        let state = if let Some(msg_id) = i18n_msg_id {
+            ctx.text_state(&format!("__bind_i18n_{prop_key}__"), msg_id)
+        } else {
+            ctx.text_state(&format!("__bind_{prop_key}__"), expr)
+        };
         let (bound_bg, bound_fg) = crate::theme::accent_pill(bind_accent, tc.surface, 0.12);
         let tip = if is_prop_bind {
             "Bound to component prop \u{2014} click to unbind and edit a static value"
@@ -177,7 +181,7 @@ fn bindable_prop(
         let header = hstack(header_items).gap(Space::Xs).build().fill_width();
 
         let placeholder = if is_i18n_bind {
-            "i18n:message-key".to_string()
+            "translation-key".to_string()
         } else if bctx.component.is_some() && bctx.repeater.is_none() {
             format!("props.{prop_key}")
         } else {
@@ -186,7 +190,15 @@ fn bindable_prop(
         let path_input = text_input(&state)
             .placeholder(placeholder)
             .on_change(clone!([handle, key], move |new_text: &str| {
-                let val = new_text.to_string();
+                let val = if is_i18n_bind {
+                    let clean = new_text
+                        .trim()
+                        .strip_prefix(crate::description::I18N_BINDING_PREFIX)
+                        .unwrap_or(new_text.trim());
+                    format_i18n_binding(clean)
+                } else {
+                    new_text.to_string()
+                };
                 handle.update_node(clone!([key], move |node| {
                     node.bindings.insert(key, val);
                 }));
@@ -209,45 +221,60 @@ fn bindable_prop(
                 }
                 None => {
                     col.push(
-                        label(format!("Key \"{msg_id}\" not found in {primary}.ftl"))
-                            .caption()
-                            .color(tc.warning)
-                            .wrap()
-                            .build(),
+                        label(format!(
+                            "Translation key \"{msg_id}\" not found in {primary}"
+                        ))
+                        .caption()
+                        .color(tc.warning)
+                        .wrap()
+                        .build(),
                     );
                 }
             }
             if !bctx.i18n_keys.is_empty() {
-                let chips: Vec<View> = bctx
-                    .i18n_keys
-                    .iter()
-                    .take(6)
-                    .map(|k| {
-                        let target_expr = format_i18n_binding(k);
-                        View::new()
-                            .style(
-                                Style::new()
-                                    .padding_vh(Space::Px(2.0), Space::Px(6.0))
-                                    .background(tc.surface)
-                                    .border(1.0, tc.border)
-                                    .corner_radius(Radius::Px(4.0))
-                                    .cursor(CursorStyle::Pointer),
-                            )
-                            .role(Role::Button)
-                            .label(format!("Bind to {target_expr}"))
-                            .child(label(k).caption().build())
-                            .on_click(clone!([handle, key], move || {
-                                handle.update_node(clone!([key, target_expr], move |node| {
-                                    node.bindings.insert(key, target_expr);
-                                }));
-                            }))
-                    })
-                    .collect();
+                let mut key_opts: Vec<widgets::SelectOption> =
+                    Vec::with_capacity(bctx.i18n_keys.len() + 1);
+                let mut selected_idx: Option<usize> = None;
+                for (idx, k) in bctx.i18n_keys.iter().enumerate() {
+                    if k == msg_id {
+                        selected_idx = Some(idx);
+                    }
+                    let opt_label = match bctx.i18n.preview_message(k, Some(&primary)) {
+                        Some(val) => {
+                            let one_line = val.lines().next().unwrap_or("").trim();
+                            let short: String = one_line.chars().take(28).collect();
+                            if one_line.chars().count() > 28 {
+                                format!("{k} \u{2014} {short}\u{2026}")
+                            } else {
+                                format!("{k} \u{2014} {short}")
+                            }
+                        }
+                        None => k.clone(),
+                    };
+                    let target_expr = format_i18n_binding(k);
+                    key_opts.push(widgets::select_option(opt_label).on_select(clone!(
+                        [handle, key],
+                        move || {
+                            handle.update_node(clone!([key, target_expr], move |node| {
+                                node.bindings.insert(key, target_expr);
+                            }));
+                        }
+                    )));
+                }
+                let sel_idx = selected_idx.unwrap_or_else(|| {
+                    let fallback_idx = key_opts.len();
+                    key_opts.push(widgets::select_option(format!(
+                        "{msg_id} (not in {primary})"
+                    )));
+                    fallback_idx
+                });
+                let sel_state =
+                    ctx.select_state(&format!("__bind_i18n_pick_{prop_key}__"), sel_idx);
                 col.push(
-                    hstack(chips)
-                        .gap(Space::Xs)
+                    widgets::select_items_with_state(&key_opts, &sel_state)
+                        .theme(ctx.theme)
                         .build()
-                        .with_style(|s| s.width_percent(100.0).overflow(Overflow::Hidden)),
+                        .fill_width(),
                 );
             }
         }
