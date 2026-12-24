@@ -13,7 +13,8 @@ use lumina_ui::{Radius, Tooltip};
 
 use crate::description::{
     BadgeVariant, ButtonVariant, ComponentDef, ComponentPropDef, ImageFit, ImageLoopMode,
-    RepeaterBinding, Widget, format_prop_binding, parse_prop_binding, sanitize_component_ident,
+    ProjectI18n, RepeaterBinding, Widget, format_i18n_binding, format_prop_binding,
+    parse_i18n_binding, parse_prop_binding, sanitize_component_ident,
 };
 use crate::validation::{
     Bounds, FONT_SIZE, NON_NEGATIVE, NUMBER, PRECISION, TABLE_ROWS, TEXT_AREA_ROWS, UNIT,
@@ -31,18 +32,54 @@ use super::helpers::{
 // Property Editors per Widget Type
 // =============================================================================
 
-/// Enclosing repeater or component master context and current node's bound properties.
+/// Enclosing repeater, component master, or i18n context and current node's bound properties.
 pub(super) struct BindingCtx<'a> {
     pub(super) repeater: Option<&'a RepeaterBinding>,
     pub(super) component: Option<&'a ComponentDef>,
     pub(super) bindings: &'a BTreeMap<String, String>,
+    pub(super) i18n_enabled: bool,
+    pub(super) i18n_keys: Vec<String>,
+    pub(super) i18n: &'a ProjectI18n,
+    pub(super) on_open_i18n_editor: Option<&'a std::rc::Rc<dyn Fn(Option<String>)>>,
 }
 
-/// Wraps a property editor with a bind / expose-as-prop toggle when the node lives
-/// inside a repeater template or a reusable [`ComponentDef`] master (or already
-/// has a binding on `prop_key`).
+fn is_localizable_prop(prop_key: &str) -> bool {
+    matches!(
+        prop_key,
+        "text" | "label" | "placeholder" | "title" | "message"
+    )
+}
+
+fn static_string_for_prop(widget: &Widget, prop_key: &str) -> Option<String> {
+    match (widget, prop_key) {
+        (Widget::Label { text } | Widget::RichLabel { text }, "text") => Some(text.clone()),
+        (Widget::Button { text, .. }, "text") => Some(text.clone()),
+        (Widget::Checkbox { label, .. } | Widget::Toggle { label, .. }, "label") => {
+            Some(label.clone())
+        }
+        (
+            Widget::TextInput { placeholder, .. }
+            | Widget::TextArea { placeholder, .. }
+            | Widget::Select { placeholder, .. }
+            | Widget::Combobox { placeholder, .. }
+            | Widget::DatePicker { placeholder, .. },
+            "placeholder",
+        ) => Some(placeholder.clone()),
+        (Widget::ProgressBar { label, .. } | Widget::Spinner { label, .. }, "label") => {
+            label.clone()
+        }
+        (Widget::Badge { text, .. } | Widget::Chip { text, .. }, "text") => Some(text.clone()),
+        (Widget::IconButton { label, .. }, "label") => Some(label.clone()),
+        _ => None,
+    }
+}
+
+/// Wraps a property editor with a bind / expose-as-prop / i18n toggle when the
+/// node lives inside a repeater template or a reusable [`ComponentDef`] master,
+/// when project Fluent localization is enabled on a localizable string property,
+/// or when `prop_key` already has a binding.
 ///
-/// Outside repeaters and components (with no binding), returns `static_editor()` untouched.
+/// Outside those contexts, returns `static_editor()` untouched.
 fn bindable_prop(
     ctx: NodeEditorCtx<'_>,
     prop_key: &str,
@@ -51,7 +88,8 @@ fn bindable_prop(
     static_editor: impl FnOnce() -> View,
 ) -> View {
     let bound_expr = bctx.bindings.get(prop_key);
-    if bctx.repeater.is_none() && bctx.component.is_none() && bound_expr.is_none() {
+    let show_i18n = bctx.i18n_enabled && is_localizable_prop(prop_key);
+    if bctx.repeater.is_none() && bctx.component.is_none() && !show_i18n && bound_expr.is_none() {
         return static_editor();
     }
     let tc = ctx.theme.colors();
@@ -65,8 +103,12 @@ fn bindable_prop(
     let key = prop_key.to_string();
     if let Some(expr) = bound_expr {
         let is_prop_bind = parse_prop_binding(expr).is_some();
+        let i18n_msg_id = parse_i18n_binding(expr);
+        let is_i18n_bind = i18n_msg_id.is_some();
         let bind_accent = if is_prop_bind {
             crate::widget_render::COMPONENT_ACCENT
+        } else if is_i18n_bind {
+            tc.secondary
         } else {
             tc.primary
         };
@@ -74,11 +116,15 @@ fn bindable_prop(
         let (bound_bg, bound_fg) = crate::theme::accent_pill(bind_accent, tc.surface, 0.12);
         let tip = if is_prop_bind {
             "Bound to component prop \u{2014} click to unbind and edit a static value"
+        } else if is_i18n_bind {
+            "Bound to Fluent message key \u{2014} click to unbind and edit a static value"
         } else {
             "Bound to repeater item data \u{2014} click to unbind and edit a static value"
         };
         let badge_text = if is_prop_bind {
             "\u{25C7} Prop"
+        } else if is_i18n_bind {
+            "i18n"
         } else {
             "\u{1F517} Bound"
         };
@@ -103,20 +149,31 @@ fn bindable_prop(
             .build()
             .no_shrink();
 
-        let header = hstack(vec![
+        let mut header_items = vec![
             label(label_text)
                 .body()
                 .color(crate::theme::accent_ink(bind_accent, tc.surface))
                 .weight(FontWeight::SemiBold)
                 .build(),
             spacer().into(),
-            unbind_btn,
-        ])
-        .gap(Space::Xs)
-        .build()
-        .fill_width();
+        ];
+        if is_i18n_bind && let Some(open_i18n) = bctx.on_open_i18n_editor {
+            let open_cb = open_i18n.clone();
+            header_items.push(
+                button(".ftl")
+                    .variant(UiButtonVariant::Ghost)
+                    .theme(ctx.theme)
+                    .build()
+                    .no_shrink()
+                    .on_click(move || open_cb(None)),
+            );
+        }
+        header_items.push(unbind_btn);
+        let header = hstack(header_items).gap(Space::Xs).build().fill_width();
 
-        let placeholder = if bctx.component.is_some() && bctx.repeater.is_none() {
+        let placeholder = if is_i18n_bind {
+            "i18n:message-key".to_string()
+        } else if bctx.component.is_some() && bctx.repeater.is_none() {
             format!("props.{prop_key}")
         } else {
             format!("{item_var}.{prop_key}")
@@ -132,6 +189,63 @@ fn bindable_prop(
             .build();
 
         let mut col = vec![header, path_input];
+
+        if let Some(msg_id) = i18n_msg_id {
+            let primary = bctx.i18n.primary_locale_tag();
+            match bctx.i18n.preview_message(msg_id, Some(&primary)) {
+                Some(resolved) => {
+                    col.push(
+                        label(format!("{primary}: \"{resolved}\""))
+                            .caption()
+                            .tertiary()
+                            .wrap()
+                            .build(),
+                    );
+                }
+                None => {
+                    col.push(
+                        label(format!("Key \"{msg_id}\" not found in {primary}.ftl"))
+                            .caption()
+                            .color(tc.warning)
+                            .wrap()
+                            .build(),
+                    );
+                }
+            }
+            if !bctx.i18n_keys.is_empty() {
+                let chips: Vec<View> = bctx
+                    .i18n_keys
+                    .iter()
+                    .take(6)
+                    .map(|k| {
+                        let target_expr = format_i18n_binding(k);
+                        View::new()
+                            .style(
+                                Style::new()
+                                    .padding_vh(Space::Px(2.0), Space::Px(6.0))
+                                    .background(tc.surface)
+                                    .border(1.0, tc.border)
+                                    .corner_radius(Radius::Px(4.0))
+                                    .cursor(CursorStyle::Pointer),
+                            )
+                            .role(Role::Button)
+                            .label(format!("Bind to {target_expr}"))
+                            .child(label(k).caption().build())
+                            .on_click(clone!([handle, key], move || {
+                                handle.update_node(clone!([key, target_expr], move |node| {
+                                    node.bindings.insert(key, target_expr);
+                                }));
+                            }))
+                    })
+                    .collect();
+                col.push(
+                    hstack(chips)
+                        .gap(Space::Xs)
+                        .build()
+                        .with_style(|s| s.width_percent(100.0).overflow(Overflow::Hidden)),
+                );
+            }
+        }
 
         // Quick-pick chips for existing component props
         if let Some(comp) = bctx.component
@@ -265,6 +379,68 @@ fn bindable_prop(
         trailing.push(
             Tooltip::new(format!("Expose {label_text} as a component prop"))
                 .trigger(expose_btn)
+                .build()
+                .no_shrink(),
+        );
+    }
+
+    if show_i18n {
+        let doc = ctx.doc.clone();
+        let nid = ctx.node_id.to_string();
+        let prop_key_owned = key.clone();
+        let screen_idx = doc.active_screen.get_untracked();
+        let active_comp = doc.active_component.get_untracked();
+        let i18n_btn = button("i18n")
+            .key(format!("inspector-extract-i18n-{prop_key}"))
+            .variant(UiButtonVariant::Ghost)
+            .theme(ctx.theme)
+            .build()
+            .no_shrink()
+            .on_click(move || {
+                let nid = nid.clone();
+                let pkey = prop_key_owned.clone();
+                let active_comp = active_comp.clone();
+                doc.update_project(move |proj| {
+                    let existing_info = if let Some(ref cid) = active_comp {
+                        proj.component_by_id(cid)
+                            .and_then(|c| c.root.find_node(&nid))
+                    } else {
+                        proj.screens
+                            .get(screen_idx)
+                            .and_then(|s| s.root.find_node(&nid))
+                    }
+                    .map(|n| {
+                        let preferred = n
+                            .name
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
+                            .map(str::to_string)
+                            .unwrap_or_default();
+                        let val = static_string_for_prop(&n.widget, &pkey).unwrap_or_default();
+                        (preferred, val)
+                    });
+                    let Some((preferred, val)) = existing_info else {
+                        return;
+                    };
+                    proj.i18n.fluent_enabled = true;
+                    let ftl_key = proj.i18n.extract_or_reuse_key(&preferred, &val);
+                    let binding = format_i18n_binding(&ftl_key);
+                    let node_mut = if let Some(ref cid) = active_comp {
+                        proj.component_by_id_mut(cid)
+                            .and_then(|c| c.root.find_node_mut(&nid))
+                    } else {
+                        proj.screens
+                            .get_mut(screen_idx)
+                            .and_then(|s| s.root.find_node_mut(&nid))
+                    };
+                    if let Some(n) = node_mut {
+                        n.bindings.insert(pkey, binding);
+                    }
+                });
+            });
+        trailing.push(
+            Tooltip::new(format!("Extract {label_text} to .ftl and bind i18n:<key>"))
+                .trigger(i18n_btn)
                 .build()
                 .no_shrink(),
         );

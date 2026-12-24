@@ -21,6 +21,7 @@ mod export;
 mod export_dialog;
 mod flow_view;
 mod focus_overlay;
+mod i18n_dialog;
 mod icon_browser;
 mod icons;
 mod inspector;

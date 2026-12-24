@@ -150,6 +150,8 @@ pub struct InspectorState {
     on_fit_canvas: Option<Rc<dyn Fn()>>,
     /// Optional callback that fits the active artboard height to its natural content (§1.10).
     on_fit_content: Option<Rc<dyn Fn()>>,
+    /// Optional callback that opens the Locales & Fluent Strings (`.ftl`) editor modal.
+    pub(super) on_open_i18n_editor: Option<Rc<dyn Fn(Option<String>)>>,
     /// Active artboard index (shared with `CanvasState::active_artboard`, §1.10).
     pub active_artboard: Signal<usize>,
     /// Active responsive override editing scope (`None` = Base / All sizes, `Some(c)` = override for `c`, §1.10).
@@ -223,6 +225,7 @@ impl InspectorState {
             on_open_icon_browser: None,
             on_fit_canvas: None,
             on_fit_content: None,
+            on_open_i18n_editor: None,
             active_artboard: Signal::new(0),
             active_breakpoint_scope: Signal::new(None),
             custom_widgets: Rc::new(RefCell::new(
@@ -302,6 +305,12 @@ impl InspectorState {
     /// Connects the Inspector's "Fit to Content" action to measure and resize the active artboard (§1.10).
     pub fn with_fit_content(mut self, f: impl Fn() + 'static) -> Self {
         self.on_fit_content = Some(Rc::new(f));
+        self
+    }
+
+    /// Connects the Inspector's "Edit Translations (.ftl)…" actions to open the i18n editor modal.
+    pub fn with_open_i18n_editor(mut self, f: impl Fn(Option<String>) + 'static) -> Self {
+        self.on_open_i18n_editor = Some(Rc::new(f));
         self
     }
 
@@ -865,10 +874,20 @@ impl InspectorState {
         let mut primary_groups: Vec<View> = Vec::new();
 
         let enclosing_repeater = doc.ancestor_repeater(id);
+        let i18n_enabled = proj.i18n.fluent_enabled || !proj.i18n.locales.is_empty();
+        let i18n_keys = if i18n_enabled {
+            proj.i18n.all_message_keys()
+        } else {
+            Vec::new()
+        };
         let binding_ctx = BindingCtx {
             repeater: enclosing_repeater,
             component: active_comp_def,
             bindings: &node.bindings,
+            i18n_enabled,
+            i18n_keys,
+            i18n: &proj.i18n,
+            on_open_i18n_editor: self.on_open_i18n_editor.as_ref(),
         };
 
         // Component Instance section (replaces generic Properties when inspecting an instance)

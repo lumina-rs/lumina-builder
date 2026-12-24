@@ -223,6 +223,7 @@ pub struct Workspace {
     /// Export to Rust modal state.
     pub export_dialog: crate::export_dialog::ExportDialogState,
     pub a11y_report_dialog: crate::a11y_report_dialog::A11yReportDialogState,
+    pub i18n_dialog: crate::i18n_dialog::I18nDialogState,
 
     /// Undo/redo history stack (not reactive — internal bookkeeping).
     pub undo: Rc<RefCell<UndoStack>>,
@@ -515,12 +516,19 @@ impl Workspace {
                 );
             }
         ));
+        let i18n_dialog = crate::i18n_dialog::I18nDialogState::new();
         let inspector = InspectorState::new(
             project.clone(),
             active_screen.clone(),
             canvas.selection.clone(),
             undo.clone(),
             toasts.clone(),
+        )
+        .with_open_i18n_editor(
+            clone!([i18n_dialog => dlg, project => proj_sig], move |loc| {
+                let proj = proj_sig.get_untracked();
+                dlg.open_for(&proj, loc.as_deref());
+            }),
         )
         .with_component_editing(
             active_component.clone(),
@@ -647,7 +655,7 @@ impl Workspace {
             ),
         )
         .with_on_reveal(clone!(
-            [project, active_screen, canvas, mode, theme_view],
+            [project, active_screen, canvas, mode, theme_view, i18n_dialog => i18n_dlg],
             move |target| match target {
                 crate::design_lint::LintTarget::Node {
                     screen_idx,
@@ -694,6 +702,10 @@ impl Workspace {
                     if mode.get_untracked() != WorkspaceMode::Screens {
                         mode.set(WorkspaceMode::Screens);
                     }
+                }
+                crate::design_lint::LintTarget::Locale { locale } => {
+                    let proj = project.get_untracked();
+                    i18n_dlg.open_for(&proj, Some(locale));
                 }
             }
         ));
@@ -770,6 +782,7 @@ impl Workspace {
             a11y_sim_popover_open: Signal::new(false),
             export_dialog: crate::export_dialog::ExportDialogState::new(),
             a11y_report_dialog,
+            i18n_dialog,
             undo,
             toasts,
             file,
@@ -1578,6 +1591,7 @@ impl Workspace {
             || live_connect_open
             || self.export_dialog.visible.get_untracked()
             || self.a11y_report_dialog.visible.get_untracked()
+            || self.i18n_dialog.visible.get_untracked()
             || self.asset_sidebar.relink_visible.get_untracked()
             || self.inspector.delete_state_modal_visible.get_untracked()
             || self.search_visible.get_untracked()
@@ -2019,6 +2033,14 @@ impl Workspace {
                 ws.canvas.selection.set(set);
                 ws.canvas.zoom_to_selection();
             }))),
+        ));
+
+        // Localization & Fluent Strings (.ftl) editor modal
+        children.push(crate::i18n_dialog::build_i18n_dialog(
+            &self.i18n_dialog,
+            &self.project,
+            &self.undo,
+            &self.toasts,
         ));
 
         // Broken asset re-link modal (§2.3)

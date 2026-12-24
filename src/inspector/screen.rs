@@ -712,6 +712,29 @@ pub(super) fn build_screen_inspector(
             .wrap()
             .build(),
         );
+        if let Some(open_i18n) = inspector.on_open_i18n_editor.clone() {
+            let missing_count: usize = proj
+                .i18n
+                .audit_missing_translations()
+                .map(|a| a.locales.values().map(|l| l.missing_keys.len()).sum())
+                .unwrap_or(0);
+            let btn_label = if missing_count > 0 {
+                format!("Edit Translations (.ftl)\u{2026} ({missing_count} missing)")
+            } else {
+                "Edit Translations (.ftl)\u{2026}".to_string()
+            };
+            i18n_children.push(
+                widgets::button(btn_label)
+                    .key("inspector-edit-translations")
+                    .variant(widgets::ButtonVariant::Secondary)
+                    .build()
+                    .fill_width()
+                    .on_click_event(move |_| {
+                        open_i18n(None);
+                        EventResult::Consume
+                    }),
+            );
+        }
     }
     let i18n_group = vstack(i18n_children).gap(Space::Xs).build().fill_width();
 

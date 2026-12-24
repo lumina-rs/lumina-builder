@@ -126,6 +126,9 @@ pub enum LintRuleId {
     OrphanedConfirmationGuard,
     UnguardedDestructiveEvent,
     DestructiveEventMissingUndoToast,
+    InvalidFluentSyntax,
+    MissingTranslation,
+    UnresolvedI18nKey,
 }
 
 impl LintRuleId {
@@ -161,6 +164,9 @@ impl LintRuleId {
             Self::OrphanedConfirmationGuard => "behavior.orphaned_guard",
             Self::UnguardedDestructiveEvent => "behavior.unguarded_destructive",
             Self::DestructiveEventMissingUndoToast => "behavior.destructive_no_undo_toast",
+            Self::InvalidFluentSyntax => "i18n.invalid_fluent_syntax",
+            Self::MissingTranslation => "i18n.missing_translation",
+            Self::UnresolvedI18nKey => "i18n.unresolved_key",
         }
     }
 }
@@ -190,6 +196,8 @@ pub enum LintTarget {
     },
     /// A project-level named event / reaction / shortcut issue.
     Event { event: String },
+    /// A project-level Fluent locale bundle issue (`locales/<locale>.ftl`).
+    Locale { locale: String },
 }
 
 impl LintTarget {
@@ -224,6 +232,7 @@ impl LintTarget {
                 }
             }
             Self::Event { event } => format!("Event `{event}`"),
+            Self::Locale { locale } => format!("Locale `{locale}.ftl`"),
         }
     }
 
@@ -316,6 +325,14 @@ pub enum LintFix {
     RemoveOrphanedShortcut { event: String },
     /// Switch project appearance mode from Single to Adaptive so `ToggleColorScheme` works.
     SwitchToAdaptiveAppearance,
+    /// Copy missing Fluent keys from the primary locale into `locale`.
+    SeedMissingTranslations { locale: String },
+    /// Add a missing Fluent key referenced by an `"i18n:<key>"` binding into `locale`.
+    AddMissingI18nKey {
+        locale: String,
+        key: String,
+        fallback_text: String,
+    },
 }
 
 impl LintFix {
@@ -340,6 +357,8 @@ impl LintFix {
             | Self::RemoveOrphanedGuard { .. }
             | Self::RemoveOrphanedShortcut { .. } => "Remove",
             Self::SwitchToAdaptiveAppearance => "Enable Follow OS",
+            Self::SeedMissingTranslations { .. } => "Seed Missing Keys",
+            Self::AddMissingI18nKey { .. } => "Add Key to .ftl",
         }
     }
 
@@ -602,6 +621,32 @@ impl LintFix {
                     return true;
                 }
                 false
+            }
+            Self::SeedMissingTranslations { locale } => {
+                project.i18n.seed_missing_keys_from_primary(locale) > 0
+            }
+            Self::AddMissingI18nKey {
+                locale,
+                key,
+                fallback_text,
+            } => {
+                let src = project.i18n.locales.entry(locale.clone()).or_default();
+                let already = crate::description::ProjectI18n::parse_ftl_entries(src)
+                    .iter()
+                    .any(|(k, _)| k == key);
+                if already {
+                    return false;
+                }
+                if !src.is_empty() && !src.ends_with('\n') {
+                    src.push('\n');
+                }
+                let val = if fallback_text.trim().is_empty() {
+                    key.as_str()
+                } else {
+                    fallback_text.trim()
+                };
+                src.push_str(&crate::description::ProjectI18n::format_ftl_entry(key, val));
+                true
             }
             Self::SetAccessibleLabel {
                 screen_idx,
@@ -1179,6 +1224,9 @@ fn evaluate_project_inner<'a>(
 
     // 7. Reactions & Shortcuts (§1.17–§1.19)
     evaluate_reaction_and_shortcut_lints(project, &mut issues);
+
+    // 8. Internationalization & Fluent catalog completeness
+    evaluate_i18n_lints(project, &mut issues);
 
     // Deterministic ordering: Errors first, then Warnings, then Info; active before suppressed.
     issues.sort_by(|a, b| {
@@ -2858,6 +2906,176 @@ fn evaluate_reaction_and_shortcut_lints(project: &Project, issues: &mut Vec<Lint
     }
 }
 
+fn evaluate_i18n_lints(project: &Project, issues: &mut Vec<LintIssue>) {
+    if !project.i18n.fluent_enabled
+        && project.i18n.locales.is_empty()
+        && !project.uses_i18n_bindings()
+    {
+        return;
+    }
+
+    // 1. Fluent syntax / locale-tag errors per locale bundle.
+    for (tag, diagnostics) in project.i18n.validate_locales() {
+        push_issue(
+            project,
+            issues,
+            LintRuleId::InvalidFluentSyntax,
+            LintSeverity::Warning,
+            LintCategory::Behavior,
+            LintTarget::Locale {
+                locale: tag.clone(),
+            },
+            format!("i18n-syntax::{tag}"),
+            format!("Fluent syntax error in `{tag}.ftl`"),
+            diagnostics.join(" · "),
+            None,
+        );
+    }
+
+    // 2. Missing translations across target locales (powered by `lumina_ui::i18n::audit_catalog`).
+    let primary_tag = project.i18n.primary_locale_tag();
+    if let Some(audit) = project.i18n.audit_missing_translations() {
+        for (tag, loc_audit) in &audit.locales {
+            if loc_audit.missing_keys.is_empty() {
+                continue;
+            }
+            let count = loc_audit.missing_keys.len();
+            let preview: Vec<&str> = loc_audit
+                .missing_keys
+                .iter()
+                .take(4)
+                .map(String::as_str)
+                .collect();
+            let suffix = if count > 4 {
+                format!(" (+{} more)", count - 4)
+            } else {
+                String::new()
+            };
+            push_issue(
+                project,
+                issues,
+                LintRuleId::MissingTranslation,
+                LintSeverity::Warning,
+                LintCategory::Behavior,
+                LintTarget::Locale {
+                    locale: tag.clone(),
+                },
+                format!("i18n-missing::{tag}"),
+                format!(
+                    "`{tag}.ftl` is missing {count} {} from `{primary_tag}`",
+                    if count == 1 { "key" } else { "keys" }
+                ),
+                format!("Missing: {}{suffix}", preview.join(", ")),
+                Some(LintFix::SeedMissingTranslations {
+                    locale: tag.clone(),
+                }),
+            );
+        }
+    }
+
+    // 3. Unresolved `"i18n:<key>"` widget bindings against the primary locale.
+    let known_primary_keys: std::collections::HashSet<String> = project
+        .i18n
+        .locales
+        .get(&primary_tag)
+        .map(|src| {
+            crate::description::ProjectI18n::parse_ftl_entries(src)
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    fn walk_i18n_bindings(
+        project: &Project,
+        screen_idx: usize,
+        screen_name: &str,
+        node: &WidgetNode,
+        primary_tag: &str,
+        known_keys: &std::collections::HashSet<String>,
+        issues: &mut Vec<LintIssue>,
+    ) {
+        if node.hidden {
+            return;
+        }
+        for (prop_key, expr) in &node.bindings {
+            if let Some(msg_id) = crate::description::parse_i18n_binding(expr)
+                && !known_keys.contains(msg_id)
+            {
+                let fallback = match (&node.widget, prop_key.as_str()) {
+                    (Widget::Label { text } | Widget::RichLabel { text }, "text") => text.clone(),
+                    (Widget::Button { text, .. }, "text") => text.clone(),
+                    (Widget::Checkbox { label, .. } | Widget::Toggle { label, .. }, "label") => {
+                        label.clone()
+                    }
+                    (
+                        Widget::TextInput { placeholder, .. }
+                        | Widget::TextArea { placeholder, .. }
+                        | Widget::Select { placeholder, .. }
+                        | Widget::Combobox { placeholder, .. }
+                        | Widget::DatePicker { placeholder, .. },
+                        "placeholder",
+                    ) => placeholder.clone(),
+                    (Widget::Badge { text, .. } | Widget::Chip { text, .. }, "text") => {
+                        text.clone()
+                    }
+                    _ => msg_id.to_string(),
+                };
+                push_issue(
+                    project,
+                    issues,
+                    LintRuleId::UnresolvedI18nKey,
+                    LintSeverity::Warning,
+                    LintCategory::Behavior,
+                    LintTarget::Node {
+                        screen_idx,
+                        screen_name: screen_name.to_string(),
+                        node_id: node.id.0.clone(),
+                        node_name: node.display_name().to_string(),
+                        state_name: None,
+                    },
+                    format!("i18n-unresolved::{}::{prop_key}::{msg_id}", node.id.0),
+                    format!(
+                        "Unresolved i18n key `{msg_id}` on \"{}\"",
+                        node.display_name()
+                    ),
+                    format!(
+                        "Property `{prop_key}` binds `i18n:{msg_id}`, which is not defined in `{primary_tag}.ftl`."
+                    ),
+                    Some(LintFix::AddMissingI18nKey {
+                        locale: primary_tag.to_string(),
+                        key: msg_id.to_string(),
+                        fallback_text: fallback,
+                    }),
+                );
+            }
+        }
+        for child in &node.children {
+            walk_i18n_bindings(
+                project,
+                screen_idx,
+                screen_name,
+                child,
+                primary_tag,
+                known_keys,
+                issues,
+            );
+        }
+    }
+
+    for (screen_idx, screen) in project.screens.iter().enumerate() {
+        walk_i18n_bindings(
+            project,
+            screen_idx,
+            &screen.name,
+            &screen.root,
+            &primary_tag,
+            &known_primary_keys,
+            issues,
+        );
+    }
+}
+
 // =============================================================================
 // Color, Typography & Geometry Helpers
 // =============================================================================
@@ -4534,6 +4752,79 @@ mod tests {
             clip_issue.summary.contains("left") && clip_issue.summary.contains("right"),
             "flush RTL card should report both left (scrollbar gutter) and right clip edges, got: {}",
             clip_issue.summary
+        );
+    }
+
+    #[test]
+    fn i18n_lints_flag_missing_translations_syntax_errors_and_unresolved_keys_with_fixes() {
+        let mut project = Project::new("GlobalApp");
+        project.i18n.fluent_enabled = true;
+        project.i18n.locales.insert(
+            "en-US".into(),
+            "app-title = Global App\nsave-btn = Save Changes\n".into(),
+        );
+        project
+            .i18n
+            .locales
+            .insert("de-DE".into(), "app-title = Globale App\n".into());
+        project
+            .i18n
+            .locales
+            .insert("fr-FR".into(), "broken == = {{\n".into());
+
+        let mut lbl = WidgetNode::new(Widget::Label {
+            text: "Hello World".into(),
+        })
+        .with_name("Hero Title");
+        lbl.bindings
+            .insert("text".into(), "i18n:hero-heading".into());
+        project.screens[0].root.children.push(lbl);
+
+        let report = evaluate_project(&project, None);
+        let syntax = report
+            .active_issues()
+            .find(|i| i.rule == LintRuleId::InvalidFluentSyntax)
+            .expect("must flag InvalidFluentSyntax for fr-FR");
+        assert!(syntax.summary.contains("fr-FR"));
+
+        let missing = report
+            .active_issues()
+            .find(|i| i.rule == LintRuleId::MissingTranslation)
+            .expect("must flag MissingTranslation for de-DE");
+        assert!(missing.detail.contains("save-btn"));
+        let seed_fix = missing.fix.clone().expect("SeedMissingTranslations fix");
+
+        let unresolved = report
+            .active_issues()
+            .find(|i| i.rule == LintRuleId::UnresolvedI18nKey)
+            .expect("must flag UnresolvedI18nKey for hero-heading");
+        assert!(unresolved.summary.contains("hero-heading"));
+        let add_fix = unresolved.fix.clone().expect("AddMissingI18nKey fix");
+
+        // Applying both fixes clears MissingTranslation (after re-seeding) and UnresolvedI18nKey!
+        assert!(add_fix.apply(&mut project));
+        assert!(seed_fix.apply(&mut project));
+        let re_report = evaluate_project(&project, None);
+        assert!(
+            re_report
+                .active_issues()
+                .all(|i| i.rule != LintRuleId::UnresolvedI18nKey),
+            "AddMissingI18nKey must resolve UnresolvedI18nKey"
+        );
+        // de-DE now only misses the newly added `hero-heading`, which a second seed clears.
+        if let Some(m2) = re_report
+            .active_issues()
+            .find(|i| i.rule == LintRuleId::MissingTranslation)
+            && let Some(fix2) = m2.fix.clone()
+        {
+            assert!(fix2.apply(&mut project));
+        }
+        let clean = evaluate_project(&project, None);
+        assert!(
+            clean
+                .active_issues()
+                .all(|i| i.rule != LintRuleId::MissingTranslation),
+            "SeedMissingTranslations must clear MissingTranslation for de-DE"
         );
     }
 }

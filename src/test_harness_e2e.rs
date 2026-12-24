@@ -1135,3 +1135,92 @@ fn menu_bar_responder_routing_and_shortcut_capture_clears_accelerators() -> Resu
     );
     Ok(())
 }
+
+#[test]
+fn i18n_fluent_authoring_extract_modal_and_lint_e2e_flow() -> Result<(), TestError> {
+    let _config_dir = TestConfigDirGuard::new("lumina-builder-i18n-e2e-config")?;
+    let recovery_dir = TempDirGuard::new("lumina-builder-i18n-e2e-recovery")?;
+
+    let mut proj = Project::new("GlobalApp");
+    proj.appearance_mode = AppearanceMode::Single;
+    let btn = WidgetNode::new(Widget::Button {
+        text: "Save Changes".to_string(),
+        variant: crate::description::ButtonVariant::Primary,
+        icon: None,
+    })
+    .with_name("Save Button");
+    let btn_id = btn.id.0.clone();
+    proj.screens[0].root.children.push(btn);
+
+    let (ws, app) =
+        crate::build_test_workspace_app(proj, 1440, 900, recovery_dir.path().to_path_buf());
+    let mut harness = TestHarness::from_app(app)?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+
+    // 1. Enable Fluent Localization (.ftl) in Screen Inspector.
+    harness.click(&by_key("inspector-fluent-enabled"))?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    assert!(ws.project.with(|p| p.i18n.fluent_enabled));
+    assert!(ws.project.with(|p| p.i18n.locales.contains_key("en-US")));
+
+    // 2. Open the Translations (.ftl) modal and add German (`de-DE`) via 1-click preset.
+    harness.click(&by_key("inspector-edit-translations"))?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    assert!(ws.i18n_dialog.visible.get_untracked());
+    harness.click(&by_key("i18n-preset-de-DE"))?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    assert!(ws.project.with(|p| p.i18n.locales.contains_key("de-DE")));
+    assert!(
+        harness.find(&by_text("locales/de-DE.ftl")).is_ok(),
+        "i18n modal must switch to newly added locales/de-DE.ftl"
+    );
+    harness.press_key(Key::Escape, Modifiers::none())?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    assert!(!ws.i18n_dialog.visible.get_untracked());
+
+    // 3. Select the Save Button on canvas and click one-click 🌐 Extract to `.ftl`.
+    ws.canvas.selection.update(|s| {
+        s.clear();
+        s.insert(btn_id.clone());
+    });
+    harness.run_until_idle(Duration::from_secs(1))?;
+    harness.click(&by_key("inspector-extract-i18n-text"))?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+
+    let bound_expr = ws.project.with(|p| {
+        p.screens[0]
+            .root
+            .find_node(&btn_id)
+            .and_then(|n| n.bindings.get("text").cloned())
+    });
+    assert_eq!(bound_expr.as_deref(), Some("i18n:save-button"));
+    assert!(
+        ws.project.with(|p| {
+            p.i18n
+                .locales
+                .get("en-US")
+                .is_some_and(|s| s.contains("save-button = Save Changes"))
+        }),
+        "Extract button must append `save-button = Save Changes` to en-US.ftl"
+    );
+
+    // 4. Design Lint now flags `de-DE.ftl` as missing `save-button` with a one-click seed fix.
+    let report = crate::design_lint::evaluate_project(&ws.project.get_untracked(), None);
+    let missing = report
+        .active_issues()
+        .find(|i| i.rule == crate::design_lint::LintRuleId::MissingTranslation)
+        .expect("Design Lint must flag MissingTranslation for de-DE after extracting a new key");
+    assert!(missing.detail.contains("save-button"));
+    let fix = missing.fix.clone().expect("SeedMissingTranslations fix");
+    ws.project.update(|p| {
+        let _ = fix.apply(p);
+    });
+    let after = crate::design_lint::evaluate_project(&ws.project.get_untracked(), None);
+    assert!(
+        after
+            .active_issues()
+            .all(|i| i.rule != crate::design_lint::LintRuleId::MissingTranslation),
+        "Applying SeedMissingTranslations must clear MissingTranslation"
+    );
+    Ok(())
+}

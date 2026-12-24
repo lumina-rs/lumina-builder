@@ -559,6 +559,13 @@ impl ProjectI18n {
     pub fn build_preview_catalog(
         &self,
     ) -> Option<std::sync::Arc<dyn lumina_ui::i18n::MessageCatalog>> {
+        self.build_fluent_catalog()
+            .map(|c| c.into_arc() as std::sync::Arc<dyn lumina_ui::i18n::MessageCatalog>)
+    }
+
+    /// Builds a concrete [`FluentCatalog`](lumina_ui::i18n::FluentCatalog)
+    /// from [`Self::locales`] (skipping locales with invalid tags or syntax).
+    pub fn build_fluent_catalog(&self) -> Option<lumina_ui::i18n::FluentCatalog> {
         if self.locales.is_empty() {
             return None;
         }
@@ -575,7 +582,266 @@ impl ProjectI18n {
                 let _ = cat.add_ftl(loc, ftl);
             }
         }
-        Some(cat.into_arc())
+        Some(cat)
+    }
+
+    /// Returns the primary source locale key used as reference for auditing and
+    /// extracting new `.ftl` strings (matches `default_locale` if present in
+    /// `locales`, else `"en-US"` if present, else the first entry, else `"en-US"`).
+    pub fn primary_locale_tag(&self) -> String {
+        if let Some(raw) = self
+            .default_locale
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("system"))
+        {
+            if self.locales.contains_key(raw) {
+                return raw.to_string();
+            }
+            if let Some(base) = raw.split("-u-").next()
+                && self.locales.contains_key(base)
+            {
+                return base.to_string();
+            }
+        }
+        if self.locales.contains_key("en-US") {
+            return "en-US".to_string();
+        }
+        self.locales
+            .keys()
+            .next()
+            .cloned()
+            .unwrap_or_else(|| "en-US".to_string())
+    }
+
+    /// Returns every valid Fluent message ID across all bundled locales, sorted
+    /// and deduplicated.
+    pub fn all_message_keys(&self) -> Vec<String> {
+        use lumina_ui::i18n::MessageCatalog;
+
+        let mut keys = BTreeSet::new();
+        if let Some(cat) = self.build_fluent_catalog() {
+            for loc in cat.available_locales() {
+                keys.extend(cat.message_ids(&loc));
+            }
+        }
+        // Fallback line scan so partially edited files still contribute known keys.
+        for src in self.locales.values() {
+            for (k, _) in Self::parse_ftl_entries(src) {
+                keys.insert(k);
+            }
+        }
+        keys.into_iter().collect()
+    }
+
+    /// Parses top-level `key = value` single- and multi-line message entries from
+    /// an `.ftl` source string, preserving order.
+    pub fn parse_ftl_entries(src: &str) -> Vec<(String, String)> {
+        let mut entries = Vec::new();
+        let mut cur_key: Option<String> = None;
+        let mut cur_val = String::new();
+
+        for line in src.lines() {
+            let trimmed_start = line.trim_start();
+            let is_indented = line.len() != trimmed_start.len();
+            if !is_indented {
+                if let Some(k) = cur_key.take() {
+                    entries.push((k, cur_val.trim_end().to_string()));
+                    cur_val.clear();
+                }
+                if trimmed_start.is_empty()
+                    || trimmed_start.starts_with('#')
+                    || trimmed_start.starts_with('-')
+                {
+                    continue;
+                }
+                if let Some((lhs, rhs)) = line.split_once('=') {
+                    let key = lhs.trim();
+                    if Self::is_valid_ftl_identifier(key) {
+                        cur_key = Some(key.to_string());
+                        cur_val.push_str(rhs.trim_start());
+                    }
+                }
+            } else if cur_key.is_some() {
+                if !cur_val.is_empty() {
+                    cur_val.push('\n');
+                }
+                cur_val.push_str(line);
+            }
+        }
+        if let Some(k) = cur_key {
+            entries.push((k, cur_val.trim_end().to_string()));
+        }
+        entries
+    }
+
+    /// Returns `true` when `key` is a valid Fluent message identifier
+    /// (`[A-Za-z][A-Za-z0-9_-]*`).
+    pub fn is_valid_ftl_identifier(key: &str) -> bool {
+        let mut chars = key.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        first.is_ascii_alphabetic()
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    }
+
+    /// Converts arbitrary UI text or widget names into a clean kebab-case Fluent
+    /// message identifier (e.g. `"Save Changes"` -> `"save-changes"`).
+    pub fn sanitize_ftl_key(raw: &str) -> String {
+        let mut out = String::new();
+        let mut prev_dash = true;
+        for ch in raw.chars() {
+            if ch.is_ascii_alphanumeric() {
+                out.push(ch.to_ascii_lowercase());
+                prev_dash = false;
+            } else if !prev_dash && !out.is_empty() {
+                out.push('-');
+                prev_dash = true;
+            }
+            if out.len() >= 36 {
+                break;
+            }
+        }
+        let trimmed = out.trim_matches('-').to_string();
+        if trimmed.is_empty()
+            || !trimmed
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic())
+        {
+            format!("msg-{}", if trimmed.is_empty() { "text" } else { &trimmed })
+        } else {
+            trimmed
+        }
+    }
+
+    /// Formats a key/value pair as a valid single- or multi-line `.ftl` entry.
+    pub fn format_ftl_entry(key: &str, value: &str) -> String {
+        let clean = value.replace('\r', "");
+        if clean.contains('\n') {
+            let mut out = format!("{key} =\n");
+            for line in clean.lines() {
+                out.push_str("    ");
+                out.push_str(line);
+                out.push('\n');
+            }
+            out
+        } else {
+            format!("{key} = {clean}\n")
+        }
+    }
+
+    /// Extracts `text` into the primary locale's `.ftl` resource, reusing an
+    /// existing key if one already maps to `text`, or creating a unique
+    /// kebab-case key derived from `preferred_name` / `text`. Returns the key.
+    pub fn extract_or_reuse_key(&mut self, preferred_name: &str, text: &str) -> String {
+        let primary = self.primary_locale_tag();
+        let src = self.locales.entry(primary).or_default();
+        let existing = Self::parse_ftl_entries(src);
+        let trimmed = text.trim();
+        if !trimmed.is_empty()
+            && let Some((existing_key, _)) = existing.iter().find(|(_, v)| v.trim() == trimmed)
+        {
+            return existing_key.clone();
+        }
+        let seed = if !preferred_name.trim().is_empty() {
+            preferred_name
+        } else {
+            trimmed
+        };
+        let base = Self::sanitize_ftl_key(seed);
+        let used: HashSet<&str> = existing.iter().map(|(k, _)| k.as_str()).collect();
+        let mut candidate = base.clone();
+        let mut idx = 2usize;
+        while used.contains(candidate.as_str()) {
+            candidate = format!("{base}-{idx}");
+            idx += 1;
+        }
+        if !src.is_empty() && !src.ends_with('\n') {
+            src.push('\n');
+        }
+        let value = if trimmed.is_empty() {
+            candidate.as_str()
+        } else {
+            trimmed
+        };
+        src.push_str(&Self::format_ftl_entry(&candidate, value));
+        candidate
+    }
+
+    /// Appends any keys present in the primary locale that are missing from
+    /// `target_locale`, returning the number of keys added.
+    pub fn seed_missing_keys_from_primary(&mut self, target_locale: &str) -> usize {
+        let primary = self.primary_locale_tag();
+        if primary == target_locale {
+            return 0;
+        }
+        let Some(primary_src) = self.locales.get(&primary).cloned() else {
+            return 0;
+        };
+        let primary_entries = Self::parse_ftl_entries(&primary_src);
+        let target_src = self.locales.entry(target_locale.to_string()).or_default();
+        let existing_keys: HashSet<String> = Self::parse_ftl_entries(target_src)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        let mut added = 0usize;
+        for (key, val) in primary_entries {
+            if !existing_keys.contains(&key) {
+                if !target_src.is_empty() && !target_src.ends_with('\n') {
+                    target_src.push('\n');
+                }
+                target_src.push_str(&Self::format_ftl_entry(&key, &val));
+                added += 1;
+            }
+        }
+        added
+    }
+
+    /// Validates every locale tag and `.ftl` source in [`Self::locales`],
+    /// returning `(locale_tag, diagnostics)` for every entry with errors.
+    pub fn validate_locales(&self) -> Vec<(String, Vec<String>)> {
+        let mut errors = Vec::new();
+        for (tag, src) in &self.locales {
+            match lumina_ui::i18n::LocaleTag::parse(tag) {
+                Err(e) => errors.push((tag.clone(), vec![e.to_string()])),
+                Ok(loc) => {
+                    let mut cat = lumina_ui::i18n::FluentCatalog::new();
+                    if let Err(err) = cat.add_ftl(loc, src) {
+                        match err {
+                            lumina_ui::i18n::I18nError::FluentParse { diagnostics, .. } => {
+                                errors.push((tag.clone(), diagnostics));
+                            }
+                            other => errors.push((tag.clone(), vec![other.to_string()])),
+                        }
+                    }
+                }
+            }
+        }
+        errors
+    }
+
+    /// Runs [`lumina_ui::i18n::audit_catalog`] comparing every bundled locale
+    /// against [`Self::primary_locale_tag`].
+    pub fn audit_missing_translations(&self) -> Option<lumina_ui::i18n::CatalogAudit> {
+        let cat = self.build_fluent_catalog()?;
+        let primary = self.primary_locale_tag();
+        let ref_loc = lumina_ui::i18n::LocaleTag::parse(&primary).ok()?;
+        Some(lumina_ui::i18n::audit_catalog(&cat, &ref_loc))
+    }
+
+    /// Resolves a single Fluent message key against the primary (or specified)
+    /// locale for live Inspector previews.
+    pub fn preview_message(&self, key: &str, locale_tag: Option<&str>) -> Option<String> {
+        use lumina_ui::i18n::MessageCatalog;
+
+        let cat = self.build_fluent_catalog()?;
+        let tag = locale_tag
+            .map(str::to_string)
+            .unwrap_or_else(|| self.primary_locale_tag());
+        let loc = lumina_ui::i18n::LocaleTag::parse(&tag).ok()?;
+        cat.format_message(&loc, key, None)
     }
 }
 
