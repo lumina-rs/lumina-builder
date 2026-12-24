@@ -670,7 +670,7 @@ pub(super) fn build_screen_inspector(
     .build()
     .fill_width();
 
-    let fluent_toggle = widgets::checkbox(proj.i18n.fluent_enabled, "Fluent Localization (.ftl)")
+    let fluent_toggle = widgets::checkbox(proj.i18n.fluent_enabled, "Localization & Translations")
         .build()
         .key("inspector-fluent-enabled")
         .on_click(clone!([doc], move || {
@@ -705,7 +705,7 @@ pub(super) fn build_screen_inspector(
         };
         i18n_children.push(
             label(format!(
-                "Locales: {tags_summary}. Bind text properties with \"i18n:<key>\"."
+                "Languages: {tags_summary}. Click the globe next to any text field to localize it."
             ))
             .caption()
             .tertiary()
@@ -719,9 +719,9 @@ pub(super) fn build_screen_inspector(
                 .map(|a| a.locales.values().map(|l| l.missing_keys.len()).sum())
                 .unwrap_or(0);
             let btn_label = if missing_count > 0 {
-                format!("Edit Translations (.ftl)\u{2026} ({missing_count} missing)")
+                format!("Edit Translations\u{2026} ({missing_count} missing)")
             } else {
-                "Edit Translations (.ftl)\u{2026}".to_string()
+                "Edit Translations\u{2026}".to_string()
             };
             i18n_children.push(
                 widgets::button(btn_label)
@@ -733,6 +733,30 @@ pub(super) fn build_screen_inspector(
                         open_i18n(None);
                         EventResult::Consume
                     }),
+            );
+        }
+        let extractable = proj.count_extractable_strings();
+        if extractable > 0 {
+            let extract_label = format!(
+                "Extract {extractable} Untranslated {}",
+                if extractable == 1 {
+                    "String"
+                } else {
+                    "Strings"
+                }
+            );
+            i18n_children.push(
+                widgets::button(extract_label)
+                    .key("inspector-extract-all-i18n")
+                    .variant(widgets::ButtonVariant::Ghost)
+                    .build()
+                    .fill_width()
+                    .on_click_event(clone!([doc], move |_| {
+                        doc.update_project(|p| {
+                            let _ = p.extract_all_localizable_strings();
+                        });
+                        EventResult::Consume
+                    })),
             );
         }
     }

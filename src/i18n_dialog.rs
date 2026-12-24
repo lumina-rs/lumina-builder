@@ -13,9 +13,12 @@ use lumina::{
     AlignItems, Color, CursorStyle, EventResult, FontWeight, Overflow, Role, Signal, SpanStyle,
     Style, StyleOverride, StyledSpan, View, clone,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use lumina::{FileDialog, FileDialogConfig};
 use lumina_ui::Radius;
 use lumina_ui::i18n::LocaleTag;
 use lumina_ui::layout::{Divider, columns, divider, hstack, label, spacer, vstack};
+use lumina_ui::overlay::{Alignment as OverlayAlignment, Tooltip};
 use lumina_ui::theme::{Space, ThemeContext};
 use lumina_ui::widgets::{
     AlertVariant, ButtonVariant, CodeEditorState, ControlSize, ResolvedSyntaxPalette,
@@ -68,27 +71,47 @@ fn locale_display_name(tag: &str) -> Option<&'static str> {
     }
 }
 
-/// Reactive state for the Locales & Strings (`.ftl`) editor modal.
+/// Reactive state for the Localization & Translations (`.ftl`) editor modal.
 #[derive(Clone)]
 pub struct I18nDialogState {
     pub visible: Signal<bool>,
     pub selected_locale: Signal<String>,
+    pub show_source_ref: Signal<bool>,
     pub new_locale_input: TextFieldState,
     editors: Rc<RefCell<BTreeMap<String, CodeEditorState>>>,
     synced_text: Rc<RefCell<BTreeMap<String, String>>>,
+    source_ref_editor: CodeEditorState,
+    synced_source_ref: Rc<RefCell<String>>,
     locale_scroll: ScrollController,
 }
 
 impl I18nDialogState {
     pub fn new() -> Self {
+        let source_ref_editor = CodeEditorState::new("");
+        source_ref_editor.set_highlighter(fn_highlighter(highlight_ftl_line));
         Self {
             visible: Signal::new(false),
             selected_locale: Signal::new("en-US".to_string()),
+            show_source_ref: Signal::new(true),
             new_locale_input: TextFieldState::new(""),
             editors: Rc::new(RefCell::new(BTreeMap::new())),
             synced_text: Rc::new(RefCell::new(BTreeMap::new())),
+            source_ref_editor,
+            synced_source_ref: Rc::new(RefCell::new(String::new())),
             locale_scroll: ScrollController::new(0.0, 0.0).key_prefix("i18n-locale-list"),
         }
+    }
+
+    fn source_ref_for(&self, content: &str) -> CodeEditorState {
+        let mut synced = self.synced_source_ref.borrow_mut();
+        if *synced != content {
+            if self.source_ref_editor.snapshot().to_string() != content {
+                self.source_ref_editor.set_text(content);
+            }
+            synced.clear();
+            synced.push_str(content);
+        }
+        self.source_ref_editor.clone()
     }
 
     /// Opens the modal, selecting `locale` if provided (otherwise the project's
@@ -545,13 +568,13 @@ fn build_dialog_content(
         .style(
             Style::new()
                 .column()
-                .width(236.0)
-                .min_width(236.0)
+                .width(228.0)
+                .min_width(228.0)
                 .height_percent(100.0)
                 .min_height(0.0)
                 .flex_shrink(0.0)
                 .gap(Space::Sm)
-                .padding(Space::Px(14.0))
+                .padding(Space::Md)
                 .background(tc.background),
         )
         .children(sidebar_items);
@@ -566,6 +589,9 @@ fn build_dialog_content(
             .and_then(|a| a.locales.get(&active_tag))
             .map_or(0, |l| l.missing_keys.len());
         let key_count = ProjectI18n::parse_ftl_entries(current_src).len();
+        let can_show_source_ref =
+            active_tag != primary_tag && proj.i18n.locales.contains_key(&primary_tag);
+        let source_ref_visible = can_show_source_ref && state.show_source_ref.get();
 
         let mut editor_header_items: Vec<View> = vec![
             label(format!("locales/{active_tag}.ftl"))
@@ -592,26 +618,63 @@ fn build_dialog_content(
             spacer().into(),
         ];
 
+        if can_show_source_ref {
+            let source_btn_base = button("Source")
+                .key("i18n-toggle-source-ref")
+                .variant(if source_ref_visible {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .build()
+                .on_click_event(clone!([state.show_source_ref => show], move |_| {
+                    show.set(!show.get_untracked());
+                    EventResult::Consume
+                }));
+            let source_btn = if source_ref_visible {
+                source_btn_base.with_style(move |s| s.border(1.0, tc.primary.with_alpha(0.55)))
+            } else {
+                source_btn_base
+            };
+            editor_header_items.push(
+                Tooltip::new(if source_ref_visible {
+                    format!("Hide read-only {primary_tag} source reference")
+                } else {
+                    format!("Show read-only {primary_tag} source reference side by side")
+                })
+                .placement(OverlayAlignment::Bottom)
+                .trigger(source_btn)
+                .build(),
+            );
+        }
+
         if missing_for_active > 0 {
             let tag_seed = active_tag.clone();
             editor_header_items.push(
-                button(format!("Seed {missing_for_active} Missing"))
-                    .key("i18n-seed-missing-btn")
-                    .variant(ButtonVariant::Secondary)
-                    .build()
-                    .on_click_event(clone!([project, undo, toasts], move |_| {
-                        let mut added = 0usize;
-                        mutate_project(&project, &undo, |p| {
-                            added = p.i18n.seed_missing_keys_from_primary(&tag_seed);
-                        });
-                        if added > 0 {
-                            toasts.success(format!(
-                                "Seeded {added} missing {} into {tag_seed}.ftl",
-                                if added == 1 { "key" } else { "keys" }
-                            ));
-                        }
-                        EventResult::Consume
-                    })),
+                Tooltip::new(format!(
+                    "Copy missing keys from {primary_tag} into {active_tag}"
+                ))
+                .placement(OverlayAlignment::Bottom)
+                .trigger(
+                    button(format!("Seed {missing_for_active} Missing"))
+                        .key("i18n-seed-missing-btn")
+                        .variant(ButtonVariant::Secondary)
+                        .build()
+                        .on_click_event(clone!([project, undo, toasts], move |_| {
+                            let mut added = 0usize;
+                            mutate_project(&project, &undo, |p| {
+                                added = p.i18n.seed_missing_keys_from_primary(&tag_seed);
+                            });
+                            if added > 0 {
+                                toasts.success(format!(
+                                    "Seeded {added} missing {} into {tag_seed}.ftl",
+                                    if added == 1 { "key" } else { "keys" }
+                                ));
+                            }
+                            EventResult::Consume
+                        })),
+                )
+                .build(),
             );
         }
 
@@ -664,9 +727,9 @@ fn build_dialog_content(
 
         let ed_state = state.editor_for(&active_tag, current_src);
         let tag_for_change = active_tag.clone();
-        let editor_view = code_editor(&ed_state)
+        let active_editor = code_editor(&ed_state)
             .key(format!("i18n-ftl-editor-{active_tag}"))
-            .label(format!("Fluent strings for {active_tag}"))
+            .label(format!("Translations for {active_tag}"))
             .line_numbers(true)
             .on_edit(clone!(
                 [state, project, undo, ed_state => ed],
@@ -680,6 +743,82 @@ fn build_dialog_content(
                 }
             ))
             .build();
+
+        let editor_area =
+            if source_ref_visible && let Some(primary_src) = proj.i18n.locales.get(&primary_tag) {
+                let source_ed = state.source_ref_for(primary_src);
+                let source_col = View::new()
+                    .style(
+                        Style::new()
+                            .column()
+                            .flex_grow(0.85)
+                            .flex_basis(0.0)
+                            .min_width(0.0)
+                            .min_height(0.0)
+                            .height_percent(100.0)
+                            .gap(Space::Xs),
+                    )
+                    .children(vec![
+                        hstack(vec![
+                            label(format!("Source ({primary_tag})"))
+                                .caption()
+                                .secondary()
+                                .weight(FontWeight::Medium)
+                                .build(),
+                            spacer().into(),
+                            label("Read-only").caption().tertiary().build(),
+                        ])
+                        .align(AlignItems::Center)
+                        .build()
+                        .fill_width(),
+                        code_editor(&source_ed)
+                            .key("i18n-ftl-source-ref")
+                            .label(format!("Read-only source reference ({primary_tag})"))
+                            .read_only(true)
+                            .line_numbers(true)
+                            .highlight_active_line(false)
+                            .build(),
+                    ]);
+
+                let translation_col = View::new()
+                    .style(
+                        Style::new()
+                            .column()
+                            .flex_grow(1.15)
+                            .flex_basis(0.0)
+                            .min_width(0.0)
+                            .min_height(0.0)
+                            .height_percent(100.0)
+                            .gap(Space::Xs),
+                    )
+                    .children(vec![
+                        hstack(vec![
+                            label(format!("Translation ({active_tag})"))
+                                .caption()
+                                .secondary()
+                                .weight(FontWeight::Medium)
+                                .build(),
+                        ])
+                        .align(AlignItems::Center)
+                        .build()
+                        .fill_width(),
+                        active_editor,
+                    ]);
+
+                hstack(vec![source_col, translation_col])
+                    .align(AlignItems::Stretch)
+                    .gap(Space::Md)
+                    .build()
+                    .with_style(|s| {
+                        s.width_percent(100.0)
+                            .flex_grow(1.0)
+                            .flex_basis(0.0)
+                            .min_width(0.0)
+                            .min_height(0.0)
+                    })
+            } else {
+                active_editor
+            };
 
         let mut right_children = vec![editor_header];
         if let Some(diags) = parse_errors.get(&active_tag) {
@@ -720,7 +859,7 @@ fn build_dialog_content(
                 .build(),
             );
         }
-        right_children.push(editor_view);
+        right_children.push(editor_area);
         right_children.push(
             label(
                 "Fluent syntax:  key = value  \u{00B7}  { $var }  \u{00B7}  CURRENCY($amount, currency: \"USD\")",
@@ -738,12 +877,7 @@ fn build_dialog_content(
                     .height_percent(100.0)
                     .min_width(0.0)
                     .min_height(0.0)
-                    .padding_edges(
-                        Space::Px(14.0),
-                        Space::Px(18.0),
-                        Space::Px(12.0),
-                        Space::Px(18.0),
-                    )
+                    .padding(Space::Lg)
                     .gap(Space::Sm),
             )
             .children(right_children)
@@ -759,7 +893,7 @@ fn build_dialog_content(
             )
             .children(vec![
                 label("No locale bundles yet").subheading().build(),
-                label("Add a locale on the left (e.g. en-US) to start authoring Project Fluent (.ftl) strings.")
+                label("Add a locale on the left (e.g. en-US) to start authoring translations.")
                     .body()
                     .secondary()
                     .wrap()
@@ -781,20 +915,155 @@ fn build_dialog_content(
             .overflow(Overflow::Hidden)
     });
 
-    let footer_leading = label(
-        "Bind widget text properties with \"i18n:<key>\" or the i18n Extract button in the Inspector.",
-    )
-    .caption()
-    .tertiary()
-    .build();
+    // ── Footer leading: bulk extract + .ftl folder import/export ────────
+    let mut footer_actions: Vec<View> = Vec::new();
+    let extractable = proj.count_extractable_strings();
+    if extractable > 0 {
+        let primary_for_toast = primary_tag.clone();
+        footer_actions.push(
+            Tooltip::new(format!(
+                "Extract all unbound widget text across this project into {primary_tag}.ftl and bind them"
+            ))
+            .placement(OverlayAlignment::Top)
+            .trigger(
+                button(format!(
+                    "Extract {extractable} {}",
+                    if extractable == 1 {
+                        "String"
+                    } else {
+                        "Strings"
+                    }
+                ))
+                .key("i18n-modal-extract-all")
+                .variant(ButtonVariant::Secondary)
+                .build()
+                .on_click_event(clone!([project, undo, toasts], move |_| {
+                    let mut count = 0usize;
+                    mutate_project(&project, &undo, |p| {
+                        count = p.extract_all_localizable_strings();
+                    });
+                    if count > 0 {
+                        toasts.success(format!(
+                            "Extracted {count} {} into {primary_for_toast}.ftl",
+                            if count == 1 { "string" } else { "strings" }
+                        ));
+                    }
+                    EventResult::Consume
+                })),
+            )
+            .build(),
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        footer_actions.push(
+            Tooltip::new(
+                "Import *.ftl translation files from a folder (ideal for AI-agent or translator workflows)",
+            )
+            .placement(OverlayAlignment::Top)
+            .trigger(
+                button("Import .ftl\u{2026}")
+                    .key("i18n-import-folder")
+                    .variant(ButtonVariant::Ghost)
+                    .build()
+                    .on_click_event(clone!([project, undo, toasts], move |_| {
+                        let cfg = FileDialogConfig::new().title("Import Translations Folder (.ftl)");
+                        if let Some(dir) = FileDialog::open_directory(cfg) {
+                            let mut outcome: Result<(usize, Vec<String>), String> =
+                                Ok((0, Vec::new()));
+                            mutate_project(&project, &undo, |p| {
+                                outcome = p.i18n.import_locales_from_dir(&dir);
+                            });
+                            match outcome {
+                                Ok((0, skipped)) if skipped.is_empty() => {
+                                    toasts.warning("No .ftl files found in the selected folder.");
+                                }
+                                Ok((0, skipped)) => {
+                                    toasts.warning(format!(
+                                        "Skipped {} file(s) with non-BCP-47 names: {}",
+                                        skipped.len(),
+                                        skipped.join(", ")
+                                    ));
+                                }
+                                Ok((n, skipped)) if skipped.is_empty() => {
+                                    toasts.success(format!(
+                                        "Imported {n} translation {}",
+                                        if n == 1 { "file" } else { "files" }
+                                    ));
+                                }
+                                Ok((n, skipped)) => {
+                                    toasts.info(format!(
+                                        "Imported {n} file(s); skipped {}",
+                                        skipped.join(", ")
+                                    ));
+                                }
+                                Err(err) => {
+                                    toasts.error(err);
+                                }
+                            }
+                        }
+                        EventResult::Consume
+                    })),
+            )
+            .build(),
+        );
+
+        if !proj.i18n.locales.is_empty() {
+            footer_actions.push(
+                Tooltip::new(
+                    "Export all locale .ftl files to a folder for external or agent translation",
+                )
+                .placement(OverlayAlignment::Top)
+                .trigger(
+                    button("Export .ftl\u{2026}")
+                        .key("i18n-export-folder")
+                        .variant(ButtonVariant::Ghost)
+                        .build()
+                        .on_click_event(clone!([project, toasts], move |_| {
+                            let cfg =
+                                FileDialogConfig::new().title("Export Translations Folder (.ftl)");
+                            if let Some(dir) = FileDialog::open_directory(cfg) {
+                                match project.get_untracked().i18n.export_locales_to_dir(&dir) {
+                                    Ok(n) => {
+                                        toasts.success(format!(
+                                            "Exported {n} .ftl {} to {}",
+                                            if n == 1 { "file" } else { "files" },
+                                            dir.display()
+                                        ));
+                                    }
+                                    Err(err) => {
+                                        toasts.error(err);
+                                    }
+                                }
+                            }
+                            EventResult::Consume
+                        })),
+                )
+                .build(),
+            );
+        }
+    }
+
+    let footer_leading = if footer_actions.is_empty() {
+        label("Click the globe icon beside any text field in the Inspector to localize it.")
+            .caption()
+            .tertiary()
+            .build()
+    } else {
+        hstack(footer_actions)
+            .align(AlignItems::Center)
+            .gap(Space::Xs)
+            .build()
+    };
 
     let density = theme.density().scale;
-    let dlg_w = 860.0_f32.min(920.0 / density);
+    let dlg_w = 920.0_f32.min(960.0 / density);
     let dlg_h = 600.0_f32.min(680.0 / density);
 
-    dialog_shell("Localization & Fluent Strings (.ftl)", body)
+    dialog_shell("Localization & Translations", body)
         .subtitle(
-            "Author multi-locale .ftl bundles, audit missing keys, and preview live on the canvas.",
+            "Manage multi-language .ftl bundles, audit missing keys, and preview live on the canvas.",
         )
         .header_trailing(header_trailing)
         .footer_leading(footer_leading)
@@ -914,6 +1183,8 @@ mod tests {
 
     #[test]
     fn i18n_dialog_renders_with_locales_audit_and_extract_roundtrip() {
+        use crate::description::{ButtonVariant as DescButtonVariant, Widget, WidgetNode};
+
         let mut proj = Project::new("I18nModalTest");
         proj.i18n.fluent_enabled = true;
         proj.i18n
@@ -922,6 +1193,14 @@ mod tests {
         proj.i18n
             .locales
             .insert("ar-SA".into(), "app-title = عرض\n".into());
+        proj.screens[0].root.children.push(
+            WidgetNode::new(Widget::Button {
+                text: "Continue".into(),
+                variant: DescButtonVariant::Primary,
+                icon: None,
+            })
+            .with_name("Continue Button"),
+        );
 
         let extracted = proj.i18n.extract_or_reuse_key("Submit Button", "Submit");
         assert_eq!(extracted, "submit-button");
@@ -937,13 +1216,53 @@ mod tests {
         let dlg = I18nDialogState::new();
         dlg.open_for(&proj, Some("ar-SA"));
 
+        // Stressed layout: non-primary RTL locale + missing-keys warning banner
+        // + read-only source reference pane + bulk extract footer button active.
         let view = build_dialog_content(&dlg, &proj_sig, &undo, &toasts);
         let mut tree = ViewTree::new(view).expect("i18n dialog tree");
-        tree.compute_layout(1000.0, 720.0).expect("layout");
+        tree.compute_layout(1024.0, 720.0).expect("layout");
+
+        let (_, header) = tree.view_by_key("dialog-shell-header").expect("header");
+        let (_, top_sep) = tree.view_by_key("dialog-shell-top-sep").expect("top sep");
+        let (_, body) = tree.view_by_key("dialog-shell-body").expect("body");
+        let (_, bottom_sep) = tree
+            .view_by_key("dialog-shell-bottom-sep")
+            .expect("bottom sep");
+        let (_, footer) = tree.view_by_key("dialog-shell-footer").expect("footer");
+        let (_, src_ref) = tree
+            .view_by_key("i18n-ftl-source-ref")
+            .expect("read-only source reference editor");
+        let (_, active_ed) = tree
+            .view_by_key("i18n-ftl-editor-ar-SA")
+            .expect("active translation editor");
+
+        assert!(top_sep.height >= 1.0, "top separator collapsed");
+        assert!(bottom_sep.height >= 1.0, "bottom separator collapsed");
+        assert!(header.y + header.height <= top_sep.y + 0.5);
+        assert!(top_sep.y + top_sep.height <= body.y + 0.5);
+        assert!(body.y + body.height <= bottom_sep.y + 0.5);
+        assert!(bottom_sep.y + bottom_sep.height <= footer.y + 0.5);
+        assert!(
+            src_ref.width >= 200.0 && src_ref.height >= 240.0,
+            "source reference editor must retain usable size, got {src_ref:?}"
+        );
+        assert!(
+            active_ed.width >= 240.0 && active_ed.height >= 240.0,
+            "active translation editor must retain usable size, got {active_ed:?}"
+        );
+        assert!(
+            src_ref.x + src_ref.width <= active_ed.x + 0.5,
+            "source reference and active editor must not overlap horizontally"
+        );
+        assert!(
+            (src_ref.y - active_ed.y).abs() <= 1.0,
+            "source reference and active editor tops must align"
+        );
 
         let mut saw_ar_file = false;
         let mut saw_rtl = false;
         let mut saw_seed_btn = false;
+        let mut saw_extract_btn = false;
         tree.for_each_view(|v| {
             if let Some(tc) = v.text_content() {
                 if tc.text == "locales/ar-SA.ftl" {
@@ -954,6 +1273,9 @@ mod tests {
                 }
                 if tc.text.contains("Seed 2 Missing") {
                     saw_seed_btn = true;
+                }
+                if tc.text.contains("Extract ") {
+                    saw_extract_btn = true;
                 }
             }
         });
@@ -966,5 +1288,75 @@ mod tests {
             saw_seed_btn,
             "ar-SA should offer one-click Seed 2 Missing button"
         );
+        assert!(
+            saw_extract_btn,
+            "footer should offer bulk Extract button when unbound strings exist"
+        );
+    }
+
+    #[test]
+    fn bulk_extract_and_ftl_dir_roundtrip() {
+        use crate::description::{ButtonVariant as DescButtonVariant, Widget, WidgetNode};
+
+        let mut proj = Project::new("BulkExtractTest");
+        proj.screens[0].root.children.push(
+            WidgetNode::new(Widget::Label {
+                text: "Welcome Home".into(),
+            })
+            .with_name("Hero Title"),
+        );
+        proj.screens[0].root.children.push(
+            WidgetNode::new(Widget::Button {
+                text: "Get Started".into(),
+                variant: DescButtonVariant::Primary,
+                icon: None,
+            })
+            .with_name("CTA"),
+        );
+
+        assert!(proj.count_extractable_strings() >= 2);
+        let extracted = proj.extract_all_localizable_strings();
+        assert!(extracted >= 2);
+        assert_eq!(proj.count_extractable_strings(), 0);
+        // Second call is completely idempotent.
+        assert_eq!(proj.extract_all_localizable_strings(), 0);
+        assert!(proj.i18n.fluent_enabled);
+        let en = proj.i18n.locales.get("en-US").expect("en-US bundle");
+        assert!(en.contains("hero-title = Welcome Home"));
+        assert!(en.contains("cta = Get Started"));
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let tmp = std::env::temp_dir().join(format!(
+                "lumina-builder-ftl-roundtrip-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&tmp);
+            let written = proj.i18n.export_locales_to_dir(&tmp).expect("export");
+            assert_eq!(written, 1);
+
+            // Simulate an AI agent or translator adding de-DE.ftl plus a non-locale file.
+            std::fs::write(
+                tmp.join("de-DE.ftl"),
+                "hero-title = Willkommen\ncta = Loslegen\n",
+            )
+            .expect("write de-DE.ftl");
+            std::fs::write(tmp.join("not a locale!.ftl"), "ignored = 1\n")
+                .expect("write invalid ftl");
+
+            let mut target = ProjectI18n::default();
+            let (imported, skipped) = target.import_locales_from_dir(&tmp).expect("import");
+            let _ = std::fs::remove_dir_all(&tmp);
+
+            assert_eq!(imported, 2);
+            assert_eq!(skipped, vec!["not a locale!.ftl".to_string()]);
+            assert!(target.fluent_enabled);
+            assert!(
+                target
+                    .locales
+                    .get("de-DE")
+                    .is_some_and(|s| s.contains("Willkommen"))
+            );
+        }
     }
 }

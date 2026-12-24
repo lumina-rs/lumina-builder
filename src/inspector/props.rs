@@ -117,14 +117,14 @@ fn bindable_prop(
         let tip = if is_prop_bind {
             "Bound to component prop \u{2014} click to unbind and edit a static value"
         } else if is_i18n_bind {
-            "Bound to Fluent message key \u{2014} click to unbind and edit a static value"
+            "Localized translation key \u{2014} click to unbind and edit static text"
         } else {
             "Bound to repeater item data \u{2014} click to unbind and edit a static value"
         };
         let badge_text = if is_prop_bind {
             "\u{25C7} Prop"
         } else if is_i18n_bind {
-            "i18n"
+            "Localized"
         } else {
             "\u{1F517} Bound"
         };
@@ -160,12 +160,17 @@ fn bindable_prop(
         if is_i18n_bind && let Some(open_i18n) = bctx.on_open_i18n_editor {
             let open_cb = open_i18n.clone();
             header_items.push(
-                button(".ftl")
-                    .variant(UiButtonVariant::Ghost)
-                    .theme(ctx.theme)
+                Tooltip::new("Open Translations editor")
+                    .trigger(
+                        button("Edit")
+                            .variant(UiButtonVariant::Ghost)
+                            .theme(ctx.theme)
+                            .build()
+                            .no_shrink()
+                            .on_click(move || open_cb(None)),
+                    )
                     .build()
-                    .no_shrink()
-                    .on_click(move || open_cb(None)),
+                    .no_shrink(),
             );
         }
         header_items.push(unbind_btn);
@@ -390,11 +395,13 @@ fn bindable_prop(
         let prop_key_owned = key.clone();
         let screen_idx = doc.active_screen.get_untracked();
         let active_comp = doc.active_component.get_untracked();
-        let i18n_btn = button("i18n")
+        let i18n_btn = button("")
             .key(format!("inspector-extract-i18n-{prop_key}"))
+            .icon(crate::icons::GLOBE_ICON)
             .variant(UiButtonVariant::Secondary)
             .theme(ctx.theme)
             .build()
+            .label(format!("Localize {label_text}"))
             .no_shrink()
             .on_click(move || {
                 let nid = nid.clone();
@@ -439,10 +446,12 @@ fn bindable_prop(
                 });
             });
         trailing.push(
-            Tooltip::new(format!("Extract {label_text} to .ftl and bind i18n:<key>"))
-                .trigger(i18n_btn)
-                .build()
-                .no_shrink(),
+            Tooltip::new(format!(
+                "Localize {label_text} \u{2014} extract to a translation key for internationalization"
+            ))
+            .trigger(i18n_btn)
+            .build()
+            .no_shrink(),
         );
     }
 

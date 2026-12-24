@@ -843,6 +843,71 @@ impl ProjectI18n {
         let loc = lumina_ui::i18n::LocaleTag::parse(&tag).ok()?;
         cat.format_message(&loc, key, None)
     }
+
+    /// Writes every locale bundle in [`Self::locales`] to `dir/<tag>.ftl`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn export_locales_to_dir(&self, dir: &std::path::Path) -> Result<usize, String> {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+        let mut written = 0usize;
+        for (tag, src) in &self.locales {
+            if lumina_ui::i18n::LocaleTag::parse(tag).is_err() {
+                continue;
+            }
+            let path = dir.join(format!("{tag}.ftl"));
+            std::fs::write(&path, src)
+                .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+            written += 1;
+        }
+        Ok(written)
+    }
+
+    /// Imports every valid `<bcp47>.ftl` file found in `dir`, updating or
+    /// adding entries in [`Self::locales`]. Returns `(imported_count, skipped)`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn import_locales_from_dir(
+        &mut self,
+        dir: &std::path::Path,
+    ) -> Result<(usize, Vec<String>), String> {
+        let entries =
+            std::fs::read_dir(dir).map_err(|e| format!("Could not read {}: {e}", dir.display()))?;
+        let mut paths: Vec<std::path::PathBuf> = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("Directory entry error: {e}"))?;
+            let path = entry.path();
+            if path.is_file()
+                && path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("ftl"))
+            {
+                paths.push(path);
+            }
+        }
+        paths.sort();
+
+        let mut imported = 0usize;
+        let mut skipped = Vec::new();
+        for path in paths {
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if lumina_ui::i18n::LocaleTag::parse(stem).is_err() {
+                if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                    skipped.push(name.to_string());
+                }
+                continue;
+            }
+            let content = std::fs::read_to_string(&path)
+                .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+            self.locales.insert(stem.to_string(), content);
+            imported += 1;
+        }
+        if imported > 0 {
+            self.fluent_enabled = true;
+        }
+        Ok((imported, skipped))
+    }
 }
 
 /// Persisted Build & Distribute configuration stored on a `.lumina` project file.
@@ -1627,6 +1692,68 @@ impl Project {
         self.components
             .iter_mut()
             .find_map(|c| c.root.find_node_mut(id))
+    }
+
+    /// Counts all unbound, non-empty localizable string properties across every
+    /// screen and reusable component definition.
+    pub fn count_extractable_strings(&self) -> usize {
+        fn count_in(node: &WidgetNode) -> usize {
+            let own = localizable_widget_fields(&node.widget)
+                .into_iter()
+                .filter(|(prop, val)| !val.trim().is_empty() && !node.bindings.contains_key(*prop))
+                .count();
+            own + node.children.iter().map(count_in).sum::<usize>()
+        }
+
+        let screen_total: usize = self.screens.iter().map(|s| count_in(&s.root)).sum();
+        let comp_total: usize = self.components.iter().map(|c| count_in(&c.root)).sum();
+        screen_total + comp_total
+    }
+
+    /// Extracts every unbound, non-empty localizable string across all screens
+    /// and reusable components into the primary locale's `.ftl` bundle and binds
+    /// each widget property to `i18n:<key>`. Returns the number of properties bound.
+    pub fn extract_all_localizable_strings(&mut self) -> usize {
+        fn extract_in(node: &mut WidgetNode, i18n: &mut ProjectI18n) -> usize {
+            let mut bound = 0usize;
+            let preferred = node
+                .name
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+                .unwrap_or_default();
+            let fields: Vec<(&'static str, String)> = localizable_widget_fields(&node.widget)
+                .into_iter()
+                .filter(|(prop, val)| !val.trim().is_empty() && !node.bindings.contains_key(*prop))
+                .map(|(prop, val)| (prop, val.to_string()))
+                .collect();
+            for (prop, val) in fields {
+                let key = i18n.extract_or_reuse_key(&preferred, &val);
+                node.bindings
+                    .insert(prop.to_string(), super::format_i18n_binding(&key));
+                bound += 1;
+            }
+            for child in &mut node.children {
+                bound += extract_in(child, i18n);
+            }
+            bound
+        }
+
+        if self.count_extractable_strings() == 0 {
+            return 0;
+        }
+        self.i18n.fluent_enabled = true;
+        let primary = self.i18n.primary_locale_tag();
+        self.i18n.locales.entry(primary).or_default();
+
+        let mut total = 0usize;
+        for screen in &mut self.screens {
+            total += extract_in(&mut screen.root, &mut self.i18n);
+        }
+        for comp in &mut self.components {
+            total += extract_in(&mut comp.root, &mut self.i18n);
+        }
+        total
     }
 
     /// Renames a screen and updates all `NavigateTo`, `PresentOverlay`, and
@@ -2476,6 +2603,29 @@ fn collect_broken_refs(
     }
     for variant in node.states.values() {
         collect_broken_refs(source_screen, variant, valid_screens, broken);
+    }
+}
+
+/// Returns the localizable `(prop_key, value)` string fields for a widget.
+fn localizable_widget_fields(widget: &Widget) -> Vec<(&'static str, &str)> {
+    match widget {
+        Widget::Label { text } | Widget::RichLabel { text } => vec![("text", text.as_str())],
+        Widget::Button { text, .. } => vec![("text", text.as_str())],
+        Widget::Checkbox { label, .. } | Widget::Toggle { label, .. } => {
+            vec![("label", label.as_str())]
+        }
+        Widget::TextInput { placeholder, .. }
+        | Widget::TextArea { placeholder, .. }
+        | Widget::Select { placeholder, .. }
+        | Widget::Combobox { placeholder, .. }
+        | Widget::DatePicker { placeholder, .. } => vec![("placeholder", placeholder.as_str())],
+        Widget::ProgressBar { label, .. } | Widget::Spinner { label, .. } => label
+            .as_deref()
+            .map(|l| vec![("label", l)])
+            .unwrap_or_default(),
+        Widget::Badge { text, .. } | Widget::Chip { text, .. } => vec![("text", text.as_str())],
+        Widget::IconButton { label, .. } => vec![("label", label.as_str())],
+        _ => Vec::new(),
     }
 }
 

@@ -49,6 +49,7 @@ const OVERLAY_FULLSCREEN_SVG: &[u8] = include_bytes!("overlay_fullscreen.svg");
 const ROTATE_ORIENTATION_SVG: &[u8] = include_bytes!("rotate_orientation.svg");
 const FOCUS_ORDER_SVG: &[u8] = include_bytes!("focus_order.svg");
 const COLOR_VISION_SVG: &[u8] = include_bytes!("color_vision.svg");
+const GLOBE_SVG: &[u8] = include_bytes!("globe.svg");
 
 /// Speech-bubble badge icon shown on selected canvas widgets that have a tooltip (§1.20).
 pub const TOOLTIP_BADGE_ICON: IconSource = IconSource::Svg(TOOLTIP_BADGE_SVG);
@@ -73,6 +74,9 @@ pub const FOCUS_ORDER_ICON: IconSource = IconSource::Svg(FOCUS_ORDER_SVG);
 
 /// Eye icon for the canvas accessibility & color-vision simulation popover.
 pub const COLOR_VISION_ICON: IconSource = IconSource::Svg(COLOR_VISION_SVG);
+
+/// Globe icon for internationalization / localization extract actions.
+pub const GLOBE_ICON: IconSource = IconSource::Svg(GLOBE_SVG);
 
 /// Presentation style icon for overlay screens in the screen list and Flow view (§1.14).
 pub fn overlay_presentation_icon(
