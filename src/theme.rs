@@ -18,8 +18,8 @@ use lumina::Color;
 use std::time::Duration;
 
 use lumina_ui::theme::{
-    BadgeTheme, BreadcrumbTheme, ButtonTheme, CheckboxTheme, ControlPlacement, ControlShape,
-    DialogTheme, DragTheme, FocusIndicatorStyle, FocusRingTheme, IconButtonMetrics,
+    BadgeTheme, BreadcrumbTheme, ButtonTheme, CheckboxTheme, CodeEditorTheme, ControlPlacement,
+    ControlShape, DialogTheme, DragTheme, FocusIndicatorStyle, FocusRingTheme, IconButtonMetrics,
     InteractionStates, LabelTheme, ListTheme, MenuBarTheme, MenuTheme, PanelTheme, ProgressTheme,
     RadioTheme, RadiusScale, ScrollViewTheme, SelectTheme, ShadowLevel, ShadowPreset,
     ShortcutTheme, SliderTheme, SpacingScale, SplitViewTheme, StatusBarTheme, TableTheme,
@@ -1690,6 +1690,23 @@ impl Theme for StudioTheme {
     }
     fn dialog(&self) -> DialogTheme {
         self.dialog.clone()
+    }
+    fn code_editor(&self) -> CodeEditorTheme {
+        let mut cfg = CodeEditorTheme::default();
+        cfg.background = Some(self.colors.background);
+        cfg.gutter_background = Some(self.colors.background);
+        cfg.gutter_border = Some(self.colors.border.with_alpha(0.55));
+        cfg.border_color = Some(self.colors.border);
+        cfg.focus_border_color = Some(
+            self.text_input
+                .focus_border_color
+                .unwrap_or(self.colors.primary),
+        );
+        cfg.corner_radius = Some(self.radii.md);
+        cfg.content_padding_h = 12.0;
+        cfg.content_padding_v = 10.0;
+        cfg.gutter_padding_h = 10.0;
+        cfg
     }
     fn widget_icons(&self) -> Option<lumina_ui::icons::WidgetIcons> {
         self.widget_icons

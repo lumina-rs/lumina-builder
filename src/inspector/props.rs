@@ -392,7 +392,7 @@ fn bindable_prop(
         let active_comp = doc.active_component.get_untracked();
         let i18n_btn = button("i18n")
             .key(format!("inspector-extract-i18n-{prop_key}"))
-            .variant(UiButtonVariant::Ghost)
+            .variant(UiButtonVariant::Secondary)
             .theme(ctx.theme)
             .build()
             .no_shrink()
@@ -469,7 +469,7 @@ fn bindable_prop(
     let mut row = vec![static_editor().flex_fill()];
     row.extend(trailing);
     hstack(row)
-        .align(LuminaAlignItems::Start)
+        .align(LuminaAlignItems::End)
         .gap(Space::Xs)
         .build()
         .fill_width()

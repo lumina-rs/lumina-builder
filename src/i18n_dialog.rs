@@ -10,12 +10,12 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, CursorStyle, EventResult, FontWeight, Overflow, Role, Signal, SpanStyle, Style,
-    StyledSpan, View, clone,
+    AlignItems, Color, CursorStyle, EventResult, FontWeight, Overflow, Role, Signal, SpanStyle,
+    Style, StyleOverride, StyledSpan, View, clone,
 };
 use lumina_ui::Radius;
 use lumina_ui::i18n::LocaleTag;
-use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
+use lumina_ui::layout::{Divider, columns, divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, ThemeContext};
 use lumina_ui::widgets::{
     AlertVariant, ButtonVariant, CodeEditorState, ControlSize, ResolvedSyntaxPalette,
@@ -23,7 +23,7 @@ use lumina_ui::widgets::{
     fn_highlighter, icon_button, scroll_view, text_input, with_control_size,
 };
 
-use crate::description::Project;
+use crate::description::{Project, ProjectI18n};
 use crate::undo::UndoStack;
 
 const PRESET_LOCALES: &[(&str, &str)] = &[
@@ -34,6 +34,39 @@ const PRESET_LOCALES: &[(&str, &str)] = &[
     ("ar-SA", "Arabic"),
     ("he-IL", "Hebrew"),
 ];
+
+fn locale_display_name(tag: &str) -> Option<&'static str> {
+    if let Some(&(_, name)) = PRESET_LOCALES
+        .iter()
+        .find(|&&(code, _)| code.eq_ignore_ascii_case(tag))
+    {
+        return Some(name);
+    }
+    let lang = tag.split(['-', '_']).next().unwrap_or("");
+    match lang.to_ascii_lowercase().as_str() {
+        "en" => Some("English"),
+        "de" => Some("German"),
+        "fr" => Some("French"),
+        "es" => Some("Spanish"),
+        "it" => Some("Italian"),
+        "pt" => Some("Portuguese"),
+        "ja" => Some("Japanese"),
+        "ko" => Some("Korean"),
+        "zh" => Some("Chinese"),
+        "ar" => Some("Arabic"),
+        "he" => Some("Hebrew"),
+        "fa" => Some("Persian"),
+        "hi" => Some("Hindi"),
+        "th" => Some("Thai"),
+        "nl" => Some("Dutch"),
+        "sv" => Some("Swedish"),
+        "pl" => Some("Polish"),
+        "tr" => Some("Turkish"),
+        "ru" => Some("Russian"),
+        "uk" => Some("Ukrainian"),
+        _ => None,
+    }
+}
 
 /// Reactive state for the Locales & Strings (`.ftl`) editor modal.
 #[derive(Clone)]
@@ -218,8 +251,19 @@ fn build_dialog_content(
     .build();
 
     // ── Left sidebar: locale list + add controls ────────────────────────
-    let mut locale_rows: Vec<View> = Vec::new();
-    for tag in proj.i18n.locales.keys() {
+    let focus = theme.focus_ring();
+    let (sel_bg, sel_fg, sel_bar) = crate::theme::selected_row_colors(&*theme);
+
+    // Pin the primary (source) locale at the top, followed by remaining locales alphabetically.
+    let mut ordered_tags: Vec<&String> = proj.i18n.locales.keys().collect();
+    ordered_tags.sort_by(|a, b| {
+        let a_primary = **a == primary_tag;
+        let b_primary = **b == primary_tag;
+        b_primary.cmp(&a_primary).then_with(|| a.cmp(b))
+    });
+
+    let mut locale_rows: Vec<View> = Vec::with_capacity(ordered_tags.len());
+    for tag in ordered_tags {
         let is_active = *tag == active_tag;
         let is_primary = *tag == primary_tag;
         let has_err = parse_errors.contains_key(tag);
@@ -231,7 +275,7 @@ fn build_dialog_content(
         let mut row_items: Vec<View> = vec![
             label(tag)
                 .body()
-                .color(if is_active { tc.primary } else { tc.text })
+                .color(if is_active { sel_fg } else { tc.text })
                 .weight(if is_active {
                     FontWeight::SemiBold
                 } else {
@@ -240,7 +284,7 @@ fn build_dialog_content(
                 .build(),
         ];
         if is_primary {
-            let (bg, fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.14);
+            let (bg, fg) = crate::theme::accent_pill(tc.primary, tc.background, 0.16);
             row_items.push(
                 View::new()
                     .style(
@@ -249,17 +293,35 @@ fn build_dialog_content(
                             .corner_radius(Radius::Px(4.0))
                             .background(bg),
                     )
-                    .child(label("Source").caption().color(fg).build()),
+                    .child(
+                        label("Source")
+                            .caption()
+                            .color(fg)
+                            .weight(FontWeight::Medium)
+                            .build(),
+                    ),
+            );
+        } else if let Some(name) = locale_display_name(tag) {
+            row_items.push(
+                label(name)
+                    .caption()
+                    .color(if is_active {
+                        sel_fg.with_alpha(0.75)
+                    } else {
+                        tc.text_tertiary
+                    })
+                    .truncate()
+                    .build(),
             );
         }
         row_items.push(spacer().into());
         if has_err {
-            let (bg, fg) = crate::theme::accent_pill(tc.error, tc.surface, 0.18);
+            let (bg, fg) = crate::theme::accent_pill(tc.error, tc.background, 0.20);
             row_items.push(
                 View::new()
                     .style(
                         Style::new()
-                            .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                            .padding_vh(Space::Px(1.0), Space::Px(6.0))
                             .corner_radius(Radius::Full)
                             .background(bg),
                     )
@@ -272,7 +334,7 @@ fn build_dialog_content(
                     ),
             );
         } else if missing_count > 0 {
-            let (bg, fg) = crate::theme::accent_pill(tc.warning, tc.surface, 0.18);
+            let (bg, fg) = crate::theme::accent_pill(tc.warning, tc.background, 0.20);
             row_items.push(
                 View::new()
                     .style(
@@ -289,35 +351,49 @@ fn build_dialog_content(
                             .build(),
                     ),
             );
+        } else if !is_primary {
+            row_items.push(
+                View::new().a11y_hidden(true).style(
+                    Style::new()
+                        .size(6.0, 6.0)
+                        .corner_radius(Radius::Full)
+                        .background(tc.success)
+                        .flex_shrink(0.0),
+                ),
+            );
         }
 
         let row_bg = if is_active {
-            tc.primary.with_alpha(0.14)
+            sel_bg
         } else {
-            lumina::Color::TRANSPARENT
+            Color::TRANSPARENT
         };
-        let row_border = if is_active {
-            tc.primary.with_alpha(0.45)
-        } else {
-            lumina::Color::TRANSPARENT
-        };
+        let hover_bg = if is_active { sel_bg } else { tc.hover_overlay };
         let tag_click = tag.clone();
+        let mut row_style = Style::new()
+            .row()
+            .align(AlignItems::Center)
+            .gap(Space::Xs)
+            .width_percent(100.0)
+            .padding_vh(Space::Px(6.0), Space::Px(8.0))
+            .corner_radius(Radius::Px(4.0))
+            .background(row_bg)
+            .cursor(CursorStyle::Pointer);
+        if is_active {
+            row_style = row_style.border_left(2.0, sel_bar);
+        }
         locale_rows.push(
             View::new()
                 .key(format!("i18n-locale-row-{tag}"))
-                .role(Role::Button)
+                .role(Role::Tab)
                 .label(format!("Select locale {tag}"))
-                .style(
-                    Style::new()
-                        .row()
-                        .align(AlignItems::Center)
-                        .gap(Space::Xs)
-                        .width_percent(100.0)
-                        .padding_vh(Space::Px(6.0), Space::Px(8.0))
-                        .corner_radius(Radius::Sm)
-                        .background(row_bg)
-                        .border(1.0, row_border)
-                        .cursor(CursorStyle::Pointer),
+                .focusable(true)
+                .style(row_style)
+                .hover_style(StyleOverride::new().background(hover_bg))
+                .focused_style(
+                    StyleOverride::new()
+                        .outline(focus.width, tc.focus_ring)
+                        .outline_offset(focus.offset),
                 )
                 .children(row_items)
                 .on_click_event(clone!([state.selected_locale => sel], move |_| {
@@ -383,6 +459,7 @@ fn build_dialog_content(
                 }
             )),
     ])
+    .align(AlignItems::Center)
     .gap(Space::Xs)
     .build()
     .fill_width();
@@ -399,9 +476,12 @@ fn build_dialog_content(
                 .variant(ButtonVariant::Ghost)
                 .build()
                 .with_style(move |s| {
-                    s.border(1.0, tc.border)
+                    s.flex_grow(1.0)
+                        .flex_basis(0.0)
+                        .min_width(0.0)
+                        .border(1.0, tc.border.with_alpha(0.65))
                         .corner_radius(Radius::Px(4.0))
-                        .padding_vh(Space::Px(2.0), Space::Px(6.0))
+                        .padding_vh(Space::Px(3.0), Space::Px(6.0))
                 })
                 .on_click_event(clone!([add_locale_action => add], move |_| {
                     add(code_owned.clone());
@@ -410,41 +490,69 @@ fn build_dialog_content(
         );
     }
 
-    let mut sidebar_items: Vec<View> = vec![
-        label(format!("Locales ({})", proj.i18n.locales.len()))
+    let locales_header = hstack(vec![
+        label("LOCALES")
             .caption()
+            .secondary()
             .weight(FontWeight::SemiBold)
             .build(),
-        scroll_view(vstack(locale_rows).gap(Space::Px(3.0)).build().fill_width())
+        spacer().into(),
+        label(format!("{}", proj.i18n.locales.len()))
+            .caption()
+            .tertiary()
+            .build(),
+    ])
+    .align(AlignItems::Center)
+    .build()
+    .fill_width();
+
+    let mut sidebar_items: Vec<View> = vec![
+        locales_header,
+        scroll_view(vstack(locale_rows).gap(Space::Px(2.0)).build().fill_width())
             .controller(&state.locale_scroll)
             .build()
             .key("i18n-locale-scroll")
             .with_style(|s| s.flex_grow(1.0).min_height(120.0).width_percent(100.0)),
-        divider().build(),
-        label("Add Locale").caption().secondary().build(),
+        divider().color(tc.border.with_alpha(0.6)).build(),
+        label("Add Locale")
+            .caption()
+            .secondary()
+            .weight(FontWeight::Medium)
+            .build(),
         add_row,
     ];
     if !preset_chips.is_empty() {
-        let row1: Vec<View> = preset_chips.drain(..preset_chips.len().min(3)).collect();
-        sidebar_items.push(hstack(row1).gap(Space::Xs).build().fill_width());
-        if !preset_chips.is_empty() {
-            sidebar_items.push(hstack(preset_chips).gap(Space::Xs).build().fill_width());
+        let mut preset_rows: Vec<View> = Vec::new();
+        let mut iter = preset_chips.into_iter();
+        loop {
+            let mut chunk: Vec<View> = iter.by_ref().take(2).collect();
+            if chunk.is_empty() {
+                break;
+            }
+            if chunk.len() == 1 {
+                chunk.push(
+                    View::new().style(Style::new().flex_grow(1.0).flex_basis(0.0).min_width(0.0)),
+                );
+            }
+            preset_rows.push(hstack(chunk).gap(Space::Xs).build().fill_width());
         }
+        sidebar_items.push(vstack(preset_rows).gap(Space::Xs).build().fill_width());
     }
 
     let sidebar = View::new()
+        .role(Role::Navigation)
+        .label("Project locales")
         .style(
             Style::new()
                 .column()
-                .width(220.0)
+                .width(236.0)
+                .min_width(236.0)
                 .height_percent(100.0)
                 .min_height(0.0)
                 .flex_shrink(0.0)
-                .gap(Space::Xs)
-                .padding(Space::Sm)
-                .background(tc.surface_elevated)
-                .border(1.0, tc.border.with_alpha(0.7))
-                .corner_radius(Radius::Sm),
+                .gap(Space::Sm)
+                .padding(Space::Px(14.0))
+                .background(tc.background),
         )
         .children(sidebar_items);
 
@@ -457,6 +565,7 @@ fn build_dialog_content(
             .as_ref()
             .and_then(|a| a.locales.get(&active_tag))
             .map_or(0, |l| l.missing_keys.len());
+        let key_count = ProjectI18n::parse_ftl_entries(current_src).len();
 
         let mut editor_header_items: Vec<View> = vec![
             label(format!("locales/{active_tag}.ftl"))
@@ -469,10 +578,17 @@ fn build_dialog_content(
                     Style::new()
                         .padding_vh(Space::Px(1.0), Space::Px(6.0))
                         .corner_radius(Radius::Px(4.0))
-                        .background(tc.surface_elevated)
-                        .border(1.0, tc.border),
+                        .background(tc.background)
+                        .border(1.0, tc.border.with_alpha(0.75)),
                 )
                 .child(label(dir_badge).caption().secondary().build()),
+            label(format!(
+                "\u{00B7} {key_count} {}",
+                if key_count == 1 { "key" } else { "keys" }
+            ))
+            .caption()
+            .tertiary()
+            .build(),
             spacer().into(),
         ];
 
@@ -499,7 +615,24 @@ fn build_dialog_content(
             );
         }
 
-        if proj.i18n.locales.len() > 1 {
+        let copy_src = current_src.clone();
+        let copy_tag = active_tag.clone();
+        editor_header_items.push(
+            button("Copy")
+                .key("i18n-copy-ftl-btn")
+                .variant(ButtonVariant::Ghost)
+                .build()
+                .on_click_event(clone!([toasts], move |_| {
+                    crate::editor_ui::copy_to_clipboard(
+                        copy_src.clone(),
+                        &toasts,
+                        format!("Copied locales/{copy_tag}.ftl"),
+                    );
+                    EventResult::Consume
+                })),
+        );
+
+        if proj.i18n.locales.len() > 1 && active_tag != primary_tag {
             let tag_rm = active_tag.clone();
             editor_header_items.push(
                 button("Remove")
@@ -533,6 +666,7 @@ fn build_dialog_content(
         let tag_for_change = active_tag.clone();
         let editor_view = code_editor(&ed_state)
             .key(format!("i18n-ftl-editor-{active_tag}"))
+            .label(format!("Fluent strings for {active_tag}"))
             .line_numbers(true)
             .on_edit(clone!(
                 [state, project, undo, ed_state => ed],
@@ -545,13 +679,7 @@ fn build_dialog_content(
                     });
                 }
             ))
-            .build()
-            .with_style(|s| {
-                s.flex_grow(1.0)
-                    .min_height(260.0)
-                    .width_percent(100.0)
-                    .overflow(Overflow::Hidden)
-            });
+            .build();
 
         let mut right_children = vec![editor_header];
         if let Some(diags) = parse_errors.get(&active_tag) {
@@ -594,10 +722,12 @@ fn build_dialog_content(
         }
         right_children.push(editor_view);
         right_children.push(
-            label("Tip: Use `key = value`, `{ $var }` arguments, or built-in `CURRENCY($amount, currency: \"USD\")`.")
-                .caption()
-                .tertiary()
-                .build(),
+            label(
+                "Fluent syntax:  key = value  \u{00B7}  { $var }  \u{00B7}  CURRENCY($amount, currency: \"USD\")",
+            )
+            .caption()
+            .tertiary()
+            .build(),
         );
 
         View::new()
@@ -608,7 +738,13 @@ fn build_dialog_content(
                     .height_percent(100.0)
                     .min_width(0.0)
                     .min_height(0.0)
-                    .gap(Space::Xs),
+                    .padding_edges(
+                        Space::Px(14.0),
+                        Space::Px(18.0),
+                        Space::Px(12.0),
+                        Space::Px(18.0),
+                    )
+                    .gap(Space::Sm),
             )
             .children(right_children)
     } else {
@@ -631,16 +767,19 @@ fn build_dialog_content(
             ])
     };
 
-    let body = hstack(vec![sidebar, right_pane])
-        .align(AlignItems::Stretch)
-        .gap(Space::Md)
-        .build()
-        .with_style(|s| {
-            s.width_percent(100.0)
-                .height_percent(100.0)
-                .min_height(0.0)
-                .flex_grow(1.0)
-        });
+    let body = columns(vec![
+        sidebar,
+        Divider::vertical().color(tc.border).build(),
+        right_pane,
+    ])
+    .build()
+    .with_style(|s| {
+        s.width_percent(100.0)
+            .height_percent(100.0)
+            .min_height(0.0)
+            .flex_grow(1.0)
+            .overflow(Overflow::Hidden)
+    });
 
     let footer_leading = label(
         "Bind widget text properties with \"i18n:<key>\" or the i18n Extract button in the Inspector.",
