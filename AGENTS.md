@@ -121,6 +121,7 @@ The builder separates visual design from behavioral logic. Users design visually
 - `docs/reference/DESIGN_SYSTEM.md` — Studio theme tokens, hierarchy, and canvas chrome
 
 Builder-specific invariants:
+- **Peer-pattern & plain-language copy gate:** Before building a new modal or panel, inspect a peer surface (e.g., `preferences_dialog.rs`, `export_dialog.rs`) and match its chrome (`dialog_shell`, `columns`, `selected_row_colors`, `StudioTheme` sub-themes, 4 px grid). Enforce `docs/reference/DESIGN_SYSTEM.md` (*Ergonomics, Copy & Safety Rules*): use plain user-facing terminology on every title, button, badge, and tooltip (never leak internal syntax, file extensions, or developer abbreviations like `"i18n"`, `".ftl"`, `"Fork"`, `"pole"`, or literal Markdown backticks into `label(...)`). When a compact control wants an icon, add a Lucide-style SVG in `src/icons/` rather than falling back to emoji or cryptic text.
 - **Undo/redo & restore integrity:** Restoring a snapshot or undoing/redoing must clamp `active_screen` to the restored screen list, resync `app_theme_idx` with the restored project theme, and preserve the unsaved-changes (`dirty`) baseline when restoring from Version History.
 - **Single shared settings cell:** Preferences, Welcome, and Workspace must share one `Rc<RefCell<Settings>>` + `settings_revision` signal so mutations (recent projects, accent, default save dir) stay consistent without reloading stale copies.
 - **Reactive top-level chrome:** Wrap menu bars and status indicators in `component("...", ...)` reading undo/selection/zoom signals so enabled states stay live.
@@ -155,6 +156,8 @@ An MCP server is available in `lumina-devtools` (`<workspace>/lumina-devtools`) 
 
 1. **Cover every touched UI surface:** Before committing or merging, list every UI surface modified in `git diff` — main canvas, sidebars/inspector, bottom drawers, menus, **and every modal/dialog/overlay** — and visually screenshot **each one** via `lumina` MCP. Do not mark visual verification complete if a modified modal or drawer was never opened.
 2. **Test the populated / stressed state, not just empty defaults:** Open each modified surface with the newly added branch actually visible (e.g. warnings/errors active, custom adaptive themes loaded, drawer expanded, menu open) so layout crushes, wrapping, and clipping are caught before shipping.
+3. **Verify interactive & focused states, not just resting frames:** Click inside editable inputs/code editors (including inside modals and overlays) to confirm a visible text caret, selection highlight, and unclipped rounded focus ring; inspect **both** default/unbound and active/bound row states; and check alignment and centering of icons inside icon-only buttons and compact controls.
+4. **Never work around a failed MCP:** If `lumina-mcp` fails to start, is missing, or is out of sync with `lumina-devtools`, rebuild it directly (`cargo build --release --features mcp --bin lumina-mcp` in `../lumina-devtools`) and re-run live verification — never substitute stale binaries or skip MCP checks.
 
 ### Setup
 
