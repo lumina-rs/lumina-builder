@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Design Lint shadow-clip gutter parity (`design_lint`):** aligned `ShadowClipped` scroll-viewport clearance with `lumina-ui`'s `ScrollbarGutter::Auto` default, subtracting the `inline-end` scrollbar lane only for persistent-scrollbar themes (`auto_hide: false`) instead of auto-hiding overlay themes.
 - **UI polish, plain-language copy hygiene, SVG icon parity, modal/Escape safety, and destructive-action confirmation (`inspector`, `lint_panel`, `asset_sidebar`, `token_inspector`, `tree_panel`, `palette`, `materials_view`, `preview`, `live_connect`, `workspace`, `modals`, `theme_view`, `flow_view`, `ship`, `icon_browser`, `focus_overlay`, `canvas/overlays`, `canvas/actions`, `copy_hygiene`):**
   - Fixed Screen Inspector `"Flip to Portrait/Landscape"` clipping `"Fit Content"` off-screen (`inspector/screen.rs`) by removing `.fill_width()` from the tooltipped trigger and bounding both buttons inside the inspector width with `ROTATE_ORIENTATION_ICON`; added headless bounds tests at narrow and standard inspector widths.
   - Replaced remaining developer/code leaks (`AppBuilder::transparent`, `toggle_color_scheme()`, `nav.back()`, `slots::`, `LSUIElement`, `enum variant`, `tnum`, `Alpha`, `.lumina`, Markdown backticks, raw locale tags in Screen Inspector summary, snake_case field names) across Inspector, Design Lint, Palette, Token Inspector, Materials, Live Connect, Preferences, Export, Recovery, and Ship modals with plain-language copy.

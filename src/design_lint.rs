@@ -1492,7 +1492,7 @@ struct ScrollClipAncestor {
     flush_right: bool,
     flush_top: bool,
     /// Resolved layout direction of the enclosing `ScrollView` (controls which
-    /// horizontal edge reserves `ScrollbarGutter::Stable`).
+    /// horizontal edge reserves a gutter under persistent-scrollbar themes).
     direction: ResolvedDirection,
 }
 
@@ -3466,11 +3466,14 @@ fn check_shadow_clipping(
         && let (Some(node_rect), Some(scroll_rect)) =
             (bounds.get(&node.id.0), bounds.get(&anc.scroll_id))
     {
-        // `ScrollView` defaults to `ScrollbarGutter::Stable`, reserving the
-        // themed scrollbar lane on `inline-end` (physical right in LTR, left in RTL).
+        // `ScrollView` defaults to `ScrollbarGutter::Auto`: auto-hiding themes
+        // float scrollbars with zero layout inset, while persistent-scrollbar
+        // themes reserve the themed scrollbar lane on `inline-end` (physical
+        // right in LTR, left in RTL).
         let gutter = ctx
             .poles
             .first()
+            .filter(|(_, cfg)| !cfg.scroll_view.auto_hide)
             .map(|(_, cfg)| {
                 cfg.scroll_view.scrollbar_width
                     + lumina_ui::widgets::ScrollbarConfig::default().padding * 2.0
@@ -4672,88 +4675,107 @@ mod tests {
 
     #[test]
     fn rtl_scroll_view_shadow_clipping_respects_inline_end_gutter_on_left() {
-        use crate::description::LayoutDirection;
+        use crate::description::{AppTheme, AppearanceMode, LayoutDirection};
         use crate::materials::{MaterialPreset, MaterialRef};
 
-        let mut project = Project::new("RtlShadowClip");
-        project.direction = Some(LayoutDirection::Rtl);
-
-        let card = WidgetNode::new(Widget::Panel { glass: None })
-            .with_name("RTL Card")
-            .with_style(NodeStyle {
-                width: Some(Dimension::Percent(100.0)),
-                height: Some(Dimension::Px(120.0)),
-                material: Some(MaterialRef::Preset(MaterialPreset::ElevatedCard)),
-                ..Default::default()
-            });
-        let card_id = card.id.0.clone();
-
-        let scroll = WidgetNode::new(Widget::ScrollView)
-            .with_name("RTL Scroll")
-            .with_style(NodeStyle {
-                width: Some(Dimension::Percent(100.0)),
-                flex_grow: Some(1.0),
-                padding: Some(Edges::Uniform(24.0)),
-                ..Default::default()
-            })
-            .with_child(card);
-        let scroll_id = scroll.id.0.clone();
-
-        project.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(0.0) })
-            .with_style(NodeStyle {
-                width: Some(Dimension::Percent(100.0)),
-                height: Some(Dimension::Percent(100.0)),
-                ..Default::default()
-            })
-            .with_child(scroll);
-
-        // With 24px uniform padding inside an RTL ScrollView, the gutter is on the left
-        // edge, so the card has 24px clearance on BOTH sides and must NOT false-positive.
-        let padded_bounds = crate::canvas::measure_screen_bounds_headless(&project, 0);
-        let padded_report = evaluate_project(
-            &project,
-            Some(LayoutGeometry {
-                active_screen: 0,
-                design_bounds: &padded_bounds,
-                rtl_preview: false,
-            }),
-        );
-        assert!(
-            !padded_report.active_issues().any(
-                |i| i.rule == LintRuleId::ShadowClipped && i.target.node_id() == Some(&card_id)
+        for (label, theme, mode) in [
+            (
+                "overlay (Frosted)",
+                AppTheme::Frosted,
+                AppearanceMode::Single,
             ),
-            "24px-padded RTL ScrollView must not false-positive ShadowClipped: {:?}",
-            padded_report
-                .active_issues()
-                .filter(|i| i.rule == LintRuleId::ShadowClipped)
-                .collect::<Vec<_>>()
-        );
+            (
+                "persistent (Vista)",
+                AppTheme::Vista,
+                AppearanceMode::Single,
+            ),
+        ] {
+            let mut project = Project::new("RtlShadowClip");
+            project.direction = Some(LayoutDirection::Rtl);
+            project.app_theme = theme;
+            project.appearance_mode = mode;
 
-        // Removing padding makes the card flush against the RTL left scrollbar gutter and right edge.
-        project.screens[0]
-            .root
-            .find_node_mut(&scroll_id)
-            .expect("scroll")
-            .style
-            .padding = None;
-        let flush_bounds = crate::canvas::measure_screen_bounds_headless(&project, 0);
-        let flush_report = evaluate_project(
-            &project,
-            Some(LayoutGeometry {
-                active_screen: 0,
-                design_bounds: &flush_bounds,
-                rtl_preview: false,
-            }),
-        );
-        let clip_issue = flush_report
-            .active_issues()
-            .find(|i| i.rule == LintRuleId::ShadowClipped && i.target.node_id() == Some(&card_id))
-            .expect("unpadded RTL ScrollView must still flag ShadowClipped");
-        assert!(
-            clip_issue.summary.contains("left") && clip_issue.summary.contains("right"),
-            "flush RTL card should report both left (scrollbar gutter) and right clip edges, got: {}",
-            clip_issue.summary
-        );
+            let card = WidgetNode::new(Widget::Panel { glass: None })
+                .with_name("RTL Card")
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    height: Some(Dimension::Px(120.0)),
+                    material: Some(MaterialRef::Preset(MaterialPreset::ElevatedCard)),
+                    ..Default::default()
+                });
+            let card_id = card.id.0.clone();
+
+            let scroll = WidgetNode::new(Widget::ScrollView)
+                .with_name("RTL Scroll")
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    flex_grow: Some(1.0),
+                    padding: Some(Edges::Uniform(24.0)),
+                    ..Default::default()
+                })
+                .with_child(card);
+            let scroll_id = scroll.id.0.clone();
+
+            project.screens[0].root = WidgetNode::new(Widget::VStack { gap: Some(0.0) })
+                .with_style(NodeStyle {
+                    width: Some(Dimension::Percent(100.0)),
+                    height: Some(Dimension::Percent(100.0)),
+                    ..Default::default()
+                })
+                .with_child(scroll);
+
+            // With 24px uniform padding inside an RTL ScrollView, both overlay themes
+            // (0px gutter) and persistent-scrollbar themes (inline-end gutter on the
+            // left) give the card 24px clearance on both sides without false-positives.
+            let padded_bounds = crate::canvas::measure_screen_bounds_headless(&project, 0);
+            let padded_report = evaluate_project(
+                &project,
+                Some(LayoutGeometry {
+                    active_screen: 0,
+                    design_bounds: &padded_bounds,
+                    rtl_preview: false,
+                }),
+            );
+            assert!(
+                !padded_report
+                    .active_issues()
+                    .any(|i| i.rule == LintRuleId::ShadowClipped
+                        && i.target.node_id() == Some(&card_id)),
+                "{label}: 24px-padded RTL ScrollView must not false-positive ShadowClipped: {:?}",
+                padded_report
+                    .active_issues()
+                    .filter(|i| i.rule == LintRuleId::ShadowClipped)
+                    .collect::<Vec<_>>()
+            );
+
+            // Removing padding makes the card flush against both clip edges.
+            project.screens[0]
+                .root
+                .find_node_mut(&scroll_id)
+                .expect("scroll")
+                .style
+                .padding = None;
+            let flush_bounds = crate::canvas::measure_screen_bounds_headless(&project, 0);
+            let flush_report = evaluate_project(
+                &project,
+                Some(LayoutGeometry {
+                    active_screen: 0,
+                    design_bounds: &flush_bounds,
+                    rtl_preview: false,
+                }),
+            );
+            let clip_issue = flush_report
+                .active_issues()
+                .find(|i| {
+                    i.rule == LintRuleId::ShadowClipped && i.target.node_id() == Some(&card_id)
+                })
+                .expect("unpadded RTL ScrollView must still flag ShadowClipped");
+            assert!(
+                clip_issue.summary.contains("left") && clip_issue.summary.contains("right"),
+                "{label}: flush RTL card should report both left and right clip edges, got: {}",
+                clip_issue.summary
+            );
+        }
     }
 
     #[test]

@@ -729,48 +729,130 @@ fn top_level_inspector_sections_use_disclosure_groups_and_collapse() {
 
 #[test]
 fn inspector_scrollbar_sits_flush_at_panel_edge_without_overlapping_inputs() {
-    let inspecting = Inspecting::new(Widget::Label { text: "73%".into() });
-    // Prime selection cache (first build resets scroll on node change).
-    let _ = inspecting.inspector.build();
-    // Seed overflowing scroll bounds so the scrollbar is built and laid out.
-    inspecting.inspector.scroll.scroll_signal().update(|s| {
-        s.set_vertical_bounds(1200.0, 400.0);
-    });
-    inspecting.inspector.scroll.scrollbar_signal().update(|b| {
-        b.opacity = 1.0;
-    });
+    use lumina_ui::theme::{FrostedTheme, ThemeContext, VistaTheme};
 
-    let root = View::new()
+    struct ThemeReset;
+    impl Drop for ThemeReset {
+        fn drop(&mut self) {
+            ThemeContext::set_current(ThemeContext::system());
+        }
+    }
+    let _guard = ThemeReset;
+
+    // 1. Overlay theme (auto_hide: true): scrollbar floats flush at the panel edge
+    //    and inputs use the full padded panel width with no phantom right gutter.
+    let frosted = FrostedTheme::new();
+    ThemeContext::set_current(ThemeContext::new(frosted.clone(), frosted));
+    let inspecting_overlay = Inspecting::new(Widget::Label { text: "73%".into() });
+    let _ = inspecting_overlay.inspector.build();
+    inspecting_overlay
+        .inspector
+        .scroll
+        .scroll_signal()
+        .update(|s| {
+            s.set_vertical_bounds(1200.0, 400.0);
+        });
+    inspecting_overlay
+        .inspector
+        .scroll
+        .scrollbar_signal()
+        .update(|b| {
+            b.opacity = 1.0;
+        });
+
+    let root_overlay = View::new()
         .style(Style::new().width(280.0).height(400.0))
-        .child(inspecting.inspector.build());
-    let mut tree = ViewTree::new(root).expect("inspector view");
-    tree.compute_layout_with_text(280.0, 400.0, &mut FlatMeasurer)
+        .child(inspecting_overlay.inspector.build());
+    let mut tree_overlay = ViewTree::new(root_overlay).expect("inspector view");
+    tree_overlay
+        .compute_layout_with_text(280.0, 400.0, &mut FlatMeasurer)
         .expect("layout");
 
-    let (_, bar_rect) = tree
+    let (_, overlay_bar) = tree_overlay
         .view_by_key("inspector-scrollbar")
         .expect("inspector scrollbar");
     assert!(
-        (bar_rect.x + bar_rect.width - 280.0).abs() <= 2.0,
-        "scrollbar right ({}) should sit flush against the 280px panel edge",
-        bar_rect.x + bar_rect.width
+        (overlay_bar.x + overlay_bar.width - 280.0).abs() <= 2.0,
+        "overlay scrollbar right ({}) should sit flush against the 280px panel edge",
+        overlay_bar.x + overlay_bar.width
     );
 
-    let mut field_count = 0usize;
-    tree.for_each_view(|v| {
+    let mut overlay_field_right = 0.0_f32;
+    let mut overlay_fields = 0usize;
+    tree_overlay.for_each_view(|v| {
         if v.a11y().role == Role::TextField
-            && let Some(bounds) = tree.get_bounds(v.id())
+            && let Some(bounds) = tree_overlay.get_bounds(v.id())
         {
-            field_count += 1;
+            overlay_fields += 1;
+            overlay_field_right = overlay_field_right.max(bounds.x + bounds.width);
             assert!(
-                bounds.x + bounds.width <= bar_rect.x + 0.5,
-                "text field right ({}) must not overlap scrollbar left ({})",
-                bounds.x + bounds.width,
-                bar_rect.x
+                bounds.x + bounds.width <= 280.0,
+                "text field right ({}) must stay inside 280px panel",
+                bounds.x + bounds.width
             );
         }
     });
-    assert!(field_count >= 2, "expected Name and Text fields");
+    assert!(overlay_fields >= 2, "expected Name and Text fields");
+
+    // 2. Persistent-scrollbar theme (Vista, auto_hide: false): Auto reserves a
+    //    dedicated trailing rail so text fields never overlap the visible bar.
+    let vista = VistaTheme::new();
+    ThemeContext::set_current(ThemeContext::new(vista.clone(), vista));
+    let inspecting_classic = Inspecting::new(Widget::Label { text: "73%".into() });
+    let _ = inspecting_classic.inspector.build();
+    inspecting_classic
+        .inspector
+        .scroll
+        .scroll_signal()
+        .update(|s| {
+            s.set_vertical_bounds(1200.0, 400.0);
+        });
+    inspecting_classic
+        .inspector
+        .scroll
+        .scrollbar_signal()
+        .update(|b| {
+            b.opacity = 1.0;
+        });
+
+    let root_classic = View::new()
+        .style(Style::new().width(280.0).height(400.0))
+        .child(inspecting_classic.inspector.build());
+    let mut tree_classic = ViewTree::new(root_classic).expect("inspector view");
+    tree_classic
+        .compute_layout_with_text(280.0, 400.0, &mut FlatMeasurer)
+        .expect("layout");
+
+    let (_, classic_bar) = tree_classic
+        .view_by_key("inspector-scrollbar")
+        .expect("inspector scrollbar");
+    assert!(
+        (classic_bar.x + classic_bar.width - 280.0).abs() <= 2.0,
+        "classic scrollbar right ({}) should sit flush against the 280px panel edge",
+        classic_bar.x + classic_bar.width
+    );
+
+    let mut classic_fields = 0usize;
+    let mut classic_field_right = 0.0_f32;
+    tree_classic.for_each_view(|v| {
+        if v.a11y().role == Role::TextField
+            && let Some(bounds) = tree_classic.get_bounds(v.id())
+        {
+            classic_fields += 1;
+            classic_field_right = classic_field_right.max(bounds.x + bounds.width);
+            assert!(
+                bounds.x + bounds.width <= classic_bar.x + 0.5,
+                "classic text field right ({}) must not overlap scrollbar left ({})",
+                bounds.x + bounds.width,
+                classic_bar.x
+            );
+        }
+    });
+    assert!(classic_fields >= 2, "expected Name and Text fields");
+    assert!(
+        overlay_field_right > classic_field_right + 8.0,
+        "overlay theme should reclaim scrollbar rail width vs classic theme ({overlay_field_right} vs {classic_field_right})"
+    );
 }
 
 #[test]

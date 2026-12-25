@@ -3361,7 +3361,7 @@ fn canvas_calendar_hebrew_and_pseudolocalize_preview() {
 #[test]
 fn canvas_scroll_view_reserves_gutter_and_preserves_overflow_height() {
     use lumina::{Role, ViewTree};
-    use lumina_ui::theme::ObsidianTheme;
+    use lumina_ui::theme::{ObsidianTheme, Theme, VistaTheme};
     use lumina_ui::widgets::ScrollbarConfig;
 
     let tall = WidgetNode::new(Widget::Panel { glass: None }).with_style(NodeStyle {
@@ -3381,56 +3381,63 @@ fn canvas_scroll_view_reserves_gutter_and_preserves_overflow_height() {
         .with_child(sv2);
 
     let canvas = test_canvas();
-    let theme = ObsidianTheme::new();
-    let view = canvas.build(&root, 400.0, 300.0, &theme);
-    let mut tree = ViewTree::new(view).expect("tree");
-    tree.compute_layout(600.0, 500.0).expect("layout");
+    let themes: [&dyn Theme; 2] = [&ObsidianTheme::new(), &VistaTheme::new()];
+    for theme in themes {
+        let view = canvas.build(&root, 400.0, 300.0, theme);
+        let mut tree = ViewTree::new(view).expect("tree");
+        tree.compute_layout(600.0, 500.0).expect("layout");
 
-    let sv_bounds = tree
-        .get_bounds(
-            tree.find_view_by_key(&canvas_node_key(&sv1_id))
-                .expect("sv1"),
-        )
-        .expect("sv1 bounds");
-    let tall_bounds = tree
-        .get_bounds(
-            tree.find_view_by_key(&canvas_node_key(&tall_id))
-                .expect("tall"),
-        )
-        .expect("tall bounds");
+        let sv_bounds = tree
+            .get_bounds(
+                tree.find_view_by_key(&canvas_node_key(&sv1_id))
+                    .expect("sv1"),
+            )
+            .expect("sv1 bounds");
+        let tall_bounds = tree
+            .get_bounds(
+                tree.find_view_by_key(&canvas_node_key(&tall_id))
+                    .expect("tall"),
+            )
+            .expect("tall bounds");
 
-    let sb_cfg = ScrollbarConfig::from_theme(&theme);
-    let expected_gutter = sb_cfg.width + sb_cfg.padding * 2.0;
-    assert!(
-        sv_bounds.height > 100.0 && sv_bounds.height < 200.0,
-        "two sibling ScrollViews should split vertical height evenly: {sv_bounds:?}"
-    );
-    assert!(
-        (tall_bounds.height - 420.0).abs() < 1.0,
-        "ScrollView must preserve child's natural overflowing height instead of squishing it: {tall_bounds:?}"
-    );
-    assert!(
-        ((sv_bounds.width - tall_bounds.width) - expected_gutter).abs() < 1.5,
-        "ScrollView must reserve the themed scrollbar gutter ({expected_gutter}px): sv={sv_bounds:?}, child={tall_bounds:?}"
-    );
+        let sb_cfg = ScrollbarConfig::from_theme(theme);
+        let expected_gutter = if theme.scroll_view().auto_hide {
+            0.0
+        } else {
+            sb_cfg.width + sb_cfg.padding * 2.0
+        };
+        assert!(
+            sv_bounds.height > 100.0 && sv_bounds.height < 200.0,
+            "two sibling ScrollViews should split vertical height evenly: {sv_bounds:?}"
+        );
+        assert!(
+            (tall_bounds.height - 420.0).abs() < 1.0,
+            "ScrollView must preserve child's natural overflowing height instead of squishing it: {tall_bounds:?}"
+        );
+        assert!(
+            ((sv_bounds.width - tall_bounds.width) - expected_gutter).abs() < 1.5,
+            "ScrollView gutter mismatch (expected {expected_gutter}px for auto_hide={}): sv={sv_bounds:?}, child={tall_bounds:?}",
+            theme.scroll_view().auto_hide
+        );
 
-    let mut scroll_roles = 0usize;
-    tree.for_each_view(|v| {
-        if v.a11y().role == Role::ScrollView {
-            scroll_roles += 1;
-        }
-    });
-    assert!(
-        scroll_roles >= 2,
-        "both ScrollView previews must build distinct Role::ScrollView viewports (got {scroll_roles})"
-    );
+        let mut scroll_roles = 0usize;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::ScrollView {
+                scroll_roles += 1;
+            }
+        });
+        assert!(
+            scroll_roles >= 2,
+            "both ScrollView previews must build distinct Role::ScrollView viewports (got {scroll_roles})"
+        );
+    }
 }
 
 #[test]
 fn canvas_scroll_view_routes_padding_inside_viewport_and_preserves_gutter() {
     use crate::description::Edges;
     use lumina::ViewTree;
-    use lumina_ui::theme::ObsidianTheme;
+    use lumina_ui::theme::{ObsidianTheme, Theme, VistaTheme};
     use lumina_ui::widgets::ScrollbarConfig;
 
     let card = WidgetNode::new(Widget::Panel { glass: None }).with_style(NodeStyle {
@@ -3461,50 +3468,56 @@ fn canvas_scroll_view_routes_padding_inside_viewport_and_preserves_gutter() {
         .with_child(sv);
 
     let canvas = test_canvas();
-    let theme = ObsidianTheme::new();
-    let view = canvas.build(&root, 400.0, 300.0, &theme);
-    let mut tree = ViewTree::new(view).expect("tree");
-    tree.compute_layout(600.0, 500.0).expect("layout");
+    let themes: [&dyn Theme; 2] = [&ObsidianTheme::new(), &VistaTheme::new()];
+    for theme in themes {
+        let view = canvas.build(&root, 400.0, 300.0, theme);
+        let mut tree = ViewTree::new(view).expect("tree");
+        tree.compute_layout(600.0, 500.0).expect("layout");
 
-    let sv_bounds = tree
-        .get_bounds(tree.find_view_by_key(&canvas_node_key(&sv_id)).expect("sv"))
-        .expect("sv bounds");
-    let vp_bounds = tree
-        .get_bounds(
-            tree.find_view_by_key(&format!("canvas-sv-0-{sv_id}-scroll-viewport"))
-                .expect("vp"),
-        )
-        .expect("vp bounds");
-    let card_bounds = tree
-        .get_bounds(
-            tree.find_view_by_key(&canvas_node_key(&card_id))
-                .expect("card"),
-        )
-        .expect("card bounds");
+        let sv_bounds = tree
+            .get_bounds(tree.find_view_by_key(&canvas_node_key(&sv_id)).expect("sv"))
+            .expect("sv bounds");
+        let vp_bounds = tree
+            .get_bounds(
+                tree.find_view_by_key(&format!("canvas-sv-0-{sv_id}-scroll-viewport"))
+                    .expect("vp"),
+            )
+            .expect("vp bounds");
+        let card_bounds = tree
+            .get_bounds(
+                tree.find_view_by_key(&canvas_node_key(&card_id))
+                    .expect("card"),
+            )
+            .expect("card bounds");
 
-    let sb_cfg = ScrollbarConfig::from_theme(&theme);
-    let expected_gutter = sb_cfg.width + sb_cfg.padding * 2.0;
-    assert!(
-        (vp_bounds.x - sv_bounds.x).abs() < 0.5 && (vp_bounds.y - sv_bounds.y).abs() < 0.5,
-        "viewport clip rect stays flush with ScrollView origin: sv={sv_bounds:?}, vp={vp_bounds:?}"
-    );
-    assert!(
-        ((sv_bounds.width - vp_bounds.width) - expected_gutter).abs() < 1.5,
-        "ScrollView padding must not clobber reserved scrollbar gutter: sv={sv_bounds:?}, vp={vp_bounds:?}"
-    );
-    assert!(
-        ((card_bounds.x - vp_bounds.x) - 24.0).abs() < 1.0,
-        "card must be inset 24px inside viewport left edge: card={card_bounds:?}, vp={vp_bounds:?}"
-    );
-    assert!(
-        ((card_bounds.y - vp_bounds.y) - 10.0).abs() < 1.0,
-        "card must be inset 10px inside viewport top edge: card={card_bounds:?}, vp={vp_bounds:?}"
-    );
-    assert!(
-        (((vp_bounds.x + vp_bounds.width) - (card_bounds.x + card_bounds.width)) - 24.0).abs()
-            < 1.0,
-        "card must be inset 24px inside viewport right edge: card={card_bounds:?}, vp={vp_bounds:?}"
-    );
+        let sb_cfg = ScrollbarConfig::from_theme(theme);
+        let expected_gutter = if theme.scroll_view().auto_hide {
+            0.0
+        } else {
+            sb_cfg.width + sb_cfg.padding * 2.0
+        };
+        assert!(
+            (vp_bounds.x - sv_bounds.x).abs() < 0.5 && (vp_bounds.y - sv_bounds.y).abs() < 0.5,
+            "viewport clip rect stays flush with ScrollView origin: sv={sv_bounds:?}, vp={vp_bounds:?}"
+        );
+        assert!(
+            ((sv_bounds.width - vp_bounds.width) - expected_gutter).abs() < 1.5,
+            "ScrollView padding must preserve auto scrollbar gutter ({expected_gutter}px): sv={sv_bounds:?}, vp={vp_bounds:?}"
+        );
+        assert!(
+            ((card_bounds.x - vp_bounds.x) - 24.0).abs() < 1.0,
+            "card must be inset 24px inside viewport left edge: card={card_bounds:?}, vp={vp_bounds:?}"
+        );
+        assert!(
+            ((card_bounds.y - vp_bounds.y) - 10.0).abs() < 1.0,
+            "card must be inset 10px inside viewport top edge: card={card_bounds:?}, vp={vp_bounds:?}"
+        );
+        assert!(
+            (((vp_bounds.x + vp_bounds.width) - (card_bounds.x + card_bounds.width)) - 24.0).abs()
+                < 1.0,
+            "card must be inset 24px inside viewport right edge: card={card_bounds:?}, vp={vp_bounds:?}"
+        );
+    }
 }
 
 #[test]
