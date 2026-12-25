@@ -65,6 +65,7 @@ pub(super) fn build_repeater_editors(
             vstack(vec![
                 label("Collection").body().secondary().build(),
                 text_input(&coll_state)
+                    .placeholder("e.g. tasks")
                     .on_change({
                         let handle = ctx.handle();
                         move |new_text: &str| {
@@ -88,6 +89,7 @@ pub(super) fn build_repeater_editors(
             vstack(vec![
                 label("Item Variable").body().secondary().build(),
                 text_input(&var_state)
+                    .placeholder("e.g. task")
                     .on_change({
                         let handle = ctx.handle();
                         move |new_text: &str| {
@@ -136,6 +138,7 @@ pub(super) fn build_repeater_editors(
             vstack(vec![
                 label("Key Field (optional)").body().secondary().build(),
                 text_input(&key_state)
+                    .placeholder("e.g. id")
                     .on_change({
                         let handle = ctx.handle();
                         move |new_text: &str| {
@@ -344,7 +347,7 @@ pub(super) fn build_tooltip_editors(
                 .build()
                 .with_style(|s| s.width_percent(100.0).align(lumina::AlignItems::Center)),
             text_input(&sc_state)
-                .placeholder("e.g. \u{2318}S")
+                .placeholder(format!("e.g. {}", crate::shortcuts::save().display()))
                 .on_change({
                     let handle = ctx.handle();
                     move |new_sc: &str| {
@@ -949,10 +952,11 @@ pub(super) fn build_validation_editors(
         );
     }
 
-    // "+ Add Rule" button
+    // Add Rule button
     let is_number_input = matches!(widget, Widget::NumberInput { .. });
     items.push(
-        button("+ Add Rule")
+        button("Add Rule")
+            .icon(lumina_ui::WidgetIcons::builtin().plus)
             .variant(UiButtonVariant::Secondary)
             .build()
             .fill_width()
@@ -1352,9 +1356,11 @@ pub(super) fn build_states_editors(
             form.push(label(&msg).caption().color(tc.error).build());
         } else {
             form.push(
-                label("Must be a valid Rust identifier (becomes an enum variant).")
-                    .caption()
-                    .build(),
+                label(
+                    "Use letters, numbers, and underscores (starts with a letter or underscore).",
+                )
+                .caption()
+                .build(),
             );
         }
         form.push(
@@ -1396,7 +1402,8 @@ pub(super) fn build_states_editors(
         }));
     } else {
         items.push(
-            button("+ Add State")
+            button("Add State")
+                .icon(lumina_ui::WidgetIcons::builtin().plus)
                 .variant(UiButtonVariant::Secondary)
                 .theme(theme)
                 .build()

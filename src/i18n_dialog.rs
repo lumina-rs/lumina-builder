@@ -472,7 +472,8 @@ fn build_dialog_content(
             }))
             .build()
             .flex_fill(),
-        button("+ Add")
+        button("Add")
+            .icon(lumina_ui::icons::WidgetIcons::builtin().plus)
             .key("i18n-add-locale-btn")
             .variant(ButtonVariant::Secondary)
             .build()
@@ -496,7 +497,8 @@ fn build_dialog_content(
         }
         let code_owned = code.to_string();
         preset_chips.push(
-            button(format!("+ {code}"))
+            button(code)
+                .icon(lumina_ui::icons::WidgetIcons::builtin().plus)
                 .key(format!("i18n-preset-{code}"))
                 .variant(ButtonVariant::Ghost)
                 .build()

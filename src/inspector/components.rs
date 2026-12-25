@@ -78,7 +78,8 @@ pub(super) fn build_component_def_inspector(
 
     if let Some(ref on_exit) = insp.on_exit_component {
         items.push(
-            button("\u{2190} Back to Screen")
+            button("Back to Screen")
+                .icon(lumina_ui::WidgetIcons::builtin().arrow_left)
                 .variant(UiButtonVariant::Secondary)
                 .theme(theme)
                 .build()
@@ -225,7 +226,8 @@ pub(super) fn build_component_def_inspector(
             }))
         })
         .collect();
-    let add_prop_btn = button("+ Add Prop")
+    let add_prop_btn = button("Add Prop")
+        .icon(lumina_ui::WidgetIcons::builtin().plus)
         .variant(UiButtonVariant::Secondary)
         .theme(theme)
         .build()
@@ -304,15 +306,13 @@ pub(super) fn build_component_def_inspector(
             let ev_name = ev.name.clone();
             ev_rows.push(
                 hstack(vec![
-                    label(format!("\u{25C7} {ev_name}"))
-                        .body()
-                        .color(tc.text)
+                    widgets::icon(crate::icons::COMPONENT_ICON)
+                        .size(12.0)
+                        .color(accent)
                         .build()
-                        .flex_fill(),
-                    button("\u{00D7}")
-                        .variant(UiButtonVariant::Ghost)
-                        .theme(theme)
-                        .build()
+                        .no_shrink(),
+                    label(&ev_name).body().color(tc.text).build().flex_fill(),
+                    super::helpers::close_icon_btn(format!("Remove event {ev_name}"), theme)
                         .no_shrink()
                         .on_click(clone!([edits, comp_id], move || {
                             edits.update_project(clone!([comp_id], move |proj| {
@@ -332,7 +332,8 @@ pub(super) fn build_component_def_inspector(
         }
     }
     let new_ev_name = cache.text("__new_comp_ev_name__", "");
-    let add_ev_btn = button("+ Add Event")
+    let add_ev_btn = button("Add Event")
+        .icon(lumina_ui::WidgetIcons::builtin().plus)
         .variant(UiButtonVariant::Secondary)
         .theme(theme)
         .build()
@@ -421,10 +422,7 @@ fn build_prop_def_card(
             .color(tc.text_secondary)
             .build()
             .no_shrink(),
-        button("\u{00D7}")
-            .variant(UiButtonVariant::Ghost)
-            .theme(theme)
-            .build()
+        super::helpers::close_icon_btn(format!("Remove prop {prop_name}"), theme)
             .no_shrink()
             .on_click(clone!([edits, comp_id], move || {
                 edits.update_project(clone!([comp_id], move |proj| {
@@ -790,10 +788,12 @@ fn build_instance_prop_row(
         header_items.push(
             Tooltip::new("Reset to component default")
                 .trigger(
-                    button("\u{21BA}")
+                    button("")
+                        .icon(lumina_ui::WidgetIcons::builtin().undo)
                         .variant(UiButtonVariant::Ghost)
                         .theme(theme)
                         .build()
+                        .label(format!("Reset {prop_name} to default"))
                         .no_shrink()
                         .on_click(clone!([handle, prop_name => key], move || {
                             handle.update_node(clone!([key], move |n| {
@@ -858,10 +858,12 @@ fn build_instance_prop_row(
         header_items.push(
             Tooltip::new("Bind this prop to repeater data or an outer component prop")
                 .trigger(
-                    button("\u{1F517}")
+                    button("")
+                        .icon(lumina_ui::WidgetIcons::builtin().link)
                         .variant(UiButtonVariant::Ghost)
                         .theme(theme)
                         .build()
+                        .label(format!("Bind {prop_name}"))
                         .no_shrink()
                         .on_click(clone!([handle, prop_name => key, default_expr], move || {
                             handle.update_node(clone!([key, default_expr => expr], move |n| {
@@ -1260,41 +1262,47 @@ pub(super) fn build_component_visibility_binding_row(
         );
     }
 
-    let expose_btn = button("+ Visibility Prop")
-        .variant(UiButtonVariant::Ghost)
-        .theme(theme)
+    let expose_btn = Tooltip::new("Expose a boolean prop to toggle this widget's visibility per instance")
+        .trigger(
+            button("Visibility Prop")
+                .icon(lumina_ui::WidgetIcons::builtin().plus)
+                .variant(UiButtonVariant::Ghost)
+                .theme(theme)
+                .build()
+                .no_shrink()
+                .on_click(clone!([ctx.doc => doc, comp_id, node.id.0 => nid], move || {
+                    let cid = comp_id.clone();
+                    let nid = nid.clone();
+                    doc.update_project(move |proj| {
+                        let Some(comp) = proj.component_by_id_mut(&cid) else {
+                            return;
+                        };
+                        let base = comp
+                            .root
+                            .find_node(&nid)
+                            .map(|n| format!("show_{}", sanitize_component_ident(n.display_name(), "item")))
+                            .unwrap_or_else(|| "show_item".to_string());
+                        let mut prop_name = base.clone();
+                        let mut i = 2_usize;
+                        while comp.props.iter().any(|p| p.name == prop_name) {
+                            prop_name = format!("{base}_{i}");
+                            i += 1;
+                        }
+                        let default_vis = comp
+                            .root
+                            .find_node(&nid)
+                            .map(|n| !n.hidden)
+                            .unwrap_or(true);
+                        comp.props.push(ComponentPropDef::bool(prop_name.clone(), default_vis));
+                        if let Some(n) = comp.root.find_node_mut(&nid) {
+                            n.bindings
+                                .insert("visible".to_string(), format_prop_binding(&prop_name));
+                        }
+                    });
+                })),
+        )
         .build()
-        .no_shrink()
-        .on_click(clone!([ctx.doc => doc, comp_id, node.id.0 => nid], move || {
-            let cid = comp_id.clone();
-            let nid = nid.clone();
-            doc.update_project(move |proj| {
-                let Some(comp) = proj.component_by_id_mut(&cid) else {
-                    return;
-                };
-                let base = comp
-                    .root
-                    .find_node(&nid)
-                    .map(|n| format!("show_{}", sanitize_component_ident(n.display_name(), "item")))
-                    .unwrap_or_else(|| "show_item".to_string());
-                let mut prop_name = base.clone();
-                let mut i = 2_usize;
-                while comp.props.iter().any(|p| p.name == prop_name) {
-                    prop_name = format!("{base}_{i}");
-                    i += 1;
-                }
-                let default_vis = comp
-                    .root
-                    .find_node(&nid)
-                    .map(|n| !n.hidden)
-                    .unwrap_or(true);
-                comp.props.push(ComponentPropDef::bool(prop_name.clone(), default_vis));
-                if let Some(n) = comp.root.find_node_mut(&nid) {
-                    n.bindings
-                        .insert("visible".to_string(), format_prop_binding(&prop_name));
-                }
-            });
-        }));
+        .no_shrink();
 
     let mut row = vec![
         label("Visibility")

@@ -736,6 +736,7 @@ fn build_dialog_from_snapshot(
         let mut dir_builder = widgets::text_input(&state.output_dir)
             .key("export-output-dir")
             .placeholder("/path/to/my-app")
+            .request_focus()
             .on_change(clone!(
                 [
                     state.last_report => report,
@@ -793,7 +794,7 @@ fn build_dialog_from_snapshot(
                 .unwrap_or_else(|_| crate_slug(&snapshot.project_name));
             widgets::checkbox(
                 state.save_project_in_crate.get(),
-                format!("Save {slug}.lumina in crate folder so you can reopen & re-export"),
+                format!("Save {slug} project file in crate folder so you can reopen & re-export"),
             )
             .build()
             .key("export-save-project-checkbox")
@@ -949,25 +950,18 @@ fn build_dialog_from_snapshot(
                 .build()
                 .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
-                let mut owned_pills = vec![
-                    label("User-owned")
-                        .caption()
-                        .tertiary()
-                        .build()
-                        .with_style(|s| s.width(74.0).flex_shrink(0.0)),
-                    file_status_pill(
-                        "src/app.rs",
-                        if exists("src/app.rs") {
-                            "Preserve"
-                        } else {
-                            "Create"
-                        },
-                        exists("src/app.rs"),
-                        tc,
-                    ),
-                ];
+                let mut owned_file_pills = vec![file_status_pill(
+                    "src/app.rs",
+                    if exists("src/app.rs") {
+                        "Preserve"
+                    } else {
+                        "Create"
+                    },
+                    exists("src/app.rs"),
+                    tc,
+                )];
                 if generated.slots_rs.is_some() {
-                    owned_pills.push(file_status_pill(
+                    owned_file_pills.push(file_status_pill(
                         "src/slots.rs",
                         if exists("src/slots.rs") {
                             "Preserve"
@@ -979,14 +973,14 @@ fn build_dialog_from_snapshot(
                     ));
                 }
                 for (rel, _) in &generated.locale_files {
-                    owned_pills.push(file_status_pill(
+                    owned_file_pills.push(file_status_pill(
                         rel,
                         if exists(rel) { "Preserve" } else { "Create" },
                         exists(rel),
                         tc,
                     ));
                 }
-                owned_pills.extend([
+                owned_file_pills.extend([
                     file_status_pill(
                         "Cargo.toml",
                         if exists("Cargo.toml") {
@@ -1018,10 +1012,39 @@ fn build_dialog_from_snapshot(
                         tc,
                     ),
                 ]);
-                let owned_row = hstack(owned_pills)
-                    .gap(Space::Sm)
-                    .build()
-                    .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
+                let owned_pills_rows: View = if owned_file_pills.len() <= 3 {
+                    hstack(owned_file_pills)
+                        .gap(Space::Sm)
+                        .build()
+                        .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+                } else {
+                    let mut rows = Vec::new();
+                    let mut iter = owned_file_pills.into_iter();
+                    loop {
+                        let chunk: Vec<View> = iter.by_ref().take(3).collect();
+                        if chunk.is_empty() {
+                            break;
+                        }
+                        rows.push(hstack(chunk).gap(Space::Sm).build());
+                    }
+                    vstack(rows)
+                        .gap(Space::Xs)
+                        .build()
+                        .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+                };
+                let owned_row = hstack(vec![
+                    label("User-owned")
+                        .caption()
+                        .tertiary()
+                        .build()
+                        .with_style(|s| s.width(74.0).flex_shrink(0.0)),
+                    owned_pills_rows,
+                ])
+                .gap(Space::Sm)
+                .align(lumina::AlignItems::Start)
+                .build()
+                .key("export-owned-row")
+                .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
                 body_items.push(
                     vstack(vec![gen_row, owned_row])
@@ -1114,7 +1137,12 @@ fn build_dialog_from_snapshot(
         }
     }
 
-    shell.build()
+    shell.build().with_style(|mut s| {
+        s.max_width = lumina::Dimension::Percent(94.0);
+        s.max_height = lumina::Dimension::Percent(92.0);
+        s.min_width = lumina::Dimension::Px(0.0);
+        s
+    })
 }
 
 // =============================================================================
@@ -1126,18 +1154,26 @@ fn file_status_pill(filename: &str, status: &str, preserved: bool, tc: &ThemeCol
     let name_view = label(filename)
         .tier(TextTier::Caption)
         .weight(FontWeight::SemiBold)
-        .build();
+        .truncate()
+        .build()
+        .with_style(|s| s.min_width(0.0));
     let badge_color = if preserved {
         tc.success
     } else {
         tc.text_secondary
     };
-    let status_view = label(status).caption().color(badge_color).build();
+    let status_view = label(status)
+        .caption()
+        .color(badge_color)
+        .build()
+        .no_shrink();
     hstack(vec![name_view, status_view])
         .gap(Space::Xs)
         .build()
+        .key(format!("export-pill-{filename}"))
         .with_style(move |s| {
-            s.padding_vh(Space::Px(4.0), Space::Px(8.0))
+            s.min_width(0.0)
+                .padding_vh(Space::Px(4.0), Space::Px(8.0))
                 .background(tc.surface)
                 .border(1.0, tc.border)
                 .corner_radius(Radius::Px(6.0))
@@ -1360,8 +1396,9 @@ fn build_report_banner(
         } else {
             tc.text_secondary
         };
+        let msg = change.message().replace('`', "");
         rows.push(
-            label(format!("\u{2022} {}", change.message()))
+            label(format!("\u{2022} {msg}"))
                 .caption()
                 .color(color)
                 .truncate()
@@ -1412,8 +1449,9 @@ fn build_changes_box(
         } else {
             tc.text_secondary
         };
+        let msg = change.message().replace('`', "");
         rows.push(
-            label(format!("\u{2022} {}", change.message()))
+            label(format!("\u{2022} {msg}"))
                 .caption()
                 .color(color)
                 .truncate()
@@ -1463,7 +1501,7 @@ fn build_changes_footer(
     }
     let summary_text: String = ordered
         .iter()
-        .map(|c| format!("- {}", c.message()))
+        .map(|c| format!("- {}", c.message().replace('`', "")))
         .collect::<Vec<_>>()
         .join("\n");
     items.push(
@@ -2195,6 +2233,139 @@ mod tests {
             get_project_calls.get(),
             2,
             "reopening must refresh the project snapshot"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn user_owned_file_pills_wrap_within_modal_bounds() {
+        let state = ExportDialogState::new();
+        let mut project = Project::new("MultiLocaleDemo");
+        project.i18n.fluent_enabled = true;
+        project
+            .i18n
+            .locales
+            .insert("en-US".into(), "hello = Hello\n".into());
+        project
+            .i18n
+            .locales
+            .insert("ar-SA".into(), "hello = مرحبا\n".into());
+        project.screens[0]
+            .root
+            .children
+            .push(WidgetNode::new(Widget::RouteOutlet));
+
+        let modal = build_export_dialog(
+            &state,
+            Rc::new(move || project.clone()),
+            Rc::new(|| None),
+            noop_on_exported(),
+            Rc::new(|_| {}),
+        );
+
+        let mut tree = ViewTree::new(
+            View::new()
+                .style(Style::new().width(1400.0).height(900.0))
+                .child(modal),
+        )
+        .expect("root");
+        tree.set_overlay_resolver(Some(Box::new(lumina_ui::overlay::StandardResolver::new())));
+        let mut ctx = lumina::InteractionContext::new();
+        struct FixedMeasurer;
+        impl lumina::TextMeasurer for FixedMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _max_width: Option<f32>,
+                _font_weight: Option<u16>,
+                _font_family: Option<&str>,
+            ) -> (f32, f32) {
+                (text.len() as f32 * font_size * 0.6, line_height)
+            }
+        }
+        let mut measurer = FixedMeasurer;
+
+        state.open(Some("/tmp/lumina-export-owned-wrap"));
+        ctx.layout_frame(&mut tree, 1400.0, 900.0, 0.016, &mut measurer)
+            .expect("open layout");
+
+        let ov_tree = &tree.overlay("export-modal").expect("export modal").tree;
+        let (_, header) = ov_tree.view_by_key("dialog-shell-header").expect("header");
+        let modal_right = header.x + header.width;
+        let (_, owned_row) = ov_tree.view_by_key("export-owned-row").expect("owned row");
+        assert!(
+            owned_row.x + owned_row.width <= modal_right + 0.5,
+            "owned row overflowed modal: {owned_row:?} vs modal_right={modal_right}"
+        );
+        for key in [
+            "export-pill-src/app.rs",
+            "export-pill-locales/en-US.ftl",
+            "export-pill-locales/ar-SA.ftl",
+            "export-pill-Cargo.toml",
+            "export-pill-index.html",
+            "export-pill-.gitignore",
+        ] {
+            let (_, pill) = ov_tree
+                .view_by_key(key)
+                .unwrap_or_else(|| panic!("missing pill {key}"));
+            assert!(
+                pill.x + pill.width <= modal_right + 0.5,
+                "pill {key} overflowed modal right edge ({modal_right}): {pill:?}"
+            );
+            assert!(
+                pill.width >= 40.0 && pill.height >= 16.0,
+                "pill {key} crushed: {pill:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn export_dialog_clamps_within_720px_viewport() {
+        let state = ExportDialogState::new();
+        let project = Project::new("NarrowViewportExport");
+        let modal = build_export_dialog(
+            &state,
+            Rc::new(move || project.clone()),
+            Rc::new(|| None),
+            noop_on_exported(),
+            Rc::new(|_| {}),
+        );
+
+        let mut tree = ViewTree::new(
+            View::new()
+                .style(Style::new().width(720.0).height(640.0))
+                .child(modal),
+        )
+        .expect("root");
+        tree.set_overlay_resolver(Some(Box::new(lumina_ui::overlay::StandardResolver::new())));
+        let mut ctx = lumina::InteractionContext::new();
+        struct FixedMeasurer;
+        impl lumina::TextMeasurer for FixedMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _max_width: Option<f32>,
+                _font_weight: Option<u16>,
+                _font_family: Option<&str>,
+            ) -> (f32, f32) {
+                (text.len() as f32 * font_size * 0.6, line_height)
+            }
+        }
+        let mut measurer = FixedMeasurer;
+
+        state.open(Some("/tmp/lumina-export-720"));
+        ctx.layout_frame(&mut tree, 720.0, 640.0, 0.016, &mut measurer)
+            .expect("720px layout");
+
+        let ov = tree.overlay("export-modal").expect("export modal");
+        let (_, header) = ov.tree.view_by_key("dialog-shell-header").expect("header");
+        assert!(
+            header.width <= 720.0,
+            "Export dialog must clamp cleanly inside 720px viewport: {header:?}"
         );
     }
 }

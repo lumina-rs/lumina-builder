@@ -9,7 +9,7 @@ use lumina::{
     clone,
 };
 use lumina_ui::Radius;
-use lumina_ui::layout::label;
+use lumina_ui::layout::{hstack, label};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, ThemeContext};
 use lumina_ui::widgets;
@@ -754,10 +754,25 @@ pub(super) fn build_lint_overlay(
         let is_err = item.severity == crate::design_lint::LintSeverity::Error;
         let bg = if is_err { tc.error } else { tc.warning };
         let ink = lumina_ui::theme::best_ink(bg);
-        let text = if item.count > 1 {
-            format!("{} {}", item.severity.icon_glyph(), item.count)
+        let icon_view = widgets::icon(item.severity.icon_source())
+            .size(11.0)
+            .color(ink)
+            .build()
+            .with_style(|s| s.pointer_events(false));
+        let badge_content = if item.count > 1 {
+            hstack(vec![
+                icon_view,
+                label(item.count.to_string())
+                    .caption()
+                    .color(ink)
+                    .build()
+                    .with_style(|s| s.pointer_events(false)),
+            ])
+            .gap(Space::Px(2.0))
+            .build()
+            .with_style(|s| s.pointer_events(false).align(AlignItems::Center))
         } else {
-            item.severity.icon_glyph().to_string()
+            icon_view
         };
         let pill_w = if item.count > 1 { 30.0 } else { 18.0 };
         let pill_h = 18.0;
@@ -787,18 +802,13 @@ pub(super) fn build_lint_overlay(
                     .background(bg)
                     .border(1.0, tc.background.with_alpha(0.85))
                     .corner_radius(Radius::Full)
+                    .row()
                     .justify(JustifyContent::Center)
                     .align(AlignItems::Center)
                     .cursor(CursorStyle::Pointer)
                     .pointer_events(true),
             )
-            .child(
-                label(&text)
-                    .caption()
-                    .color(ink)
-                    .build()
-                    .with_style(|s| s.pointer_events(false)),
-            )
+            .child(badge_content)
             .on_click_event(clone!(
                 [item.node_id => nid, selection => sel, on_click_cb => cb],
                 move |_| {

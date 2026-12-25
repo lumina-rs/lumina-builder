@@ -11,15 +11,16 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, CapStyle, Color, CursorStyle, EventResult, FontWeight, Overflow, PointerEvent,
-    Role, Shape, Signal, StrokePattern, Style, StyleOverride, View, clone,
+    AlignItems, CapStyle, Color, CursorStyle, EventResult, FontWeight, JustifyContent, Overflow,
+    PointerEvent, Role, Shape, Signal, StrokePattern, Style, StyleOverride, View, clone,
 };
+use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration, Tooltip};
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant, ControlSize, MenuEntry, SelectOption, menu, menu_item, menu_separator,
-    scroll_view, select_items_with_state, select_option, with_control_size,
+    self, ButtonVariant, ControlSize, MenuEntry, SelectOption, icon, icon_button, menu, menu_item,
+    menu_separator, scroll_view, select_items_with_state, select_option, with_control_size,
 };
 use lumina_ui::{Radius, ScrollController, ScrollState, StateStore};
 
@@ -699,6 +700,7 @@ impl FlowViewState {
             )
         };
 
+        let wi = WidgetIcons::builtin();
         let bar_items: Vec<View> = vec![
             label("Screen Flow")
                 .typography(theme.text_style(TextTier::Body))
@@ -716,8 +718,9 @@ impl FlowViewState {
             spacer().into(),
             Tooltip::new("Zoom out flow graph")
                 .trigger(
-                    widgets::button("-")
-                        .variant(ButtonVariant::Ghost)
+                    icon_button(wi.minus, "Zoom out flow graph")
+                        .size(14.0)
+                        .color(tc.text_secondary)
                         .on_click(clone!([self => st], move || st.zoom_out()))
                         .build(),
                 )
@@ -733,8 +736,9 @@ impl FlowViewState {
                 .no_shrink(),
             Tooltip::new("Zoom in flow graph")
                 .trigger(
-                    widgets::button("+")
-                        .variant(ButtonVariant::Ghost)
+                    icon_button(wi.plus, "Zoom in flow graph")
+                        .size(14.0)
+                        .color(tc.text_secondary)
                         .on_click(clone!([self => st], move || st.zoom_in()))
                         .build(),
                 )
@@ -760,7 +764,8 @@ impl FlowViewState {
                 .no_shrink(),
             Tooltip::new("Add a new screen to the project")
                 .trigger(
-                    widgets::button("+ Screen")
+                    widgets::button("Screen")
+                        .icon(wi.plus)
                         .variant(ButtonVariant::Secondary)
                         .on_click(clone!([actions.add_screen => add], move || add()))
                         .build(),
@@ -814,6 +819,9 @@ impl FlowViewState {
         }
         let mut pair_seen: HashMap<(usize, Option<usize>), usize> = HashMap::new();
 
+        // Track placed edge pill rects `(cx, cy, w, h)` to avoid route pill collisions.
+        let mut placed_pills: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(edges.len() + 4);
+
         // 1. Edges layer (lines, arrowheads, clickable midpoint pills).
         for edge in edges {
             let key = pair_key(edge.source_screen_idx, edge.target_screen_idx);
@@ -849,6 +857,7 @@ impl FlowViewState {
                 pan,
                 zoom,
                 is_selected,
+                &mut placed_pills,
                 theme,
             );
             world_children.extend(edge_views);
@@ -869,7 +878,7 @@ impl FlowViewState {
             } else {
                 tc.secondary.with_alpha(0.75)
             };
-            let (p0, p1, mid) = if let Some(dst_pos) = target_pos {
+            let (p0, p1, raw_mid) = if let Some(dst_pos) = target_pos {
                 let (s0, s1) = screen_edge_anchors(src_pos, dst_pos, 18.0, pan, zoom);
                 (s0, s1, ((s0.0 + s1.0) * 0.5, (s0.1 + s1.1) * 0.5))
             } else {
@@ -892,29 +901,38 @@ impl FlowViewState {
                     .unwrap_or("Overlay")
                     .to_string()
             };
+            let mid = resolve_pill_collision(raw_mid, &pill_text, &mut placed_pills);
+            let pill_badge = View::new()
+                .style(
+                    Style::new()
+                        .padding_vh(Space::Px(2.0), Space::Px(6.0))
+                        .corner_radius(Radius::Px(8.0))
+                        .background(if is_broken {
+                            tc.error.with_alpha(0.18)
+                        } else {
+                            tc.secondary.with_alpha(0.14)
+                        })
+                        .border(1.0, line_color),
+                )
+                .child(
+                    label(pill_text)
+                        .tier(TextTier::Footnote)
+                        .color(if is_broken { tc.error } else { tc.secondary })
+                        .build(),
+                );
             world_children.push(
                 View::new()
                     .style(
                         Style::new()
                             .absolute()
-                            .left(mid.0 - 28.0)
-                            .top(mid.1 - 10.0)
-                            .padding_vh(Space::Px(2.0), Space::Px(6.0))
-                            .corner_radius(Radius::Px(8.0))
-                            .background(if is_broken {
-                                tc.error.with_alpha(0.18)
-                            } else {
-                                tc.secondary.with_alpha(0.14)
-                            })
-                            .border(1.0, line_color)
+                            .left(mid.0 - 160.0)
+                            .top(mid.1 - 11.0)
+                            .width(320.0)
+                            .row()
+                            .justify(JustifyContent::Center)
                             .pointer_events_none(),
                     )
-                    .child(
-                        label(pill_text)
-                            .font_size((theme.text_style(TextTier::Caption).size - 1.0).max(9.0))
-                            .color(if is_broken { tc.error } else { tc.secondary })
-                            .build(),
-                    ),
+                    .child(pill_badge),
             );
         }
 
@@ -1058,10 +1076,10 @@ impl FlowViewState {
         pan: (f32, f32),
         zoom: f32,
         is_selected: bool,
+        placed_pills: &mut Vec<(f32, f32, f32, f32)>,
         theme: &dyn lumina_ui::theme::Theme,
     ) -> Vec<View> {
         let tc = theme.colors();
-        let small = theme.text_style(TextTier::Caption);
         let is_broken = target_pos.is_none();
         let is_self_loop = edge.target_screen_idx == Some(edge.source_screen_idx);
 
@@ -1080,7 +1098,7 @@ impl FlowViewState {
 
         let card_w = (CARD_W * zoom).max(120.0);
         let card_h = (CARD_H * zoom).max(88.0);
-        let (p0, p1, label_pos) = if is_self_loop {
+        let (p0, p1, raw_label_pos) = if is_self_loop {
             let sx = src_pos[0] * zoom + pan.0;
             let sy = src_pos[1] * zoom + pan.1;
             let s0 = (sx + card_w * 0.35, sy);
@@ -1092,7 +1110,15 @@ impl FlowViewState {
             (s0, s1, mid)
         } else if let Some(dst_pos) = target_pos {
             let (s0, s1) = screen_edge_anchors(src_pos, dst_pos, fan_offset, pan, zoom);
-            let mid = ((s0.0 + s1.0) * 0.5, (s0.1 + s1.1) * 0.5);
+            // Stagger parallel/bidirectional edge pills along the segment so
+            // opposing routes between two screens stay legible.
+            let t = if total_in_pair > 1 {
+                (0.5 + (index_in_pair as f32 - (total_in_pair as f32 - 1.0) * 0.5) * 0.16)
+                    .clamp(0.28, 0.72)
+            } else {
+                0.5
+            };
+            let mid = (s0.0 + (s1.0 - s0.0) * t, s0.1 + (s1.1 - s0.1) * t);
             (s0, s1, mid)
         } else {
             // Broken target stub extending to the right of the source card.
@@ -1107,8 +1133,8 @@ impl FlowViewState {
         let mut views = Vec::with_capacity(4);
         if is_self_loop {
             // Three-segment loop above the card.
-            let c0 = (p0.0, label_pos.1);
-            let c1 = (p1.0, label_pos.1);
+            let c0 = (p0.0, raw_label_pos.1);
+            let c1 = (p1.0, raw_label_pos.1);
             views.push(line_segment_view(p0, c0, thickness, line_color, dashed));
             views.push(line_segment_view(c0, c1, thickness, line_color, dashed));
             views.push(line_segment_view(c1, p1, thickness, line_color, dashed));
@@ -1164,67 +1190,65 @@ impl FlowViewState {
             tc.border
         };
 
+        let label_pos = resolve_pill_collision(raw_label_pos, &pill_text, placed_pills);
         let src_idx = edge.source_screen_idx;
-        let pill_w_approx = (pill_text.len() as f32 * 6.5 + 18.0).max(52.0);
-        let pill = View::new()
-            .style(
-                Style::new()
-                    .absolute()
-                    .left(label_pos.0 - pill_w_approx * 0.5)
-                    .top(label_pos.1 - 12.0)
-                    .padding_vh(Space::Px(3.0), Space::Px(8.0))
-                    .corner_radius(Radius::Full)
-                    .background(pill_bg)
-                    .border(1.0, pill_border)
-                    .cursor(CursorStyle::Pointer),
-            )
-            .role(Role::Button)
-            .label(format!(
-                "{} to {} ({})",
-                edge.source_screen_name, edge.target_screen_name, pill_text
-            ))
-            .on_click_event(clone!(
-                [
-                    self.selection => sel_sig,
-                    edge.source_node_id => node_id,
-                    edge.event_name => ev_name,
-                ],
-                move |_| {
-                    sel_sig.set(FlowSelection::Edge {
-                        source_screen_idx: src_idx,
-                        source_node_id: node_id.clone(),
-                        event_name: ev_name.clone(),
-                    });
-                    EventResult::Consume
-                }
-            ))
-            .on_context_menu(clone!(
-                [
-                    self => st,
-                    edge.source_node_id => node_id,
-                    edge.event_name => ev_name,
-                ],
-                move |e: &PointerEvent| {
-                    st.selection.set(FlowSelection::Edge {
-                        source_screen_idx: src_idx,
-                        source_node_id: node_id.clone(),
-                        event_name: ev_name.clone(),
-                    });
-                    st.ctx_target.set(Some(FlowCtxTarget::Edge {
-                        source_screen_idx: src_idx,
-                        source_node_id: node_id.clone(),
-                        event_name: ev_name.clone(),
-                    }));
-                    st.ctx_position.set((e.x, e.y));
-                    st.ctx_visible.set(true);
-                    EventResult::Consume
-                }
-            ))
-            .child(
-                Tooltip::new("Click to inspect transition \u{00B7} Right-click for options")
-                    .trigger(
+        let pill = Tooltip::new("Click to inspect transition \u{00B7} Right-click for options")
+            .trigger(
+                View::new()
+                    .style(
+                        Style::new()
+                            .padding_vh(Space::Px(3.0), Space::Px(8.0))
+                            .corner_radius(Radius::Full)
+                            .background(pill_bg)
+                            .border(1.0, pill_border)
+                            .cursor(CursorStyle::Pointer)
+                            .pointer_events(true),
+                    )
+                    .role(Role::Button)
+                    .label(format!(
+                        "{} to {} ({})",
+                        edge.source_screen_name, edge.target_screen_name, pill_text
+                    ))
+                    .on_click_event(clone!(
+                        [
+                            self.selection => sel_sig,
+                            edge.source_node_id => node_id,
+                            edge.event_name => ev_name,
+                        ],
+                        move |_| {
+                            sel_sig.set(FlowSelection::Edge {
+                                source_screen_idx: src_idx,
+                                source_node_id: node_id.clone(),
+                                event_name: ev_name.clone(),
+                            });
+                            EventResult::Consume
+                        }
+                    ))
+                    .on_context_menu(clone!(
+                        [
+                            self => st,
+                            edge.source_node_id => node_id,
+                            edge.event_name => ev_name,
+                        ],
+                        move |e: &PointerEvent| {
+                            st.selection.set(FlowSelection::Edge {
+                                source_screen_idx: src_idx,
+                                source_node_id: node_id.clone(),
+                                event_name: ev_name.clone(),
+                            });
+                            st.ctx_target.set(Some(FlowCtxTarget::Edge {
+                                source_screen_idx: src_idx,
+                                source_node_id: node_id.clone(),
+                                event_name: ev_name.clone(),
+                            }));
+                            st.ctx_position.set((e.x, e.y));
+                            st.ctx_visible.set(true);
+                            EventResult::Consume
+                        }
+                    ))
+                    .child(
                         label(pill_text)
-                            .font_size((small.size - 0.5).max(10.0))
+                            .tier(TextTier::Footnote)
                             .color(pill_fg)
                             .weight(if is_selected {
                                 FontWeight::SemiBold
@@ -1232,10 +1256,22 @@ impl FlowViewState {
                                 FontWeight::Medium
                             })
                             .build(),
-                    )
-                    .build(),
-            );
-        views.push(pill);
+                    ),
+            )
+            .build();
+        let pill_host = View::new()
+            .style(
+                Style::new()
+                    .absolute()
+                    .left(label_pos.0 - 160.0)
+                    .top(label_pos.1 - 12.0)
+                    .width(320.0)
+                    .row()
+                    .justify(JustifyContent::Center)
+                    .pointer_events_none(),
+            )
+            .child(pill);
+        views.push(pill_host);
         views
     }
 
@@ -1254,7 +1290,6 @@ impl FlowViewState {
         theme: &dyn lumina_ui::theme::Theme,
     ) -> View {
         let tc = theme.colors();
-        let small = theme.text_style(TextTier::Caption);
 
         let sx = pos[0] * zoom + pan.0;
         let sy = pos[1] * zoom + pan.1;
@@ -1293,7 +1328,7 @@ impl FlowViewState {
                     )
                     .child(
                         label("Start")
-                            .font_size((small.size - 1.0).max(9.0))
+                            .tier(TextTier::Footnote)
                             .color(start_fg)
                             .weight(FontWeight::SemiBold)
                             .build(),
@@ -1312,7 +1347,7 @@ impl FlowViewState {
                     )
                     .child(
                         label(badge)
-                            .font_size((small.size - 1.0).max(9.0))
+                            .tier(TextTier::Footnote)
                             .color(tc.secondary)
                             .weight(FontWeight::SemiBold)
                             .build(),
@@ -1320,12 +1355,7 @@ impl FlowViewState {
             );
         }
 
-        let header = Tooltip::new(
-            "Click to inspect \u{00B7} Double-click to edit in Screens \u{00B7} Drag to arrange",
-        )
-        .trigger(hstack(header_children).gap(Space::Xs).build().fill_width())
-        .build()
-        .fill_width();
+        let header = hstack(header_children).gap(Space::Xs).build().fill_width();
 
         // Miniature wireframe preview of the screen's top-level children.
         let mut preview_bars: Vec<View> = Vec::new();
@@ -1342,7 +1372,7 @@ impl FlowViewState {
                     )
                     .child(
                         label(child_label)
-                            .font_size((small.size - 1.5).max(9.0))
+                            .tier(TextTier::Footnote)
                             .color(tc.text_secondary)
                             .truncate()
                             .build(),
@@ -1352,7 +1382,7 @@ impl FlowViewState {
         if preview_bars.is_empty() {
             preview_bars.push(
                 label("Empty screen")
-                    .font_size((small.size - 1.0).max(9.0))
+                    .tier(TextTier::Footnote)
                     .color(tc.text_secondary.with_alpha(0.6))
                     .build(),
             );
@@ -1378,19 +1408,19 @@ impl FlowViewState {
                 screen.width.round() as i32,
                 screen.height.round() as i32
             ))
-            .font_size((small.size - 1.0).max(9.0))
+            .tier(TextTier::Footnote)
             .color(tc.text_secondary)
             .build(),
             spacer().into(),
             label(format!("{outgoing} out \u{00B7} {incoming} in"))
-                .font_size((small.size - 1.0).max(9.0))
+                .tier(TextTier::Footnote)
                 .color(tc.text_secondary)
                 .build(),
         ])
         .build()
         .fill_width();
 
-        View::new()
+        let card = View::new()
             .style(
                 Style::new()
                     .absolute()
@@ -1487,7 +1517,13 @@ impl FlowViewState {
                 st.ctx_visible.set(true);
                 EventResult::Consume
             }))
-            .children(vec![header, wireframe, footer])
+            .children(vec![header, wireframe, footer]);
+
+        Tooltip::new(
+            "Click to inspect \u{00B7} Double-click to edit in Screens \u{00B7} Drag to arrange",
+        )
+        .trigger(card)
+        .build()
     }
 
     fn build_flow_inspector(
@@ -1694,7 +1730,8 @@ impl FlowViewState {
                         edit(screen_idx)
                     }))
                     .build(),
-                widgets::button("\u{25B6} Preview Here")
+                widgets::button("Preview Here")
+                    .icon(WidgetIcons::builtin().play)
                     .variant(ButtonVariant::Primary)
                     .on_click(clone!([actions.preview_screen => preview], move || {
                         preview(screen_idx)
@@ -1739,7 +1776,7 @@ impl FlowViewState {
                     .short_badge()
                     .unwrap_or("Overlay");
                 let text = format!(
-                    "{} ({badge}) \u{2192} {}",
+                    "{} ({badge}) to {}",
                     oref.event_name, oref.target_screen_name
                 );
                 let color = if oref.target_screen_idx.is_none() {
@@ -1795,7 +1832,7 @@ impl FlowViewState {
                     .short_badge()
                     .unwrap_or("Overlay");
                 rows.push(
-                    label(format!("{src_name} \u{2192} {} ({badge})", oref.event_name))
+                    label(format!("{src_name} to {} ({badge})", oref.event_name))
                         .caption()
                         .color(tc.text_secondary)
                         .truncate()
@@ -1830,17 +1867,36 @@ impl FlowViewState {
         let mut items = Vec::new();
         items.push(
             vstack(vec![
-                label(format!(
-                    "{} \u{2192} {}",
-                    edge.source_screen_name, edge.target_screen_name
-                ))
-                .body()
-                .color(if edge.target_screen_idx.is_none() {
-                    tc.error
-                } else {
-                    tc.text
-                })
-                .weight(FontWeight::Bold)
+                hstack(vec![
+                    label(&edge.source_screen_name)
+                        .body()
+                        .color(if edge.target_screen_idx.is_none() {
+                            tc.error
+                        } else {
+                            tc.text
+                        })
+                        .weight(FontWeight::Bold)
+                        .build(),
+                    icon(WidgetIcons::builtin().arrow_right)
+                        .size(12.0)
+                        .color(if edge.target_screen_idx.is_none() {
+                            tc.error
+                        } else {
+                            tc.text_secondary
+                        })
+                        .build()
+                        .no_shrink(),
+                    label(&edge.target_screen_name)
+                        .body()
+                        .color(if edge.target_screen_idx.is_none() {
+                            tc.error
+                        } else {
+                            tc.text
+                        })
+                        .weight(FontWeight::Bold)
+                        .build(),
+                ])
+                .gap(Space::Xs)
                 .build(),
                 label(format!(
                     "{} \u{00B7} {}",
@@ -1866,7 +1922,8 @@ impl FlowViewState {
             let mode = edge.mode;
             let eff_tr = edge.effective_transition;
             action_btns.push(
-                widgets::button("\u{25B6} Preview")
+                widgets::button("Preview")
+                    .icon(WidgetIcons::builtin().play)
                     .variant(ButtonVariant::Primary)
                     .on_click(clone!([actions.preview_edge => preview_edge], move || {
                         preview_edge(src_idx, target_idx, mode, eff_tr)
@@ -2038,10 +2095,11 @@ impl FlowViewState {
 
     fn edge_list_row(&self, edge: &NavEdge, theme: &dyn lumina_ui::theme::Theme) -> View {
         let tc = theme.colors();
-        let small = theme.text_style(TextTier::Caption);
+        let focus = theme.focus_ring();
         let is_broken = edge.target_screen_idx.is_none();
 
         let src_idx = edge.source_screen_idx;
+        let row_fg = if is_broken { tc.error } else { tc.text };
 
         View::new()
             .style(
@@ -2056,7 +2114,20 @@ impl FlowViewState {
                     .cursor(CursorStyle::Pointer),
             )
             .hover_style(StyleOverride::new().border(1.0, tc.primary))
+            .focused_style(
+                StyleOverride::new()
+                    .outline(focus.width, tc.focus_ring)
+                    .outline_offset(focus.offset),
+            )
+            .focusable(true)
             .role(Role::Button)
+            .label(format!(
+                "{} to {} ({} on {})",
+                edge.source_screen_name,
+                edge.target_screen_name,
+                edge.event_name,
+                edge.source_widget_label
+            ))
             .on_click_event(clone!(
                 [
                     self.selection => sel,
@@ -2096,18 +2167,34 @@ impl FlowViewState {
             ))
             .children(vec![
                 hstack(vec![
-                    label(format!(
-                        "{} \u{2192} {}",
-                        edge.source_screen_name, edge.target_screen_name
-                    ))
-                    .caption()
-                    .color(if is_broken { tc.error } else { tc.text })
-                    .weight(FontWeight::Medium)
-                    .truncate()
+                    hstack(vec![
+                        label(&edge.source_screen_name)
+                            .caption()
+                            .color(row_fg)
+                            .weight(FontWeight::Medium)
+                            .truncate()
+                            .build(),
+                        icon(WidgetIcons::builtin().arrow_right)
+                            .size(10.0)
+                            .color(if is_broken {
+                                tc.error
+                            } else {
+                                tc.text_secondary
+                            })
+                            .build()
+                            .no_shrink(),
+                        label(&edge.target_screen_name)
+                            .caption()
+                            .color(row_fg)
+                            .weight(FontWeight::Medium)
+                            .truncate()
+                            .build(),
+                    ])
+                    .gap(Space::Px(3.0))
                     .build()
                     .flex_fill(),
                     label(edge.effective_transition.short_label())
-                        .font_size((small.size - 1.0).max(9.0))
+                        .tier(TextTier::Footnote)
                         .color(crate::theme::accent_ink(tc.primary, tc.surface))
                         .build(),
                 ])
@@ -2118,12 +2205,44 @@ impl FlowViewState {
                     "{} \u{00B7} {}",
                     edge.source_widget_label, edge.event_name
                 ))
-                .font_size((small.size - 1.0).max(9.0))
+                .tier(TextTier::Footnote)
                 .color(tc.text_secondary)
                 .truncate()
                 .build(),
             ])
     }
+}
+
+/// Nudges an edge label midpoint vertically if it overlaps any previously
+/// placed midpoint pill rect `(cx, cy, w, h)`.
+fn resolve_pill_collision(
+    raw: (f32, f32),
+    pill_text: &str,
+    placed: &mut Vec<(f32, f32, f32, f32)>,
+) -> (f32, f32) {
+    let w = (pill_text.len() as f32 * 6.5 + 22.0).max(58.0);
+    let h = 24.0;
+    let overlaps = |cx: f32, cy: f32, placed: &[(f32, f32, f32, f32)]| -> bool {
+        placed.iter().any(|&(ox, oy, ow, oh)| {
+            (cx - ox).abs() < (w + ow) * 0.5 + 4.0 && (cy - oy).abs() < (h + oh) * 0.5 + 4.0
+        })
+    };
+    let mut best = raw;
+    if overlaps(best.0, best.1, placed) {
+        for step in 1..=6 {
+            let dy = step as f32 * 26.0;
+            if !overlaps(raw.0, raw.1 - dy, placed) {
+                best = (raw.0, raw.1 - dy);
+                break;
+            }
+            if !overlaps(raw.0, raw.1 + dy, placed) {
+                best = (raw.0, raw.1 + dy);
+                break;
+            }
+        }
+    }
+    placed.push((best.0, best.1, w, h));
+    best
 }
 
 // =============================================================================

@@ -37,6 +37,8 @@ pub struct VersionHistoryState {
     pub selected: Signal<Option<usize>>,
     /// Scroll position for the snapshot list.
     pub scroll: Signal<ScrollState>,
+    /// Scroll position for the details sidebar.
+    pub details_scroll: Signal<ScrollState>,
 }
 
 impl VersionHistoryState {
@@ -45,12 +47,14 @@ impl VersionHistoryState {
             visible: Signal::new(false),
             selected: Signal::new(None),
             scroll: Signal::new(ScrollState::new()),
+            details_scroll: Signal::new(ScrollState::new()),
         }
     }
 
     /// Opens the dialog and clears any previous selection.
     pub fn open(&self) {
         self.selected.set(None);
+        self.details_scroll.set(ScrollState::new());
         self.visible.set(true);
     }
 }
@@ -84,6 +88,10 @@ pub struct VersionHistoryActions {
 /// dynamically on open via `actions.list_snapshots`.
 pub fn build_version_history(state: &VersionHistoryState, actions: &VersionHistoryActions) -> View {
     crate::editor_ui::builder_modal(&state.visible, "version-history-modal")
+        .on_cancel(clone!([state => st], move || {
+            st.selected.set(None);
+            st.visible.set(false);
+        }))
         .content(clone!([state, actions], move || {
             let snapshots = (actions.list_snapshots)();
             build_dialog(&state, &actions, &snapshots)
@@ -160,7 +168,14 @@ fn build_dialog(
             )
             .child(scrollable);
 
-        let details = build_details(snapshots, selected_idx, selected_loaded.as_ref(), tc, small);
+        let details = build_details(
+            state,
+            snapshots,
+            selected_idx,
+            selected_loaded.as_ref(),
+            tc,
+            small,
+        );
 
         columns(vec![list_pane, details])
             .gap(Space::Lg)
@@ -216,7 +231,10 @@ fn build_dialog(
         .subtitle(subtitle_text)
         .size(dlg_w, dlg_h)
         .cancel_label("Cancel")
-        .on_cancel(clone!([state.visible => visible], move || visible.set(false)))
+        .on_cancel(clone!([state => st], move || {
+            st.selected.set(None);
+            st.visible.set(false);
+        }))
         .confirm_label("Restore Selected")
         .confirm_disabled(!restore_enabled)
         .on_confirm(clone!([do_restore], move || do_restore()))
@@ -319,6 +337,7 @@ fn snapshot_row(
 }
 
 fn build_details(
+    state: &VersionHistoryState,
     snapshots: &[SnapshotEntry],
     selected: Option<usize>,
     loaded: Option<&Result<Project, crate::project_file::ProjectFileError>>,
@@ -329,22 +348,24 @@ fn build_details(
         s.width(220.0)
             .min_width(220.0)
             .flex_shrink(0.0)
-            .padding(Space::Px(16.0))
+            .min_height(0.0)
+            .overflow(Overflow::Hidden)
             .background(tc.surface)
             .border(1.0, tc.border)
             .corner_radius(Radius::Px(6.0))
-            .min_height(0.0)
     };
 
     let entry = match selected.and_then(|i| snapshots.get(i)) {
         Some(e) => e,
         None => {
-            return View::new().style(panel_style(Style::new().column())).child(
-                label("Select a snapshot to see details.")
-                    .caption()
-                    .tertiary()
-                    .build(),
-            );
+            return View::new()
+                .style(panel_style(Style::new().column().padding(Space::Px(16.0))))
+                .child(
+                    label("Select a snapshot to see details.")
+                        .caption()
+                        .tertiary()
+                        .build(),
+                );
         }
     };
 
@@ -381,7 +402,7 @@ fn build_details(
                 small,
             ));
             items.push(
-                label("Restoring loads this snapshot as unsaved changes without overwriting your .lumina file until you Save.")
+                label("Restoring loads this snapshot as unsaved changes without overwriting your project file until you Save.")
                     .caption()
                     .tertiary()
                     .wrap()
@@ -395,14 +416,21 @@ fn build_details(
                     .color(tc.error)
                     .build(),
             );
-            items.push(label(e.to_string()).caption().tertiary().build());
+            items.push(label(e.to_string()).caption().tertiary().wrap().build());
         }
         None => {}
     }
 
-    View::new()
-        .style(panel_style(Style::new().column()))
-        .children(vec![vstack(items).gap(Space::Md).build().fill_width()])
+    let inner = vstack(items)
+        .gap(Space::Md)
+        .build()
+        .with_style(|s| s.width_percent(100.0).padding(Space::Px(16.0)));
+
+    scroll_view(inner)
+        .scroll(&state.details_scroll)
+        .key_prefix("version-history-details")
+        .build()
+        .with_style(panel_style)
 }
 
 fn detail_row(label_text: &str, value: &str, tc: &ThemeColors, small: TextMetrics) -> View {

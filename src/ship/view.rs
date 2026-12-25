@@ -869,8 +869,10 @@ impl DistributeViewState {
                     .build()
                     .fill_width(),
                 label(
-                    "Clicking Ship refreshes src/ui.rs and src/main.rs here while preserving Cargo.toml and src/app.rs.",
-                ).caption().tertiary()
+                    "Clicking Ship updates the generated UI files in this crate while preserving your custom app code and configuration.",
+                )
+                .caption()
+                .tertiary()
                 .build(),
             ],
             heading,
@@ -900,6 +902,8 @@ impl DistributeViewState {
         .build()
         .fill_width();
 
+        let theme = ThemeContext::current_theme();
+        let focus = theme.focus_ring();
         let mut target_rows: Vec<View> = vec![target_header];
         for target in [
             Platform::Macos,
@@ -976,6 +980,13 @@ impl DistributeViewState {
                     StyleOverride::new().background_overlay(tc.hover_overlay)
                 })
                 .role(Role::RadioButton)
+                .a11y_checked(selected)
+                .focusable(true)
+                .focused_style(
+                    StyleOverride::new()
+                        .outline(focus.width, tc.focus_ring)
+                        .outline_offset(focus.offset),
+                )
                 .label(format!("{name_lbl} target ({badge_text})"))
                 .on_click(clone!([self.selected_platform => sel_sig], move || {
                     sel_sig.set(target)
@@ -1023,6 +1034,13 @@ impl DistributeViewState {
                     })
                     .hover_style(StyleOverride::new().background(tc.hover_on(bg)))
                     .role(Role::Checkbox)
+                    .a11y_checked(is_on)
+                    .focusable(true)
+                    .focused_style(
+                        StyleOverride::new()
+                            .outline(focus.width, tc.focus_ring)
+                            .outline_offset(focus.offset),
+                    )
                     .label(format!("Format {}", format_display_label(fmt)))
                     .on_click(clone!([self => st], move || {
                         let unchanged = {
@@ -1069,7 +1087,7 @@ impl DistributeViewState {
                 fmt_items.push(
                     widgets::toggle(
                         &self.macos_background_app_toggle,
-                        "Background app (LSUIElement \u{2014} hide from Dock)",
+                        "Background app (hide from Dock and app switcher)",
                     )
                     .on_change(clone!([self => st], move |enabled| {
                         edit::commit(&st.project, &st.undo, &st.toasts, |p| {
@@ -1325,9 +1343,10 @@ impl DistributeViewState {
             ];
             if missing_api_key_path {
                 macos_sign_items.push(
-                    label("Set SHIP_APPLE_API_KEY_PATH in your environment before shipping — cargo-ship fails fast on partial API Key notarization credentials.")
+                    label("Set your App Store Connect API key path in the environment before shipping to complete notarization.")
                         .caption()
                         .color(tc.warning)
+                        .wrap()
                         .build()
                         .key("dist-macos-api-key-path-warning"),
                 );
@@ -1370,12 +1389,16 @@ impl DistributeViewState {
                 .fill_width(),
             );
             macos_sign_items.push(
-                label(
-                    "Secrets are never saved to .lumina files. For App Store Connect API Key notarization set SHIP_APPLE_API_KEY_PATH (and optionally SHIP_APPLE_API_KEY_ID, SHIP_APPLE_API_ISSUER); for Apple ID notarization set SHIP_APPLE_PASSWORD (and optionally SHIP_MACOS_SIGNING_IDENTITY, SHIP_APPLE_ID, SHIP_APPLE_TEAM_ID).",
-                )
-                .caption()
-                .tertiary()
-                .build(),
+                Tooltip::new("For App Store Connect API Key notarization set SHIP_APPLE_API_KEY_PATH; for Apple ID notarization set SHIP_APPLE_PASSWORD in your environment.")
+                    .key("dist-macos-secrets-tip")
+                    .trigger(
+                        label("Secrets and passwords stay in your OS keychain or environment variables and are never saved to project files.")
+                            .caption()
+                            .tertiary()
+                            .wrap()
+                            .build(),
+                    )
+                    .build(),
             );
             sections.push(section_card(
                 "Signing & Notarization (macOS)",
@@ -1415,7 +1438,7 @@ impl DistributeViewState {
                             }))
                             .build(),
                     ),
-                    label("Certificates and passwords stay outside .lumina project files.")
+                    label("Certificates and passwords stay outside project files.")
                         .caption()
                         .tertiary()
                         .build(),
@@ -1638,20 +1661,29 @@ impl DistributeViewState {
             );
         }
 
+        let sub_label = label(&sub_text)
+            .caption()
+            .color(sub_color)
+            .truncate()
+            .selectable(true)
+            .build()
+            .with_style(|s| s.width_percent(100.0).min_width(0.0));
+        let sub_view = if stored_path.is_some() {
+            Tooltip::new(sub_text)
+                .key("dist-app-icon-path-tip")
+                .trigger(sub_label)
+                .build()
+                .fill_width()
+        } else {
+            sub_label
+        };
+
         let details = vstack(vec![
             hstack(header_row)
                 .gap(Space::Xs)
                 .build()
                 .with_style(|s| s.width_percent(100.0).min_width(0.0)),
-            label(sub_text)
-                .caption()
-                .color(sub_color)
-                .build()
-                .with_style(|s| {
-                    s.width_percent(100.0)
-                        .min_width(0.0)
-                        .overflow(Overflow::Hidden)
-                }),
+            sub_view,
             hstack(btn_row).gap(Space::Xs).build(),
         ])
         .gap(Space::Xs)
@@ -1801,7 +1833,12 @@ impl DistributeViewState {
                     .color(tc.text)
                     .weight(FontWeight::SemiBold)
                     .build(),
-                label(subtitle).caption().color(subtitle_color).build(),
+                label(&subtitle)
+                    .caption()
+                    .color(subtitle_color)
+                    .truncate()
+                    .build()
+                    .with_style(|s| s.min_width(0.0)),
             ])
             .gap(Space::Px(2.0))
             .build()
@@ -2027,7 +2064,18 @@ impl DistributeViewState {
                         .gap(Space::Sm)
                         .build()
                         .fill_width(),
-                        label(&path_str).tier(TextTier::Caption).build(),
+                        Tooltip::new(&path_str)
+                            .key(format!("dist-artifact-path-{}", artifact.format))
+                            .trigger(
+                                label(&path_str)
+                                    .tier(TextTier::Caption)
+                                    .truncate()
+                                    .selectable(true)
+                                    .build()
+                                    .with_style(|s| s.width_percent(100.0).min_width(0.0)),
+                            )
+                            .build()
+                            .fill_width(),
                     ])
                     .gap(Space::Xs)
                     .build()
@@ -2189,7 +2237,8 @@ impl DistributeViewState {
                             };
                             label(&line.text)
                                 .caption()
-                                .font_family("monospace")
+                                .monospace()
+                                .selectable(true)
                                 .color(color)
                                 .weight(if line.kind == LogKind::Stage {
                                     FontWeight::SemiBold

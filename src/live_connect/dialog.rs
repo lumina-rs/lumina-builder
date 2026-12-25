@@ -4,7 +4,7 @@ use lumina::{FontWeight, Overflow, View, clone};
 use lumina_ui::layout::{label, vstack};
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, AlertVariant, ButtonVariant, ControlSize, alert, dialog_shell,
+    self, AlertVariant, ButtonVariant, ControlSize, alert, dialog_shell, scroll_view,
     segmented_control_controlled, text_input, with_control_size,
 };
 
@@ -191,12 +191,19 @@ fn build_connect_dialog_content_inner(state: &LiveConnectState) -> View {
         ConnectionStatus::Disconnected => {}
     }
 
-    let body = vstack(body_items).gap(Space::Md).build().with_style(|s| {
+    let body = scroll_view(
+        vstack(body_items)
+            .gap(Space::Md)
+            .build()
+            .with_style(|s| s.width_percent(100.0).padding(Space::Lg)),
+    )
+    .key_prefix("live-connect-dialog")
+    .build()
+    .with_style(|s| {
         s.width_percent(100.0)
             .flex_grow(1.0)
             .min_height(0.0)
             .overflow(Overflow::Hidden)
-            .padding(Space::Lg)
     });
 
     let density = theme.density().scale;

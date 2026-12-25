@@ -2,10 +2,22 @@
 //! (*Ergonomics, Copy & Safety Rules*).
 //!
 //! Scans user-facing UI string literals in `src/` (`label`, `button`, `alert`,
-//! `section_header`, `dialog_shell` title, `.tooltip(...)`, and `tooltip(_, text)`)
-//! and fails if any literal leaks Markdown backticks, raw Rust `{:?}` debug
-//! formatting, banned developer jargon (`i18n`, `Fork`, `pole`), or hardcoded
-//! `"⌘"` / `"Alt+"` shortcuts in Builder chrome tooltips.
+//! `confirm_dialog`, `alert_dialog`, `input_dialog`, `disclosure_group*`,
+//! `checkbox`, `toggle`, `icon_button`, `empty_state`, `menu_item`,
+//! `select_option`, `tab`, `section_header`, `dialog_shell`, `Tooltip::new`,
+//! `.tooltip(...)`, `tooltip(_, text)`, `tipped(_, text)`, `toasts.*`,
+//! `show_*_toast`, `*_with_tip`, `.subtitle(...)`, `.placeholder(...)`,
+//! `.detail(...)`, `.confirm_label(...)`, `.cancel_label(...)`, `.ok_label(...)`,
+//! `.description(...)`, `.label(...)`, `.title(...)`, `.header(...)`,
+//! `push_issue`) and fails if any literal leaks Markdown backticks, raw Rust
+//! `{:?}` debug formatting, banned developer/code jargon (`AppBuilder::`,
+//! `LSUIElement`, `toggle_color_scheme`, `src/ui.rs`, `src/main.rs`, `.lumina`,
+//! `Responder Chain`, `BCP-47`, `z-order`, `UTF-16`, `Polarity`, `i18n`,
+//! `Fork`, `pole`, `a11y`, `slots::`, `tnum`, `enum variant`), raw ASCII/Unicode
+//! fallback glyphs (`->`, `▶`, `✕`, `⚠`, `●`, `☰`, `⇄`, `⋮⋮`, `….`, `◇`,
+//! `🔗`, `+ ` button prefixes, raw `×` close labels), or hardcoded shortcut
+//! strings (`⌘`, `Ctrl+`, `Alt+`, `Shift+`, `⇧`) outside `shortcuts.rs` /
+//! `keybindings.rs` / `#[cfg(test)]`.
 //!
 //! Add `// copy-hygiene: allow` on the same line for an intentional exception.
 
@@ -35,6 +47,104 @@ struct Violation {
     call: String,
     rule: &'static str,
     literal: String,
+}
+
+fn unescape_rust_string(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let n = bytes.len();
+    let mut out = String::with_capacity(n);
+    let mut i = 0usize;
+    while i < n {
+        if bytes[i] != b'\\' {
+            let ch = raw[i..].chars().next().unwrap_or('\0');
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        i += 1;
+        if i >= n {
+            out.push('\\');
+            break;
+        }
+        match bytes[i] {
+            b'\\' => {
+                out.push('\\');
+                i += 1;
+            }
+            b'"' => {
+                out.push('"');
+                i += 1;
+            }
+            b'\'' => {
+                out.push('\'');
+                i += 1;
+            }
+            b'n' => {
+                out.push('\n');
+                i += 1;
+            }
+            b'r' => {
+                out.push('\r');
+                i += 1;
+            }
+            b't' => {
+                out.push('\t');
+                i += 1;
+            }
+            b'0' => {
+                out.push('\0');
+                i += 1;
+            }
+            b'\n' => {
+                i += 1;
+                while i < n && (bytes[i] == b' ' || bytes[i] == b'\t') {
+                    i += 1;
+                }
+            }
+            b'x' if i + 2 < n => {
+                if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                    && let Ok(val) = u8::from_str_radix(hex, 16)
+                {
+                    out.push(val as char);
+                    i += 3;
+                } else {
+                    out.push('\\');
+                    out.push('x');
+                    i += 1;
+                }
+            }
+            b'u' if i + 1 < n && bytes[i + 1] == b'{' => {
+                let mut j = i + 2;
+                let mut hex = String::new();
+                while j < n && bytes[j] != b'}' {
+                    if bytes[j] != b'_' {
+                        hex.push(bytes[j] as char);
+                    }
+                    j += 1;
+                }
+                if j < n
+                    && bytes[j] == b'}'
+                    && !hex.is_empty()
+                    && hex.len() <= 6
+                    && let Ok(code) = u32::from_str_radix(&hex, 16)
+                    && let Some(ch) = char::from_u32(code)
+                {
+                    out.push(ch);
+                    i = j + 1;
+                } else {
+                    out.push('\\');
+                    out.push('u');
+                    i += 1;
+                }
+            }
+            other => {
+                out.push('\\');
+                out.push(other as char);
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 fn tokenize(src: &str) -> Vec<Token> {
@@ -159,7 +269,7 @@ fn tokenize(src: &str) -> Vec<Token> {
             }
             out.push(Token {
                 kind: TokenKind::Str,
-                text: src[content_start..content_end].to_owned(),
+                text: unescape_rust_string(&src[content_start..content_end]),
                 line: start_line,
             });
             continue;
@@ -278,7 +388,7 @@ fn check_literal(
     file: &str,
     line: usize,
     call: &str,
-    is_tooltip: bool,
+    _is_tooltip: bool,
     lit: &str,
     violations: &mut Vec<Violation>,
 ) {
@@ -292,6 +402,8 @@ fn check_literal(
         });
     };
 
+    let lower = lit.to_ascii_lowercase();
+
     if lit.contains('`') {
         push("literal Markdown backtick in UI text");
     }
@@ -301,17 +413,115 @@ fn check_literal(
     if contains_word(lit, "i18n", true) {
         push("developer abbreviation `i18n` in UI text (use plain language)");
     }
-    if lit.to_ascii_lowercase().contains("bcp-47") || lit.to_ascii_lowercase().contains("bcp 47") {
+    if lower.contains("bcp-47") || lower.contains("bcp 47") {
         push("RFC jargon `BCP-47` in UI text (use `language code`)");
     }
-    if contains_word(lit, "Fork", false) {
+    if contains_word(lit, "fork", true)
+        || contains_word(lit, "forked", true)
+        || contains_word(lit, "auto-forks", true)
+    {
         push("Git jargon `Fork` in UI text (use `Customize in Project`)");
     }
     if contains_word(lit, "pole", true) {
         push("internal term `pole` in UI text (use `Light mode` / `Dark mode`)");
     }
-    if is_tooltip && (lit.contains('⌘') || lit.contains("Alt+")) {
-        push("hardcoded shortcut glyph in tooltip (use `ActionRegistry` / `keybindings`)");
+    if contains_word(lit, "polarity", true) {
+        push("internal term `Polarity` in UI text (use `Appearance` / `Tone`)");
+    }
+    if contains_word(lit, "a11y", true) {
+        push("developer abbreviation `a11y` in UI text (spell out `Accessibility`)");
+    }
+    if lit.contains("AppBuilder::") {
+        push("internal Rust API `AppBuilder::` in UI text");
+    }
+    if lower.contains("lsuielement") {
+        push("internal macOS key `LSUIElement` in UI text");
+    }
+    if lit.contains("toggle_color_scheme") {
+        push("internal Rust identifier `toggle_color_scheme` in UI text");
+    }
+    if lit.contains("src/ui.rs") || lit.contains("src/main.rs") {
+        push("internal file path `src/ui.rs` / `src/main.rs` in UI text");
+    }
+    if lower.contains(".lumina") {
+        push("raw file extension `.lumina` in UI text (use `project file` / `trace capture`)");
+    }
+    if lower.contains("responder chain") {
+        push("internal jargon `Responder Chain` in UI text");
+    }
+    if lower.contains("z-order") {
+        push("internal layout jargon `z-order` in UI text");
+    }
+    if lower.contains("utf-16") {
+        push("encoding jargon `UTF-16` in UI text");
+    }
+    if lower.contains("enum variant") {
+        push("internal Rust jargon `enum variant` in UI text");
+    }
+    if lit.contains("slots::") {
+        push("internal Rust path `slots::` in UI text");
+    }
+    if lit.contains("nav.back()") {
+        push("internal Rust call `nav.back()` in UI text");
+    }
+    if contains_word(lit, "tnum", true) {
+        push("OpenType tag `tnum` in UI text (use `Tabular Numbers`)");
+    }
+    if lit.contains("min_width") || lit.contains("min_height") || lit.contains("max_width") {
+        push("internal style field name (`min_width`/`min_height`/`max_width`) in UI text");
+    }
+    if lit.contains("->") {
+        push("raw ASCII arrow `->` in UI text");
+    }
+    if lit.contains('\u{25B6}') {
+        push("raw Unicode triangle `▶` in UI text (use vector SVG icon)");
+    }
+    if lit.contains('\u{2715}') {
+        push("raw Unicode cross `✕` in UI text (use vector SVG icon)");
+    }
+    if lit.contains('\u{26A0}') {
+        push("raw Unicode warning `⚠` in UI text (use vector SVG icon)");
+    }
+    if lit.contains('\u{25CF}') {
+        push("raw Unicode bullet `●` in UI text (use vector view/icon)");
+    }
+    if lit.contains('\u{2630}') {
+        push("raw Unicode menu glyph `☰` in UI text (use vector SVG icon)");
+    }
+    if lit.contains('\u{21C4}') {
+        push("raw Unicode arrows `⇄` in UI text (use vector SVG icon)");
+    }
+    if lit.contains("\u{22EE}\u{22EE}") {
+        push("raw Unicode grip `⋮⋮` in UI text (use vector SVG icon)");
+    }
+    if lit.contains("\u{2026}.") || lit.contains("....") {
+        push("malformed punctuation `….` in UI text");
+    }
+    if lit.contains('\u{25C7}') {
+        push("raw Unicode diamond `◇` in UI text (use vector SVG icon)");
+    }
+    if lit.contains('\u{1F517}') {
+        push("emoji link `🔗` in UI text (use vector SVG icon)");
+    }
+    if matches!(call, "button" | "menu_item") && lit.starts_with("+ ") {
+        push("raw `+ ` prefix on button/menu label (use `.icon(WidgetIcons::builtin().plus)`)");
+    }
+    if lit == "\u{00D7}"
+        || lit.ends_with(" \u{00D7}")
+        || (matches!(call, "button" | "menu_item") && lit.ends_with('\u{00D7}'))
+    {
+        push("raw `×` close label in UI text (use vector close SVG icon)");
+    }
+
+    let skip_shortcut_check = file.ends_with("shortcuts.rs") || file.ends_with("keybindings.rs");
+    if !skip_shortcut_check
+        && (lit.contains('⌘')
+            || lit.contains("Ctrl+")
+            || lit.contains("Alt+")
+            || lit.contains("Shift+")
+            || lit.contains('⇧'))
+    {
+        push("hardcoded shortcut string in UI text (use `ActionRegistry` / `Shortcut::display`)");
     }
 }
 
@@ -320,6 +530,7 @@ fn check_literal(
 fn ui_text_arg_spec(tokens: &[Token], idx: usize) -> Option<(&'static [usize], bool)> {
     const ARG0: &[usize] = &[0];
     const ARG1: &[usize] = &[1];
+    const ARG0_1: &[usize] = &[0, 1];
     const LINT_ARGS: &[usize] = &[7, 8];
 
     let name = tokens[idx].text.as_str();
@@ -348,25 +559,52 @@ fn ui_text_arg_spec(tokens: &[Token], idx: usize) -> Option<(&'static [usize], b
         return Some((ARG0, false));
     }
     match (name, is_method) {
-        ("label" | "button" | "alert" | "section_header" | "dialog_shell", false) => {
-            Some((ARG0, false))
-        }
-        ("subtitle" | "placeholder", true) => Some((ARG0, false)),
+        (
+            "label"
+            | "button"
+            | "badge"
+            | "alert"
+            | "section_header"
+            | "dialog_shell"
+            | "disclosure_group"
+            | "disclosure_group_controlled"
+            | "empty_state"
+            | "menu_item"
+            | "menu_bar_item"
+            | "select_option"
+            | "select_items_with_state"
+            | "tab"
+            | "tabs"
+            | "segmented_control"
+            | "segmented_control_controlled"
+            | "segmented_control_static"
+            | "show_error_toast"
+            | "show_info_toast"
+            | "show_warning_toast"
+            | "show_success_toast",
+            false,
+        ) => Some((ARG0, false)),
+        ("confirm_dialog" | "alert_dialog" | "input_dialog", false) => Some((ARG0_1, false)),
+        ("checkbox" | "toggle" | "switch" | "icon_button", false) => Some((ARG1, false)),
+        (
+            "subtitle" | "placeholder" | "detail" | "confirm_label" | "cancel_label" | "ok_label"
+            | "description" | "label" | "title" | "header",
+            true,
+        ) => Some((ARG0, false)),
         ("tooltip", true) => Some((ARG0, true)),
-        ("tooltip", false) => Some((ARG1, true)),
+        ("tooltip" | "tipped", false) => Some((ARG1, true)),
+        ("toggle_row_with_tip" | "slider_num_row_with_tip" | "select_row_with_tip", false) => {
+            Some((ARG0_1, true))
+        }
         ("push_issue", false) => Some((LINT_ARGS, false)),
         _ => None,
     }
 }
 
 fn scan_source(file_label: &str, src: &str) -> Vec<Violation> {
-    // Exclude inline `#[cfg(test)]` modules at the bottom of source files.
-    let code = match src.find("#[cfg(test)]") {
-        Some(pos) => &src[..pos],
-        None => src,
-    };
+    let code = strip_cfg_test_items(src);
     let lines: Vec<&str> = code.lines().collect();
-    let tokens = tokenize(code);
+    let tokens = tokenize(&code);
     let mut violations = Vec::new();
 
     for idx in 0..tokens.len() {
@@ -433,7 +671,10 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
         } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
             let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
             // Skip pure unit-test modules and sample project data (canvas demo widgets).
-            if file_name == "tests.rs" || file_name == "sample.rs" {
+            if file_name == "tests.rs"
+                || file_name == "sample.rs"
+                || file_name == "test_harness_e2e.rs"
+            {
                 continue;
             }
             out.push(path);
@@ -516,4 +757,273 @@ fn view() {
 "#;
     let found = scan_source("sample.rs", ok);
     assert!(found.is_empty(), "expected no violations, got: {found:#?}");
+}
+
+#[test]
+fn catches_expanded_jargon_glyphs_and_hardcoded_shortcuts() {
+    let bad = r#"
+fn view() {
+    let _ = label("Uses AppBuilder::transparent");
+    let _ = checkbox(false, "Background app (LSUIElement)");
+    let _ = label("Calls toggle_color_scheme()");
+    let _ = label("Edits src/ui.rs and src/main.rs");
+    let _ = label("Saved to .lumina file");
+    let _ = label("Responder Chain scratchpad");
+    let _ = label("Higher z-order");
+    let _ = label("Offset UTF-16");
+    let _ = label("Surface Polarity");
+    let _ = button("+ Screen");
+    let _ = button("×");
+    let _ = label("▶ Preview");
+    let _ = label("✕ 0 · ⚠ 1 · ● Live");
+    let _ = label("☰ · ⇄ · ⋮⋮ · ….");
+    let _ = label("File -> Recover");
+    let _ = label("Press Shift+G");
+    let _ = label("Press Ctrl+S");
+}
+"#;
+    let found = scan_source("ui_view.rs", bad);
+    assert!(
+        found.len() >= 17,
+        "expected violations for all expanded rules, got {}: {found:#?}",
+        found.len()
+    );
+}
+
+#[test]
+fn catches_unicode_and_hex_escaped_glyphs_and_shortcuts() {
+    let bad = concat!(
+        "fn view() {\n",
+        "    let _ = label(\"SR \\u{26A0}\");\n",
+        "    let _ = label(\"Save (\\u{2318}D)\");\n",
+        "    let _ = button(\"\\u{2715}\");\n",
+        "    let _ = label(\"Use \\x60key\\x60 here\");\n",
+        "}\n",
+    );
+    let found = scan_source("escaped_ui.rs", bad);
+    assert_eq!(
+        found.len(),
+        4,
+        "expected 4 violations for escaped glyphs/shortcuts/backticks, got {}: {found:#?}",
+        found.len()
+    );
+}
+
+#[test]
+fn cfg_test_in_comment_does_not_truncate_production_scan() {
+    let src = r#"
+// Note: #[cfg(test)] is stripped only when it annotates an actual test item.
+fn view() {
+    let _ = badge("i18n");
+    let _ = switch(false, "Fork");
+}
+#[cfg(test)]
+mod tests {
+    fn helper() {
+        let _ = label("i18n inside tests is ignored");
+    }
+}
+"#;
+    let found = scan_source("comment_before_prod.rs", src);
+    assert_eq!(
+        found.len(),
+        2,
+        "expected violations after comment mentioning #[cfg(test)], got {found:#?}"
+    );
+}
+
+fn strip_cfg_test_items(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let n = bytes.len();
+    let mut out = String::with_capacity(n);
+    let mut i = 0usize;
+
+    let blank_span = |buf: &mut String, slice: &str| {
+        for ch in slice.chars() {
+            buf.push(if ch == '\n' { '\n' } else { ' ' });
+        }
+    };
+
+    let skip_string_or_comment = |pos: usize| -> Option<usize> {
+        if pos >= n {
+            return None;
+        }
+        let b = bytes[pos];
+        if b == b'/' && pos + 1 < n && bytes[pos + 1] == b'/' {
+            let mut j = pos + 2;
+            while j < n && bytes[j] != b'\n' {
+                j += 1;
+            }
+            return Some(j);
+        }
+        if b == b'/' && pos + 1 < n && bytes[pos + 1] == b'*' {
+            let mut depth = 1usize;
+            let mut j = pos + 2;
+            while j < n && depth > 0 {
+                if bytes[j] == b'/' && j + 1 < n && bytes[j + 1] == b'*' {
+                    depth += 1;
+                    j += 2;
+                } else if bytes[j] == b'*' && j + 1 < n && bytes[j + 1] == b'/' {
+                    depth -= 1;
+                    j += 2;
+                } else {
+                    j += 1;
+                }
+            }
+            return Some(j);
+        }
+        let raw_prefix = if b == b'r' {
+            Some(1usize)
+        } else if b == b'b' && pos + 1 < n && bytes[pos + 1] == b'r' {
+            Some(2usize)
+        } else {
+            None
+        };
+        if let Some(plen) = raw_prefix {
+            let mut j = pos + plen;
+            let mut hashes = 0usize;
+            while j < n && bytes[j] == b'#' {
+                hashes += 1;
+                j += 1;
+            }
+            if j < n && bytes[j] == b'"' {
+                j += 1;
+                while j < n {
+                    if bytes[j] == b'"' {
+                        let mut h = 0usize;
+                        while h < hashes && j + 1 + h < n && bytes[j + 1 + h] == b'#' {
+                            h += 1;
+                        }
+                        if h == hashes {
+                            return Some(j + 1 + hashes);
+                        }
+                    }
+                    j += 1;
+                }
+                return Some(n);
+            }
+        }
+        if b == b'"' || (b == b'b' && pos + 1 < n && bytes[pos + 1] == b'"') {
+            let mut j = pos + if b == b'b' { 2 } else { 1 };
+            while j < n {
+                if bytes[j] == b'\\' {
+                    j += 2;
+                } else if bytes[j] == b'"' {
+                    return Some(j + 1);
+                } else {
+                    j += 1;
+                }
+            }
+            return Some(n);
+        }
+        None
+    };
+
+    while i < n {
+        if let Some(next_i) = skip_string_or_comment(i) {
+            out.push_str(&src[i..next_i]);
+            i = next_i;
+            continue;
+        }
+        if src[i..].starts_with("#[cfg(test)]") || src[i..].starts_with("#[cfg(all(test") {
+            let item_start = i;
+            let mut j = i;
+            // Consume stacked attributes before the item body.
+            loop {
+                while j < n && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j + 1 < n && bytes[j] == b'#' && bytes[j + 1] == b'[' {
+                    let mut adepth = 1usize;
+                    j += 2;
+                    while j < n && adepth > 0 {
+                        if let Some(nx) = skip_string_or_comment(j) {
+                            j = nx;
+                            continue;
+                        }
+                        match bytes[j] {
+                            b'[' => adepth += 1,
+                            b']' => adepth -= 1,
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                    continue;
+                }
+                break;
+            }
+            // Skip until `;` at brace depth 0 (e.g. `mod tests;`) or matching `}` of `{ ... }`.
+            let mut bdepth = 0usize;
+            while j < n {
+                if let Some(nx) = skip_string_or_comment(j) {
+                    j = nx;
+                    continue;
+                }
+                match bytes[j] {
+                    b'{' => {
+                        bdepth += 1;
+                        j += 1;
+                    }
+                    b'}' => {
+                        bdepth = bdepth.saturating_sub(1);
+                        j += 1;
+                        if bdepth == 0 {
+                            break;
+                        }
+                    }
+                    b';' if bdepth == 0 => {
+                        j += 1;
+                        break;
+                    }
+                    _ => j += 1,
+                }
+            }
+            blank_span(&mut out, &src[item_start..j]);
+            i = j;
+            continue;
+        }
+        let ch = src[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
+}
+
+fn scan_source_full_production(file_label: &str, src: &str) -> Vec<Violation> {
+    scan_source(file_label, src)
+}
+
+#[test]
+fn builder_ui_copy_full_file_and_expanded_widgets_hygiene() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src_dir = manifest_dir.join("src");
+    let mut files = Vec::new();
+    collect_rs_files(&src_dir, &mut files);
+    files.sort();
+
+    let mut all_violations = Vec::new();
+    for path in files {
+        let rel = path
+            .strip_prefix(manifest_dir)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        let src = fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        all_violations.extend(scan_source_full_production(&rel, &src));
+    }
+
+    if !all_violations.is_empty() {
+        let mut msg = String::from(
+            "UI copy-hygiene violations found in production code after `#[cfg(test)]` items or in expanded widget builders:\n",
+        );
+        for v in &all_violations {
+            msg.push_str(&format!(
+                "  {}:{} [{}] {}: {:?}\n",
+                v.file, v.line, v.call, v.rule, v.literal
+            ));
+        }
+        panic!("{msg}");
+    }
 }

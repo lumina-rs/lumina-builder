@@ -120,6 +120,15 @@ pub struct PreferencesState {
     /// Monotonic revision bumped whenever settings or recent projects change,
     /// so reactive views (Welcome screen, Projects recent count) refresh.
     settings_revision: Signal<u64>,
+
+    /// Live keybinding registry for dynamic shortcut tooltips.
+    actions: lumina_ui::ActionRegistry,
+
+    /// Staged one-shot maintenance actions applied only on Save (keeps Save/Cancel consistent).
+    pending_clear_template: Signal<bool>,
+    pending_clear_recent: Signal<bool>,
+    clear_recent_armed: Signal<bool>,
+    pending_reset_guides: Signal<bool>,
 }
 
 impl PreferencesState {
@@ -233,7 +242,19 @@ impl PreferencesState {
             live,
             shared_settings,
             settings_revision,
+            actions: crate::keybindings::default_registry(),
+            pending_clear_template: Signal::new(false),
+            pending_clear_recent: Signal::new(false),
+            clear_recent_armed: Signal::new(false),
+            pending_reset_guides: Signal::new(false),
         }
+    }
+
+    /// Attaches the live [`ActionRegistry`](lumina_ui::ActionRegistry) so
+    /// tooltips display current user keybindings.
+    pub fn with_actions(mut self, actions: lumina_ui::ActionRegistry) -> Self {
+        self.actions = actions;
+        self
     }
 
     /// Returns the shared settings cell backing this preferences dialog.
@@ -384,6 +405,10 @@ impl PreferencesState {
         if let Some(snapshot) = self.open_snapshot.get_untracked() {
             self.apply_settings(&snapshot);
         }
+        self.pending_clear_template.set(false);
+        self.pending_clear_recent.set(false);
+        self.clear_recent_armed.set(false);
+        self.pending_reset_guides.set(false);
         self.open_snapshot.set(None);
         self.visible.set(false);
     }
@@ -395,10 +420,24 @@ impl PreferencesState {
         {
             let mut settings = self.shared_settings.borrow_mut();
             self.apply_to(&mut settings);
+            if self.pending_clear_template.get_untracked() {
+                settings.project.clear_project_template();
+            }
+            if self.pending_clear_recent.get_untracked() {
+                #[cfg(not(target_arch = "wasm32"))]
+                settings.project.clear_recent();
+            }
+            if self.pending_reset_guides.get_untracked() {
+                settings.editor.reset_seen_view_guides();
+            }
             if let Err(e) = settings.save() {
                 eprintln!("Failed to save preferences: {e}");
             }
         }
+        self.pending_clear_template.set(false);
+        self.pending_clear_recent.set(false);
+        self.clear_recent_armed.set(false);
+        self.pending_reset_guides.set(false);
         self.settings_revision.update(|r| *r += 1);
         self.open_snapshot.set(None);
         self.visible.set(false);
@@ -550,16 +589,23 @@ impl PreferencesState {
         .with_style(|s| s.flex_grow(1.0).min_height(0.0).width_percent(100.0));
 
         // ── Footer leading action ───────────────────────────────────────
-        let reset_btn = widgets::button("Reset All to Defaults")
-            .variant(widgets::ButtonVariant::Ghost)
-            .on_click(clone!([self => state], move || {
-                let defaults = Settings::default();
-                state.apply_settings(&defaults);
-            }))
-            .build();
+        let reset_btn = Tooltip::new(
+            "Reset all preferences in this dialog to factory defaults (click Save to apply)",
+        )
+        .key("prefs-reset-all-tip")
+        .trigger(
+            widgets::button("Reset All to Defaults")
+                .variant(widgets::ButtonVariant::Secondary)
+                .on_click(clone!([self => state], move || {
+                    let defaults = Settings::default();
+                    state.apply_settings(&defaults);
+                }))
+                .build(),
+        )
+        .build();
 
         let density = theme.density().scale;
-        let dlg_w = 600.0_f32.min(820.0 / density);
+        let dlg_w = 660.0_f32.min(860.0 / density);
         let dlg_h = 460.0_f32.min(580.0 / density);
         dialog_shell("Preferences", body_row)
             .size(dlg_w, dlg_h)
@@ -1123,20 +1169,20 @@ impl PreferencesState {
         let save_in_crate_def = defaults.project.save_project_in_crate_default;
         let save_in_crate_row = toggle_row_resettable(
             Tooltip::new(
-                "When exporting an unsaved project to a Rust crate, pre-check saving the .lumina file inside it.",
+                "When exporting an unsaved project to a Rust crate, pre-check saving its project file inside the folder.",
             )
             .key("prefs-tip-save-in-crate")
             .trigger(
                 widgets::toggle(
                     &self.save_project_in_crate_default,
-                    "Default to saving .lumina inside exported crate",
+                    "Save project file inside exported crate by default",
                 )
                 .build(),
             )
             .build(),
             field_reset_btn(
                 "save-in-crate",
-                "Default to saving .lumina inside exported crate",
+                "Save project file inside exported crate by default",
                 save_in_crate_modified,
                 clone!(
                     [self.save_project_in_crate_default => sig],
@@ -1151,30 +1197,31 @@ impl PreferencesState {
             .project
             .last_project_template
             .clone();
-        let tpl_summary = match &remembered_tpl {
-            Some(tpl) => format!("Next new project: {}", tpl.summary()),
-            None => "No project template remembered yet (defaults to Frosted / Obsidian \u{00B7} 480\u{00D7}720).".to_string(),
+        let pending_clear_tpl = self.pending_clear_template.get();
+        let tpl_summary = if pending_clear_tpl {
+            "Remembered template will clear when you Save.".to_string()
+        } else {
+            match &remembered_tpl {
+                Some(tpl) => format!("Next new project: {}", tpl.summary()),
+                None => "No project template remembered yet (defaults to Frosted / Obsidian \u{00B7} 480\u{00D7}720).".to_string(),
+            }
         };
-        let clear_tpl_btn = widgets::button("Clear")
-            .variant(widgets::ButtonVariant::Secondary)
-            .size(widgets::ControlSize::Small)
-            .disabled(remembered_tpl.is_none())
-            .build()
-            .key("prefs-clear-template")
-            .on_click(clone!(
-                [self.shared_settings => shared, self.settings_revision => rev],
-                move || {
-                    {
-                        let mut s = shared.borrow_mut();
-                        s.project.clear_project_template();
-                        #[cfg(not(test))]
-                        if let Err(e) = s.save() {
-                            eprintln!("Failed to save preferences: {e}");
-                        }
-                    }
-                    rev.update(|r| *r = r.wrapping_add(1));
-                }
-            ));
+        let clear_tpl_btn = widgets::button(if pending_clear_tpl {
+            "Undo Clear"
+        } else {
+            "Clear"
+        })
+        .variant(widgets::ButtonVariant::Secondary)
+        .size(widgets::ControlSize::Small)
+        .disabled(remembered_tpl.is_none() && !pending_clear_tpl)
+        .build()
+        .key("prefs-clear-template")
+        .on_click(clone!(
+            [self.pending_clear_template => pending],
+            move || {
+                pending.update(|v| *v = !*v);
+            }
+        ));
         let tpl_status_row = hstack(vec![
             label(&tpl_summary).caption().wrap().build().flex_fill(),
             clear_tpl_btn,
@@ -1207,7 +1254,7 @@ impl PreferencesState {
         let autosave_hint = {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                "Drafts flush ~5 seconds after you pause and at least once per interval without overwriting your .lumina file."
+                "Drafts flush ~5 seconds after you pause and at least once per interval without overwriting your saved project file."
             }
             #[cfg(target_arch = "wasm32")]
             {
@@ -1354,7 +1401,7 @@ impl PreferencesState {
                 ),
             ));
             items.push(
-                label("Snapshots are stored in a local version history folder alongside each saved .lumina file.")
+                label("Snapshots are stored in a local version history folder alongside each saved project file.")
                     .caption()
                     .tertiary()
                     .wrap()
@@ -1365,37 +1412,67 @@ impl PreferencesState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let recent_count = self.shared_settings.borrow().project.recent_projects.len();
-            let summary = match recent_count {
-                0 => "No recent projects stored.".to_string(),
-                1 => "1 recent project stored.".to_string(),
-                n => format!("{n} recent projects stored."),
+            let pending_clear = self.pending_clear_recent.get();
+            let armed = self.clear_recent_armed.get();
+            let summary = if pending_clear {
+                "Recent projects list will clear when you Save.".to_string()
+            } else {
+                match recent_count {
+                    0 => "No recent projects stored.".to_string(),
+                    1 => "1 recent project stored.".to_string(),
+                    n => format!("{n} recent projects stored."),
+                }
             };
             let summary_lbl = label(&summary)
                 .caption()
                 .build()
                 .with_style(|s| s.flex_grow(1.0));
 
-            let clear_btn = widgets::button("Clear Recent")
-                .variant(widgets::ButtonVariant::Secondary)
-                .disabled(recent_count == 0)
-                .on_click(clone!(
-                    [self.shared_settings => shared, self.settings_revision => rev],
-                    move || {
-                        {
-                            let mut s = shared.borrow_mut();
-                            s.project.clear_recent();
-                            if let Err(e) = s.save() {
-                                eprintln!("Failed to save preferences: {e}");
-                            }
+            let recent_actions: View = if pending_clear {
+                widgets::button("Undo Clear")
+                    .variant(widgets::ButtonVariant::Secondary)
+                    .on_click(clone!(
+                        [self.pending_clear_recent => pending, self.clear_recent_armed => armed_sig],
+                        move || {
+                            pending.set(false);
+                            armed_sig.set(false);
                         }
-                        rev.update(|r| *r += 1);
-                    }
-                ))
-                .build();
+                    ))
+                    .build()
+            } else if armed {
+                hstack(vec![
+                    widgets::button("Keep")
+                        .variant(widgets::ButtonVariant::Secondary)
+                        .on_click(clone!([self.clear_recent_armed => armed_sig], move || {
+                            armed_sig.set(false);
+                        }))
+                        .build(),
+                    widgets::button("Confirm Clear")
+                        .variant(widgets::ButtonVariant::Danger)
+                        .on_click(clone!(
+                            [self.pending_clear_recent => pending, self.clear_recent_armed => armed_sig],
+                            move || {
+                                armed_sig.set(false);
+                                pending.set(true);
+                            }
+                        ))
+                        .build(),
+                ])
+                .gap(Space::Xs)
+                .build()
+            } else {
+                widgets::button("Clear Recent")
+                    .variant(widgets::ButtonVariant::Secondary)
+                    .disabled(recent_count == 0)
+                    .on_click(clone!([self.clear_recent_armed => armed_sig], move || {
+                        armed_sig.set(true);
+                    }))
+                    .build()
+            };
 
             items.push(section_heading("Recent Projects", tc.text, body));
             items.push(
-                hstack(vec![summary_lbl, clear_btn])
+                hstack(vec![summary_lbl, recent_actions])
                     .gap(Space::Sm)
                     .build()
                     .fill_width(),
@@ -1411,32 +1488,32 @@ impl PreferencesState {
         let small = theme.text_style(TextTier::Caption);
 
         let _ = self.settings_revision.get();
+        let _ = self.actions.revision().get();
         let total_guides = crate::materials_view::WorkspaceMode::ALL.len();
         let seen_guides = self.shared_settings.borrow().editor.seen_view_guide_count();
-        let guide_summary = match seen_guides {
-            0 => "No view guides opened yet.".to_string(),
-            n if n == total_guides => format!("All {total_guides} view guides viewed."),
-            n => format!("{n} of {total_guides} view guides viewed."),
+        let pending_reset_guides = self.pending_reset_guides.get();
+        let guide_summary = if pending_reset_guides {
+            "View guide indicators will reset when you Save.".to_string()
+        } else {
+            match seen_guides {
+                0 => "No view guides opened yet.".to_string(),
+                n if n == total_guides => format!("All {total_guides} view guides viewed."),
+                n => format!("{n} of {total_guides} view guides viewed."),
+            }
         };
 
-        let reset_indicators_btn = widgets::button("Reset Indicators")
-            .variant(widgets::ButtonVariant::Secondary)
-            .disabled(seen_guides == 0)
-            .on_click(clone!(
-                [self.shared_settings => shared, self.settings_revision => rev],
-                move || {
-                    {
-                        let mut s = shared.borrow_mut();
-                        s.editor.reset_seen_view_guides();
-                        #[cfg(not(test))]
-                        if let Err(e) = s.save() {
-                            eprintln!("Failed to save preferences: {e}");
-                        }
-                    }
-                    rev.update(|r| *r = r.wrapping_add(1));
-                }
-            ))
-            .build();
+        let reset_indicators_btn = widgets::button(if pending_reset_guides {
+            "Undo Reset"
+        } else {
+            "Reset Indicators"
+        })
+        .variant(widgets::ButtonVariant::Secondary)
+        .disabled(seen_guides == 0 && !pending_reset_guides)
+        .on_click(clone!(
+            [self.pending_reset_guides => pending],
+            move || pending.update(|v| *v = !*v)
+        ))
+        .build();
 
         let guides_row = hstack(vec![
             label(&guide_summary).caption().build().flex_fill(),
@@ -1509,9 +1586,11 @@ impl PreferencesState {
                 .tertiary()
                 .build(),
             toggle_row_resettable(
-                Tooltip::new(
-                    "Display a subtle adaptive reference grid on the canvas pasteboard (Shift+G).",
-                )
+                Tooltip::new(crate::keybindings::tooltip_with_shortcut(
+                    "Display a subtle adaptive reference grid on the canvas pasteboard",
+                    &self.actions,
+                    crate::keybindings::VIEW_CANVAS_GRID,
+                ))
                 .key("prefs-tip-grid-visible")
                 .trigger(
                     widgets::toggle(&self.grid_visible, "Show canvas pasteboard grid")

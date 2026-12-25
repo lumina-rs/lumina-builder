@@ -14,6 +14,24 @@ use super::{
     compute_artboard_layout,
 };
 
+fn format_delete_undo_toast(
+    deleted_names: &[String],
+    actions: &lumina_ui::ActionRegistry,
+) -> String {
+    let undo_sc = actions
+        .shortcut_display(crate::keybindings::EDIT_UNDO)
+        .unwrap_or_else(|| crate::shortcuts::undo().display());
+    let count = deleted_names.len();
+    if count == 1 {
+        format!(
+            "Deleted \"{}\" \u{2014} press {undo_sc} to undo",
+            deleted_names[0]
+        )
+    } else {
+        format!("Deleted {count} widgets \u{2014} press {undo_sc} to undo")
+    }
+}
+
 impl CanvasState {
     // ── Zoom Operations ────────────────────────────────────────────────
 
@@ -283,18 +301,25 @@ impl CanvasState {
             return;
         }
 
-        // Collect IDs to delete (skip locked)
+        // Collect IDs to delete (skip root and locked nodes)
         let proj = self.project.get();
         let Some(root) = self.active_root(&proj) else {
             return;
         };
+        let mut deleted_names: Vec<String> = Vec::new();
         let ids_to_delete: Vec<String> = sel
             .iter()
-            .filter(|id| {
-                root.find_state_root_owner(id).is_none()
-                    && root.find_node(id).map(|n| !n.locked).unwrap_or(false)
+            .filter_map(|id| {
+                if *id == root.id.0 || root.find_state_root_owner(id).is_some() {
+                    return None;
+                }
+                let node = root.find_node(id)?;
+                if node.locked {
+                    return None;
+                }
+                deleted_names.push(node.display_name().to_string());
+                Some(id.clone())
             })
-            .cloned()
             .collect();
 
         if ids_to_delete.is_empty()
@@ -307,13 +332,16 @@ impl CanvasState {
             return;
         }
 
-        if !ids_to_delete.is_empty() {
-            self.edit_active_root(|root| {
+        if !ids_to_delete.is_empty()
+            && self.edit_active_root(|root| {
                 for id in &ids_to_delete {
                     root.remove_node(id);
                 }
-            });
+            })
+        {
             self.prune_active_states();
+            self.toasts
+                .info(format_delete_undo_toast(&deleted_names, &self.actions));
         }
         self.selection.update(|s| s.clear());
     }
@@ -884,5 +912,111 @@ impl CanvasState {
                 overrides.clear();
             }
         });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::theme::StudioTheme;
+    use crate::undo::UndoStack;
+    use lumina::Signal;
+    use lumina_ui::theme::ThemeContext;
+    use lumina_ui::widgets::ToastHost;
+
+    #[test]
+    fn delete_selected_emits_undo_toast_for_single_and_multi_and_skips_locked() {
+        let theme = StudioTheme::light();
+        ThemeContext::set_current(ThemeContext::new(theme.clone(), theme));
+
+        let mut proj = Project::new("Delete Toast");
+        let n1 = WidgetNode::new(Widget::Label {
+            text: "First".into(),
+        })
+        .with_name("Primary Title");
+        let n2 = WidgetNode::new(Widget::Label {
+            text: "Second".into(),
+        });
+        let n3 = WidgetNode::new(Widget::Label {
+            text: "Third".into(),
+        });
+        let mut locked = WidgetNode::new(Widget::Label {
+            text: "Locked".into(),
+        });
+        locked.locked = true;
+        let id1 = n1.id.0.clone();
+        let id2 = n2.id.0.clone();
+        let id3 = n3.id.0.clone();
+        let locked_id = locked.id.0.clone();
+        proj.screens[0].root.children.extend([n1, n2, n3, locked]);
+
+        let toasts = ToastHost::new();
+        let canvas = CanvasState::new(
+            Signal::new(proj),
+            Signal::new(0),
+            Rc::new(RefCell::new(UndoStack::new())),
+            toasts.clone(),
+        );
+
+        // Locked-only selection must not delete or emit an undo toast.
+        canvas.selection.update(|s| {
+            s.insert(locked_id.clone());
+        });
+        canvas.delete_selected();
+        assert_eq!(toasts.visible_count(), 0);
+        assert!(
+            canvas.project.get_untracked().screens[0]
+                .root
+                .find_node(&locked_id)
+                .is_some()
+        );
+
+        // Single delete emits named undo toast.
+        canvas.selection.update(|s| {
+            s.insert(id1.clone());
+        });
+        canvas.delete_selected();
+        assert_eq!(toasts.visible_count(), 1);
+        assert!(
+            canvas.project.get_untracked().screens[0]
+                .root
+                .find_node(&id1)
+                .is_none()
+        );
+
+        // Multi-delete emits count undo toast.
+        canvas.selection.update(|s| {
+            s.insert(id2.clone());
+            s.insert(id3.clone());
+        });
+        canvas.delete_selected();
+        assert_eq!(toasts.visible_count(), 2);
+        assert!(
+            canvas.project.get_untracked().screens[0]
+                .root
+                .find_node(&id2)
+                .is_none()
+        );
+        assert!(
+            canvas.project.get_untracked().screens[0]
+                .root
+                .find_node(&id3)
+                .is_none()
+        );
+
+        // Undo toast message reflects registry binding or default undo shortcut.
+        let undo_sc = crate::shortcuts::undo().display();
+        let single_msg = format_delete_undo_toast(&["Primary Title".into()], &canvas.actions);
+        assert!(
+            single_msg.contains("Deleted \"Primary Title\"") && single_msg.contains(&undo_sc),
+            "unexpected single toast message: {single_msg}"
+        );
+        let multi_msg =
+            format_delete_undo_toast(&["Second".into(), "Third".into()], &canvas.actions);
+        assert!(
+            multi_msg.contains("Deleted 2 widgets") && multi_msg.contains(&undo_sc),
+            "unexpected multi toast message: {multi_msg}"
+        );
     }
 }

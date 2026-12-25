@@ -1479,7 +1479,6 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
         pill_children.push(hud_divider(tc.border));
         let focus = theme.focus_ring();
         let report_btn = View::new()
-            .key("focus-hud-audit-report")
             .role(Role::Button)
             .label("Open Accessibility Audit Report")
             .style(
@@ -1509,8 +1508,12 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
                     .with_style(|s| s.pointer_events_none()),
             )
             .on_click(on_report);
+        #[cfg(not(target_arch = "wasm32"))]
+        let audit_report_tip = "Open full Accessibility Audit Report (HTML / PDF / JSON)";
+        #[cfg(target_arch = "wasm32")]
+        let audit_report_tip = "Open full Accessibility Audit Report (HTML / JSON)";
         pill_children.push(
-            Tooltip::new("Open full Accessibility Audit Report (HTML / PDF / JSON)")
+            Tooltip::new(audit_report_tip)
                 .key("focus-hud-audit-report")
                 .placement(OverlayAlignment::Bottom)
                 .trigger(report_btn)
@@ -1559,6 +1562,27 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
             (false, true) => "Screen reader warning: widget has no semantic accessibility role",
             (false, false) => "Synthesized screen reader announcement for the focused widget",
         };
+        let badge_content = if warn {
+            hstack(vec![
+                widgets::icon(icons.warning)
+                    .size(10.0)
+                    .color(badge_fg)
+                    .build(),
+                label("Screen Reader")
+                    .typography(caption)
+                    .color(badge_fg)
+                    .weight(FontWeight::SemiBold)
+                    .build(),
+            ])
+            .gap(Space::Px(3.0))
+            .build()
+        } else {
+            label("Screen Reader")
+                .typography(caption)
+                .color(badge_fg)
+                .weight(FontWeight::SemiBold)
+                .build()
+        };
         let sr_badge = Tooltip::new(sr_tip)
             .placement(OverlayAlignment::Bottom)
             .trigger(
@@ -1569,16 +1593,12 @@ pub fn build_focus_hud(props: FocusHudProps<'_>, theme: &dyn Theme) -> View {
                             .padding_vh(Space::Px(0.0), Space::Px(5.0))
                             .background(badge_bg)
                             .corner_radius(Radius::Px(3.0))
-                            .center()
+                            .row()
+                            .justify(JustifyContent::Center)
+                            .align(AlignItems::Center)
                             .flex_shrink(0.0),
                     )
-                    .child(
-                        label(if warn { "SR \u{26A0}" } else { "Screen Reader" })
-                            .typography(caption)
-                            .color(badge_fg)
-                            .weight(FontWeight::SemiBold)
-                            .build(),
-                    ),
+                    .child(badge_content),
             )
             .build()
             .no_shrink();

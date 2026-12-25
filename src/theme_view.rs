@@ -994,13 +994,14 @@ impl ThemeViewState {
                     self.app_theme_idx.set(Some(AppTheme::Custom.index()));
                     self.refresh_chrome_preview();
                     self.toasts.success(format!(
-                        "Forked {} into project",
+                        "Copied theme \u{201C}{}\u{201D} into project",
                         builtin_display_name(slug)
                     ));
                 }
             }
             Err(err) => {
-                self.toasts.error(format!("Theme fork error: {err}"));
+                self.toasts
+                    .error(format!("Could not customize theme: {err}"));
             }
         }
     }
@@ -1019,7 +1020,7 @@ impl ThemeViewState {
             return;
         }
         self.edit_doc(|_, _| {});
-        self.toasts.success("Forked theme into project");
+        self.toasts.success("Copied theme into project");
     }
 
     /// Resets all sparse overrides on the active custom theme back to its base.

@@ -12,11 +12,11 @@ use lumina::{
     AlignItems, EventResult, JustifyContent, Overflow, Rect, Signal, Style, StyleOverride, View,
     clone,
 };
-use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
+use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    ButtonVariant, ControlSize, ScrollController, ToastHost, button, icon_button,
+    ButtonVariant, ControlSize, ScrollAxis, ScrollController, ToastHost, button, icon, icon_button,
     interactive_surface, scroll_view, with_control_size,
 };
 use lumina_ui::{ActionRegistry, Radius, StyledText};
@@ -249,18 +249,29 @@ impl LintPanelState {
             } else {
                 tc.text_tertiary
             };
-            let text = format!("{} {count}", sev.icon_glyph());
+            let count_text = count.to_string();
             let tip = if active {
                 format!("Showing {} only — click to clear filter", sev.label())
             } else {
                 format!("Filter by {} ({count})", sev.label())
             };
             let pill = interactive_surface(
-                label(&text)
-                    .caption()
-                    .color(fg)
-                    .build()
-                    .with_style(|s| s.pointer_events(false)),
+                hstack([
+                    icon(sev.icon_source())
+                        .size(11.0)
+                        .color(fg)
+                        .build()
+                        .with_style(|s| s.pointer_events(false)),
+                    label(&count_text)
+                        .caption()
+                        .color(fg)
+                        .build()
+                        .with_style(|s| s.pointer_events(false)),
+                ])
+                .gap(Space::Px(4.0))
+                .align(AlignItems::Center)
+                .build()
+                .with_style(|s| s.pointer_events(false)),
             )
             .key(format!("lint-sev-{}", sev.label().to_ascii_lowercase()))
             .label(format!("Filter {} ({count})", sev.label()))
@@ -326,12 +337,7 @@ impl LintPanelState {
             .no_shrink()
         };
 
-        let mut header_items = vec![
-            label("Design Lint")
-                .typography(heading)
-                .color(tc.text)
-                .build()
-                .no_shrink(),
+        let mut filter_items = vec![
             make_sev_pill(LintSeverity::Error, err_count, tc.error),
             make_sev_pill(LintSeverity::Warning, warn_count, tc.warning),
             make_sev_pill(LintSeverity::Info, info_count, tc.text_secondary),
@@ -345,7 +351,7 @@ impl LintPanelState {
             make_cat_chip(None, "All"),
         ];
         for cat in LintCategory::ALL {
-            header_items.push(make_cat_chip(Some(cat), cat.label()));
+            filter_items.push(make_cat_chip(Some(cat), cat.label()));
         }
 
         if let Some(ref nid) = node_filter {
@@ -355,15 +361,26 @@ impl LintPanelState {
                     .find_map(|s| s.root.find_node(nid).map(|n| n.display_name().to_string()))
             });
             let chip_label = match widget_name {
-                Some(ref name) => format!("Widget: {name} \u{00D7}"),
-                None => "Widget filter \u{00D7}".to_string(),
+                Some(ref name) => format!("Widget: {name}"),
+                None => "Widget filter".to_string(),
             };
             let chip = interactive_surface(
-                label(&chip_label)
-                    .caption()
-                    .color(pill_fg)
-                    .build()
-                    .with_style(|s| s.pointer_events(false)),
+                hstack([
+                    label(&chip_label)
+                        .caption()
+                        .color(pill_fg)
+                        .build()
+                        .with_style(|s| s.pointer_events(false)),
+                    icon(lumina_ui::WidgetIcons::builtin().close)
+                        .size(10.0)
+                        .color(pill_fg)
+                        .build()
+                        .with_style(|s| s.pointer_events(false)),
+                ])
+                .gap(Space::Px(4.0))
+                .align(AlignItems::Center)
+                .build()
+                .with_style(|s| s.pointer_events(false)),
             )
             .key("lint-node-filter-chip")
             .label("Clear widget filter")
@@ -374,13 +391,31 @@ impl LintPanelState {
             .on_click(clone!([self.node_filter => nf_sig], move || nf_sig.set(None)))
             .build()
             .no_shrink();
-            header_items.push(
+            filter_items.push(
                 crate::editor_ui::tipped(chip, "Click to clear widget filter and show all issues")
                     .no_shrink(),
             );
         }
 
-        header_items.push(spacer().into());
+        let filter_strip = scroll_view(
+            hstack(filter_items)
+                .gap(Space::Sm)
+                .align(AlignItems::Center)
+                .build(),
+        )
+        .axis(ScrollAxis::Horizontal)
+        .show_scrollbar(false)
+        .build()
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0).height(24.0));
+
+        let mut header_items = vec![
+            label("Design Lint")
+                .typography(heading)
+                .color(tc.text)
+                .build()
+                .no_shrink(),
+            filter_strip,
+        ];
 
         // Direct toggle for on-canvas lint badges right where lint issues are reviewed.
         let badges_on = self.badges_visible.get();
@@ -455,7 +490,6 @@ impl LintPanelState {
             Tooltip::new(badges_tip)
                 .trigger(badges_pill)
                 .build()
-                .key("lint-badges-toggle")
                 .no_shrink(),
         );
 
@@ -474,8 +508,12 @@ impl LintPanelState {
             .on_click(clone!([on_report => cb], move || cb()))
             .build()
             .no_shrink();
+            #[cfg(not(target_arch = "wasm32"))]
+            let report_tip = "Open Accessibility Audit Report (HTML / PDF / JSON)";
+            #[cfg(target_arch = "wasm32")]
+            let report_tip = "Open Accessibility Audit Report (HTML / JSON)";
             header_items.push(
-                Tooltip::new("Open Accessibility Audit Report (HTML / PDF / JSON)")
+                Tooltip::new(report_tip)
                     .trigger(report_pill)
                     .build()
                     .key("lint-a11y-report-tip")
@@ -573,14 +611,27 @@ impl LintPanelState {
             .collect();
 
         let list_content = if matching.is_empty() {
+            let is_clean_state = !show_suppressed
+                && sev_filter.is_none()
+                && cat_filter.is_none()
+                && node_filter.is_none();
             let empty_msg = if show_suppressed {
                 "No suppressed issues."
-            } else if sev_filter.is_some() || cat_filter.is_some() || node_filter.is_some() {
+            } else if !is_clean_state {
                 "No design lint issues match the current filters."
             } else {
-                "\u{2713} No design lint issues detected."
+                "No design lint issues detected."
             };
-            let mut empty_items = vec![
+            let mut empty_items = Vec::new();
+            if is_clean_state {
+                empty_items.push(
+                    icon(lumina_ui::WidgetIcons::builtin().checkmark)
+                        .size(14.0)
+                        .color(tc.success)
+                        .build(),
+                );
+            }
+            empty_items.push(
                 label(empty_msg)
                     .body()
                     .color(if report.active_count() == 0 && !show_suppressed {
@@ -589,7 +640,7 @@ impl LintPanelState {
                         tc.text_secondary
                     })
                     .build(),
-            ];
+            );
             if sev_filter.is_some()
                 || cat_filter.is_some()
                 || node_filter.is_some()
@@ -666,8 +717,8 @@ impl LintPanelState {
                     .flex_shrink(0.0),
             )
             .child(
-                label(issue.severity.icon_glyph())
-                    .caption()
+                icon(issue.severity.icon_source())
+                    .size(12.0)
                     .color(sev_color)
                     .build(),
             );

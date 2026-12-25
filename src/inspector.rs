@@ -163,6 +163,8 @@ pub struct InspectorState {
     /// Active light/dark preview pole (shared with `CanvasState::preview_pole`) for
     /// real-time WCAG contrast feedback in color editors (§1.8).
     preview_pole: Signal<crate::theme_editor::ThemePole>,
+    /// Action registry for formatting live shortcut hints in undo toasts.
+    actions: lumina_ui::ActionRegistry,
 }
 
 impl InspectorState {
@@ -233,7 +235,14 @@ impl InspectorState {
             )),
             custom_widgets_revision: Signal::new(0),
             preview_pole: Signal::new(crate::theme_editor::ThemePole::Light),
+            actions: crate::keybindings::default_registry(),
         }
+    }
+
+    /// Cancels and closes any pending modified-state deletion dialog.
+    pub(crate) fn cancel_delete_state(&self) {
+        self.pending_delete_state.set(None);
+        self.delete_state_modal_visible.set(false);
     }
 
     /// Connects the inspector to the shared active-component signal and master/detach callbacks.
@@ -317,6 +326,12 @@ impl InspectorState {
     /// Shares the active artboard index signal with the canvas (§1.10).
     pub fn with_active_artboard(mut self, active_artboard: Signal<usize>) -> Self {
         self.active_artboard = active_artboard;
+        self
+    }
+
+    /// Connects the Inspector to the shared live `ActionRegistry` for dynamic shortcut hints.
+    pub fn with_actions(mut self, actions: lumina_ui::ActionRegistry) -> Self {
+        self.actions = actions;
         self
     }
 
@@ -441,7 +456,7 @@ impl InspectorState {
             return Err("Selected widget not found".to_string());
         };
         if owner.states.contains_key(name) {
-            return Err(format!("State `{name}` already exists"));
+            return Err(format!("State \"{name}\" already exists"));
         }
         if owner
             .states
@@ -449,7 +464,7 @@ impl InspectorState {
             .any(|k| state_variant_name(k) == new_variant)
         {
             return Err(format!(
-                "Collides with existing enum variant `{new_variant}`"
+                "Conflicts with generated code name \"{new_variant}\""
             ));
         }
 
@@ -499,6 +514,13 @@ impl InspectorState {
         if !committed {
             return;
         }
+        let undo_shortcut = self
+            .actions
+            .shortcut_display(crate::keybindings::EDIT_UNDO)
+            .unwrap_or_else(|| crate::shortcuts::undo().display());
+        self.toasts.info(format!(
+            "Deleted state \"{state_name}\" — press {undo_shortcut} to undo"
+        ));
         if was_active {
             self.active_states.update(|map| {
                 map.remove(owner_id);
@@ -534,10 +556,10 @@ impl InspectorState {
             return Err("Selected widget not found".to_string());
         };
         if !owner.states.contains_key(old_name) {
-            return Err(format!("State `{old_name}` not found"));
+            return Err(format!("State \"{old_name}\" not found"));
         }
         if owner.states.contains_key(new_name) {
-            return Err(format!("State `{new_name}` already exists"));
+            return Err(format!("State \"{new_name}\" already exists"));
         }
         if owner
             .states
@@ -546,7 +568,7 @@ impl InspectorState {
             .any(|k| state_variant_name(k) == new_variant)
         {
             return Err(format!(
-                "Collides with existing enum variant `{new_variant}`"
+                "Conflicts with generated code name \"{new_variant}\""
             ));
         }
 
@@ -701,15 +723,7 @@ impl InspectorState {
                     self.scroll.scroll_signal().set(ScrollState::new());
                 }
             }
-            let multi_items = build_multi_selection_inspector(
-                &edits,
-                &self.selection,
-                doc,
-                &sel,
-                &self.sec_wrap_in,
-                &self.sec_bulk_actions,
-                &*theme,
-            );
+            let multi_items = build_multi_selection_inspector(self, &edits, doc, &sel, &*theme);
             return build_panel(header, multi_items, &self.scroll);
         }
 
@@ -1129,7 +1143,7 @@ impl InspectorState {
                         return View::new();
                     };
                     let msg = format!(
-                        "State `{state_name}` has been modified from the default subtree. Remove it and discard its widgets?"
+                        "State \"{state_name}\" has been modified from the default subtree. Remove it and discard its widgets?"
                     );
                     confirm_dialog("Remove State", &msg)
                         .danger(true)

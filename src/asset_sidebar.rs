@@ -10,10 +10,12 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lumina::{CursorStyle, DragData, EventResult, Overflow, Signal, Style, View, clone};
+use lumina::{
+    AlignItems, CursorStyle, DragData, EventResult, Overflow, Signal, Style, View, clone,
+};
 use lumina_ui::ScrollController;
 use lumina_ui::layout::{divider, hstack, label, vstack};
-use lumina_ui::overlay::{Modal, Tooltip};
+use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     AlertVariant, ButtonVariant, ControlSize, TextFieldState, ToastHost, TreeNode, alert, button,
@@ -169,6 +171,8 @@ impl AssetSidebarState {
         let old_src = self.relink_old_source.get_untracked();
         let new_src = self.relink_new_source.get_untracked().trim().to_string();
         if old_src.is_empty() || new_src.is_empty() || old_src == new_src {
+            self.toasts
+                .warning("Enter a different non-empty image path to re-link");
             return false;
         }
         let updated_count = Rc::new(RefCell::new(0usize));
@@ -239,20 +243,26 @@ impl AssetSidebarState {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(ref import_cb) = self.on_import_images {
             action_row_children.push(
-                button("+ Image")
-                    .variant(ButtonVariant::Secondary)
-                    .on_click(clone!([import_cb => cb, proj_dir => dir], move || {
-                        let mut cfg = lumina::FileDialogConfig::new()
-                            .title("Import Image")
-                            .filter(lumina::FileFilter::IMAGE);
-                        if let Some(ref d) = dir {
-                            cfg = cfg.directory(d.clone());
-                        }
-                        if let Some(picked) = lumina::FileDialog::open_file(cfg) {
-                            cb(vec![picked]);
-                        }
-                    }))
-                    .build(),
+                Tooltip::new("Import an image file into the project")
+                    .trigger(
+                        button("Image")
+                            .icon(lumina_ui::WidgetIcons::builtin().plus)
+                            .variant(ButtonVariant::Secondary)
+                            .on_click(clone!([import_cb => cb, proj_dir => dir], move || {
+                                let mut cfg = lumina::FileDialogConfig::new()
+                                    .title("Import Image")
+                                    .filter(lumina::FileFilter::IMAGE);
+                                if let Some(ref d) = dir {
+                                    cfg = cfg.directory(d.clone());
+                                }
+                                if let Some(picked) = lumina::FileDialog::open_file(cfg) {
+                                    cb(vec![picked]);
+                                }
+                            }))
+                            .build(),
+                    )
+                    .build()
+                    .no_shrink(),
             );
         }
 
@@ -422,10 +432,27 @@ impl AssetSidebarState {
                                 .flex_fill(),
                         ];
                         if *broken > 0 {
+                            let broken_tip = format!(
+                                "{broken} broken image{}",
+                                if *broken == 1 { "" } else { "s" }
+                            );
                             parts.push(
-                                label(format!("{broken}!"))
-                                    .caption()
-                                    .color(error_col)
+                                Tooltip::new(broken_tip)
+                                    .trigger(
+                                        hstack([
+                                            icon(lumina_ui::WidgetIcons::builtin().warning)
+                                                .size(12.0)
+                                                .color(error_col)
+                                                .build(),
+                                            label(broken.to_string())
+                                                .caption()
+                                                .color(error_col)
+                                                .build(),
+                                        ])
+                                        .gap(Space::Px(3.0))
+                                        .align(AlignItems::Center)
+                                        .build(),
+                                    )
                                     .build()
                                     .no_shrink(),
                             );
@@ -504,7 +531,7 @@ impl AssetSidebarState {
                                         .color(if is_missing { error_col } else { text_col })
                                         .truncate()
                                         .build()
-                                        .fill_width(),
+                                        .with_style(|s| s.min_width(0.0)),
                                 )
                                 .build()
                                 .flex_fill(),
@@ -678,7 +705,7 @@ impl AssetSidebarState {
         if !visible {
             return View::new();
         }
-        Modal::new(&self.relink_visible)
+        crate::editor_ui::builder_modal(&self.relink_visible, "asset-relink-modal")
             .content(clone!([self => st], move || st.build_relink_dialog_content()))
             .on_dismiss(clone!([self => st], move |_| st.close_relink()))
             .build()
@@ -692,6 +719,9 @@ impl AssetSidebarState {
         let old_source = self.relink_old_source.get();
         let new_source = self.relink_new_source.get();
         let usage_count = self.relink_usage_count.get();
+        let trimmed_new = new_source.trim();
+        let can_relink =
+            !old_source.is_empty() && !trimmed_new.is_empty() && trimmed_new != old_source.trim();
 
         #[cfg(not(target_arch = "wasm32"))]
         let status = {
@@ -707,6 +737,7 @@ impl AssetSidebarState {
         let mut input_row_children = vec![
             text_input(&self.relink_new_source)
                 .placeholder("assets/replacement.png")
+                .request_focus()
                 .on_submit(clone!([self => st_submit], move |_| {
                     st_submit.commit_relink();
                 }))
@@ -754,13 +785,14 @@ impl AssetSidebarState {
             &*theme,
         );
 
-        let body = vstack(vec![
+        let mut body_children = vec![
             label(format!(
                 "Replace broken path \"{old_source}\" across {usage_count} widget{}:",
                 if usage_count == 1 { "" } else { "s" }
             ))
             .typography(body_t)
             .color(tc.text)
+            .wrap()
             .build(),
             label("New image path (relative to project)")
                 .caption()
@@ -769,16 +801,27 @@ impl AssetSidebarState {
                 .gap(Space::Sm)
                 .build()
                 .fill_width(),
-            preview,
-        ])
-        .gap(Space::Sm)
-        .build()
-        .with_style(|s| s.width_percent(100.0).padding(Space::Md));
+        ];
+        if !can_relink {
+            body_children.push(
+                label("Enter a different non-empty asset path to enable Re-link.")
+                    .caption()
+                    .color(tc.text_tertiary)
+                    .build(),
+            );
+        }
+        body_children.push(preview);
+
+        let body = vstack(body_children)
+            .gap(Space::Sm)
+            .build()
+            .with_style(|s| s.width_percent(100.0).padding(Space::Md));
 
         dialog_shell("Re-link Broken Asset", body)
             .size(460.0, 360.0)
             .cancel_label("Cancel")
             .confirm_label(format!("Re-link ({usage_count})"))
+            .confirm_disabled(!can_relink)
             .on_cancel(clone!([self => st], move || st.close_relink()))
             .on_confirm(clone!([self => st], move || {
                 st.commit_relink();
@@ -817,7 +860,7 @@ mod tests {
             .root
             .children
             .push(WidgetNode::new(Widget::Image {
-                source: "assets/missing.png".into(),
+                source: "assets/very_long_hero_background_illustration_final_v2.png".into(),
                 fit: None,
                 alt: "Hero".into(),
                 tint: None,
@@ -854,8 +897,30 @@ mod tests {
         );
         assert!(body_b.y >= header_b.y + header_b.height);
 
+        // Long asset filename must truncate without overlapping the metadata/Re-link siblings.
+        let mut name_b = None;
+        let mut missing_b = None;
+        tree.for_each_view(|v| {
+            if let Some(t) = v.text_content() {
+                if t.text.contains("very_long_hero") {
+                    name_b = tree.get_bounds(v.id());
+                } else if t.text == "Missing" {
+                    missing_b = tree.get_bounds(v.id());
+                }
+            }
+        });
+        if let (Some(nb), Some(mb)) = (name_b, missing_b) {
+            assert!(
+                nb.x + nb.width <= mb.x + 0.5,
+                "long filename ({nb:?}) overlapped Missing label ({mb:?})"
+            );
+        }
+
         // 2. Re-link dialog layout check.
-        sidebar.open_relink("assets/missing.png".into(), 1);
+        sidebar.open_relink(
+            "assets/very_long_hero_background_illustration_final_v2.png".into(),
+            1,
+        );
         let dlg_root = View::new()
             .style(Style::new().size(800.0, 600.0))
             .child(sidebar.build_relink_dialog_content());

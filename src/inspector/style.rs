@@ -173,7 +173,7 @@ pub(super) fn dimension_editor(
                 });
             }
         }),
-        make_option("Px", 0.0, |v| Some(Dimension::Px(v))),
+        make_option("Pixels", 0.0, |v| Some(Dimension::Px(v))),
         make_option("%", 100.0, |v| Some(Dimension::Percent(v))),
     ];
 
@@ -583,16 +583,17 @@ pub(super) fn inline_contrast_badge(
 ) -> View {
     let tc = ctx.theme.colors();
 
-    let (glyph, grade_text, tone) = if info.passes_aa {
+    let icons = lumina_ui::WidgetIcons::builtin();
+    let (status_icon, grade_text, tone) = if info.passes_aa {
         let tier = if info.ratio >= 7.0 { "AAA" } else { "AA" };
-        ("\u{2713}", tier, tc.success)
+        (icons.checkmark, tier, tc.success)
     } else if info.ratio >= 3.0 {
-        ("\u{26A0}", "AA fail", tc.warning)
+        (icons.warning, "AA fail", tc.warning)
     } else {
-        ("\u{2715}", "Low", tc.error)
+        (icons.error, "Low", tc.error)
     };
 
-    let primary_text = format!("{glyph} {:.1}:1 {grade_text}", info.ratio);
+    let primary_text = format!("{:.1}:1 {grade_text}", info.ratio);
     let contrast_tip = if info.passes_aa {
         format!(
             "WCAG contrast ratio {:.1}:1 ({grade_text} pass: \u{2265}4.5:1 AA, \u{2265}7.0:1 AAA)",
@@ -608,17 +609,25 @@ pub(super) fn inline_contrast_badge(
         lumina_ui::overlay::Tooltip::new(contrast_tip)
             .key("inspector-contrast-badge")
             .trigger(
-                View::new()
-                    .key("inspector-contrast-badge")
-                    .style(
-                        Style::new()
-                            .padding_vh(Space::Px(2.0), Space::Px(6.0))
-                            .background(tone.with_alpha(0.14))
-                            .border(1.0, tone.with_alpha(0.42))
-                            .corner_radius(Radius::Sm)
-                            .flex_shrink(0.0),
-                    )
-                    .child(label(&primary_text).caption().color(tone).build()),
+                hstack(vec![
+                    widgets::icon(status_icon)
+                        .size(11.0)
+                        .color(tone)
+                        .build()
+                        .no_shrink(),
+                    label(&primary_text).caption().color(tone).build(),
+                ])
+                .gap(Space::Px(3.0))
+                .align(lumina::AlignItems::Center)
+                .build()
+                .key("inspector-contrast-badge")
+                .with_style(move |s| {
+                    s.padding_vh(Space::Px(2.0), Space::Px(6.0))
+                        .background(tone.with_alpha(0.14))
+                        .border(1.0, tone.with_alpha(0.42))
+                        .corner_radius(Radius::Sm)
+                        .flex_shrink(0.0)
+                }),
             )
             .build()
             .no_shrink(),
@@ -1126,13 +1135,19 @@ pub(super) fn material_picker_row(
         if let Some(on_edit) = on_edit_material {
             let id = ctx.node_id.to_string();
             actions.push(
-                widgets::button("Edit in Materials")
-                    .variant(widgets::ButtonVariant::Secondary)
-                    .on_click(clone!(
-                        [on_edit => cb, mat_ref => mat_clone],
-                        move || cb(&mat_clone, screen_idx, &id)
-                    ))
-                    .build(),
+                lumina_ui::overlay::Tooltip::new(
+                    "Open this material in the Materials workspace to inspect or edit optical layers",
+                )
+                .trigger(
+                    widgets::button("Edit in Materials")
+                        .variant(widgets::ButtonVariant::Secondary)
+                        .on_click(clone!(
+                            [on_edit => cb, mat_ref => mat_clone],
+                            move || cb(&mat_clone, screen_idx, &id)
+                        ))
+                        .build(),
+                )
+                .build(),
             );
         }
 
@@ -1150,49 +1165,61 @@ pub(super) fn material_picker_row(
                     };
                     let handle = ctx.handle();
                     actions.push(
-                        widgets::button("Detach")
-                            .variant(widgets::ButtonVariant::Ghost)
-                            .on_click(move || {
-                                let def = MaterialDef {
-                                    config: cfg.clone(),
-                                    base_preset,
-                                };
-                                handle.update_style(move |s| {
-                                    s.material = Some(MaterialRef::Inline(Box::new(def)));
-                                });
-                            })
-                            .build(),
+                        lumina_ui::overlay::Tooltip::new(
+                            "Convert this shared material into a widget-local inline copy",
+                        )
+                        .trigger(
+                            widgets::button("Detach")
+                                .variant(widgets::ButtonVariant::Ghost)
+                                .on_click(move || {
+                                    let def = MaterialDef {
+                                        config: cfg.clone(),
+                                        base_preset,
+                                    };
+                                    handle.update_style(move |s| {
+                                        s.material = Some(MaterialRef::Inline(Box::new(def)));
+                                    });
+                                })
+                                .build(),
+                        )
+                        .build(),
                     );
                 }
             }
             MaterialRef::Inline(def) => {
                 let id = ctx.node_id.to_string();
                 actions.push(
-                    widgets::button("Save as Named")
-                        .variant(widgets::ButtonVariant::Ghost)
-                        .on_click(clone!(
-                            [ctx.doc.project => project_sig, ctx.doc.undo => undo, ctx.doc.toasts => toasts, **def => def],
-                            move || {
-                                edit::commit(
-                                    &project_sig,
-                                    &undo,
-                                    &toasts,
-                                    clone!([id, def], move |proj| {
-                                        let base = def
-                                            .base_preset
-                                            .map_or("Custom Material", MaterialPreset::label);
-                                        let name = unique_material_name(&proj.materials, base);
-                                        proj.materials.insert(name.clone(), def);
-                                        if let Some(screen) = proj.screens.get_mut(screen_idx)
-                                            && let Some(node) = screen.root.find_node_mut(&id)
-                                        {
-                                            node.style.material = Some(MaterialRef::Named(name));
-                                        }
-                                    }),
-                                );
-                            }
-                        ))
-                        .build(),
+                    lumina_ui::overlay::Tooltip::new(
+                        "Promote this inline material to a reusable named project material",
+                    )
+                    .trigger(
+                        widgets::button("Save as Named")
+                            .variant(widgets::ButtonVariant::Ghost)
+                            .on_click(clone!(
+                                [ctx.doc.project => project_sig, ctx.doc.undo => undo, ctx.doc.toasts => toasts, **def => def],
+                                move || {
+                                    edit::commit(
+                                        &project_sig,
+                                        &undo,
+                                        &toasts,
+                                        clone!([id, def], move |proj| {
+                                            let base = def
+                                                .base_preset
+                                                .map_or("Custom Material", MaterialPreset::label);
+                                            let name = unique_material_name(&proj.materials, base);
+                                            proj.materials.insert(name.clone(), def);
+                                            if let Some(screen) = proj.screens.get_mut(screen_idx)
+                                                && let Some(node) = screen.root.find_node_mut(&id)
+                                            {
+                                                node.style.material = Some(MaterialRef::Named(name));
+                                            }
+                                        }),
+                                    );
+                                }
+                            ))
+                            .build(),
+                    )
+                    .build(),
                 );
             }
         }
@@ -2116,7 +2143,7 @@ pub(super) fn build_style_editors(
                     let tnum_on = style.tabular_nums.unwrap_or(false);
                     let new_val = !tnum_on;
                     text_rows.push(
-                        widgets::checkbox(tnum_on, "Tabular Nums (tnum)")
+                        widgets::checkbox(tnum_on, "Tabular Numbers (fixed-width digits)")
                             .build()
                             .on_click_event({
                                 let handle = ctx.handle();

@@ -16,15 +16,15 @@ use lumina::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::Radius;
+use lumina_ui::WidgetIcons;
 use lumina_ui::layout::{divider, hstack, label, vstack};
 use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, ThemeContext};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::widgets::{ButtonVariant, button};
-use lumina_ui::widgets::{ControlSize, with_control_size};
 use lumina_ui::widgets::{
-    ListItem, ListState, SelectState, TextFieldState, ToastHost, draggable, icon_button, list_view,
-    panel, select_with_state, text_input,
+    ControlSize, ListItem, ListState, SelectState, TextFieldState, ToastHost, draggable,
+    icon_button, list_view, panel, select_with_state, text_input, with_control_size,
 };
 
 use crate::assets::{
@@ -255,7 +255,8 @@ impl IconBrowserState {
             top_row_children.push(
                 Tooltip::new("Add a local folder of custom SVG icons to this project")
                     .trigger(
-                        button("+ Folder")
+                        button("Folder")
+                            .icon(WidgetIcons::builtin().plus)
                             .variant(ButtonVariant::Secondary)
                             .on_click(clone!([self => st], move || st.add_svg_folder()))
                             .build(),
@@ -277,15 +278,18 @@ impl IconBrowserState {
         let search_inner = if search_text.is_empty() {
             search_input.fill_width()
         } else {
-            let clear_btn =
-                icon_button(lumina_ui::WidgetIcons::builtin().close, "Clear icon search")
-                    .size(12.0)
-                    .color(tc.text_secondary)
-                    .build()
-                    .on_click_event(clone!([self.search => search], move |_| {
-                        search.set("");
-                        EventResult::Consume
-                    }));
+            let clear_btn = Tooltip::new("Clear icon search")
+                .trigger(
+                    icon_button(WidgetIcons::builtin().close, "Clear icon search")
+                        .size(12.0)
+                        .color(tc.text_secondary)
+                        .build()
+                        .on_click_event(clone!([self.search => search], move |_| {
+                            search.set("");
+                            EventResult::Consume
+                        })),
+                )
+                .build();
             hstack(vec![search_input, clear_btn])
                 .gap(Space::Xs)
                 .build()
@@ -334,17 +338,23 @@ impl IconBrowserState {
                             .truncate()
                             .build()
                             .flex_fill(),
-                        icon_button(
-                            lumina_ui::WidgetIcons::builtin().close,
-                            format!("Remove icon folder {lbl}"),
-                        )
-                        .size(10.0)
-                        .color(tc.text_secondary)
-                        .build()
-                        .on_click_event(clone!([self => st], move |_| {
-                            st.remove_svg_folder(configured.clone());
-                            EventResult::Consume
-                        })),
+                        Tooltip::new(format!("Remove icon folder {lbl}"))
+                            .trigger(
+                                icon_button(
+                                    WidgetIcons::builtin().close,
+                                    format!("Remove icon folder {lbl}"),
+                                )
+                                .size(10.0)
+                                .color(tc.text_secondary)
+                                .build()
+                                .on_click_event(
+                                    clone!([self => st], move |_| {
+                                        st.remove_svg_folder(configured.clone());
+                                        EventResult::Consume
+                                    }),
+                                ),
+                            )
+                            .build(),
                     ])
                     .gap(Space::Xs)
                     .build()

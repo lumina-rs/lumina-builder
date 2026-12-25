@@ -612,7 +612,8 @@ impl CanvasState {
             format!("{inst_count} instances")
         };
 
-        let back_btn = widgets::button(format!("\u{2190} Back to {screen_name}"))
+        let back_btn = widgets::button(format!("Back to {screen_name}"))
+            .icon(lumina_ui::WidgetIcons::builtin().arrow_left)
             .variant(widgets::ButtonVariant::Ghost)
             .size(widgets::ControlSize::Small)
             .build()
@@ -630,6 +631,7 @@ impl CanvasState {
                 .typography(theme.text_style(TextTier::Caption))
                 .weight(FontWeight::SemiBold)
                 .color(tc.text)
+                .truncate()
                 .build(),
             View::new()
                 .style(
@@ -653,7 +655,7 @@ impl CanvasState {
         .with_style(move |s| {
             s.padding_vh(Space::Px(4.0), Space::Px(10.0))
                 .background(tc.surface_elevated)
-                .border(1.5, accent.with_alpha(0.55))
+                .border(1.0, accent.with_alpha(0.55))
                 .corner_radius(Radius::Lg)
                 .pointer_events(true)
         })

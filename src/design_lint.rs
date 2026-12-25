@@ -54,11 +54,12 @@ impl LintSeverity {
         }
     }
 
-    pub const fn icon_glyph(self) -> &'static str {
+    pub fn icon_source(self) -> lumina_ui::widgets::IconSource {
+        let icons = lumina_ui::WidgetIcons::builtin();
         match self {
-            Self::Error => "\u{2715}",
-            Self::Warning => "\u{26A0}",
-            Self::Info => "i",
+            Self::Error => icons.error,
+            Self::Warning => icons.warning,
+            Self::Info => icons.info,
         }
     }
 }
@@ -1648,7 +1649,7 @@ fn walk_node(
                 LintCategory::Accessibility,
                 node_target(ctx, node, &node_name, state_name),
                 node_key(ctx.screen_idx, &node.id.0, state_name),
-                format!("IconButton \"{node_name}\" has no tooltip"),
+                format!("Icon button \"{node_name}\" has no tooltip"),
                 "Icon-only buttons without a hover tooltip lack a visible cue for sighted pointer users and weaken discoverability.".to_string(),
                 Some(LintFix::AddIconButtonTooltip {
                     screen_idx: ctx.screen_idx,

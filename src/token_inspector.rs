@@ -93,11 +93,13 @@ pub struct TokenInspectorState {
     app_theme_idx: Signal<Option<usize>>,
     undo: Rc<RefCell<UndoStack>>,
     toasts: ToastHost,
+    pub actions: lumina_ui::ActionRegistry,
     pub store: ReactiveTokenStore,
 
     search: TextFieldState,
     expanded: Signal<HashSet<u64>>,
     selected_token: Signal<Option<TokenRef>>,
+    pending_delete_token: Signal<Option<String>>,
     scroll: ScrollController,
 
     // Collapsible drawers
@@ -155,10 +157,12 @@ impl TokenInspectorState {
             app_theme_idx,
             undo,
             toasts,
+            actions: crate::keybindings::default_registry(),
             store,
             search: TextFieldState::new(""),
             expanded: Signal::new(expanded),
             selected_token: Signal::new(None),
+            pending_delete_token: Signal::new(None),
             scroll: ScrollController::new(0.0, 0.0).key_prefix("token-inspector"),
             show_batch: Signal::new(false),
             show_add_token: Signal::new(false),
@@ -196,9 +200,16 @@ impl TokenInspectorState {
         self
     }
 
+    /// Connects the Token Inspector to the shared live `ActionRegistry` for dynamic shortcut hints.
+    pub fn with_actions(mut self, actions: lumina_ui::ActionRegistry) -> Self {
+        self.actions = actions;
+        self
+    }
+
     /// Selects a token, updates the canvas live-propagation highlight, and syncs
     /// the inline editor widgets to the token's current value.
     pub fn select_token(&self, token: Option<TokenRef>) {
+        self.pending_delete_token.set(None);
         self.selected_token.set(token.clone());
         self.store.highlighted_token.set(token.clone());
         if let Some(ref tok) = token {
@@ -500,8 +511,9 @@ impl TokenInspectorState {
         .placement(OverlayAlignment::Bottom)
         .delay_group("token-inspector")
         .trigger(
-            button("+ Token")
+            button("Token")
                 .key("token-inspector-add-toggle")
+                .icon(lumina_ui::WidgetIcons::builtin().plus)
                 .variant(ButtonVariant::Secondary)
                 .active(add_open)
                 .build()
@@ -838,7 +850,7 @@ impl TokenInspectorState {
         let kind = self.new_token_kind.get();
 
         let seg = segmented_control_controlled(
-            &["Color", "Space", "Radius", "Alpha"],
+            &["Color", "Space", "Radius", "Opacity"],
             Some(kind),
             clone!(
                 [self.new_token_kind => kind_sig, self.new_token_num => num_sig],
@@ -1230,7 +1242,6 @@ impl TokenInspectorState {
     fn render_tree_row(&self, item: &TokenTreeItem, selected: Option<&TokenRef>) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
 
         match item {
             TokenTreeItem::Category {
@@ -1262,7 +1273,7 @@ impl TokenInspectorState {
                             )
                             .child(
                                 label(format!("{usage_count} used"))
-                                    .font_size((caption.size - 1.0).max(9.0))
+                                    .tier(TextTier::Footnote)
                                     .color(fg)
                                     .build(),
                             ),
@@ -1308,7 +1319,7 @@ impl TokenInspectorState {
                             )
                             .child(
                                 label(usage_count.to_string())
-                                    .font_size((caption.size - 1.0).max(9.0))
+                                    .tier(TextTier::Footnote)
                                     .color(fg)
                                     .build(),
                             ),
@@ -1320,6 +1331,7 @@ impl TokenInspectorState {
                 } else {
                     Color::TRANSPARENT
                 };
+                let focus_ring_border = tc.focus_ring;
                 hstack(row_items)
                     .gap(Space::Xs)
                     .padding_edges(Space::Px(2.0), Space::Xs, Space::Px(2.0), Space::Xs)
@@ -1335,7 +1347,9 @@ impl TokenInspectorState {
                     } else {
                         tc.hover_overlay
                     }))
+                    .focused_style(StyleOverride::new().border(1.0, focus_ring_border))
                     .role(Role::Button)
+                    .focusable(true)
                     .label(format!("Edit token {}", token_ref.name))
                     .on_click_event(clone!([self => st, token_ref => tok], move |_| {
                         let next = if is_selected { None } else { Some(tok.clone()) };
@@ -1346,6 +1360,7 @@ impl TokenInspectorState {
 
             TokenTreeItem::Usage(usage) => {
                 let sc_idx = usage.screen_idx;
+                let focus_ring_border = tc.focus_ring;
                 hstack([
                     label(format!("{} \u{00B7} {}", usage.node_name, usage.property))
                         .caption()
@@ -1367,7 +1382,9 @@ impl TokenInspectorState {
                         .cursor(CursorStyle::Pointer)
                 })
                 .hover_style(StyleOverride::new().background(tc.hover_overlay))
+                .focused_style(StyleOverride::new().border(1.0, focus_ring_border))
                 .role(Role::Button)
+                .focusable(true)
                 .label(format!(
                     "Reveal {} ({}) on {}",
                     usage.node_name, usage.property, usage.screen_name
@@ -1396,7 +1413,7 @@ impl TokenInspectorState {
                     .size(12.0, 12.0)
                     .corner_radius(Radius::Sm)
                     .background(col)
-                    .border(0.75, tc.border)
+                    .border(1.0, tc.border.with_alpha(0.75))
                     .flex_shrink(0.0),
             ),
             TokenPreview::Spacing(px) => {
@@ -1423,14 +1440,14 @@ impl TokenInspectorState {
                     .size(12.0, 12.0)
                     .corner_radius(Radius::Px(px.min(6.0)))
                     .background(tc.surface_elevated)
-                    .border(1.2, tc.primary)
+                    .border(1.0, tc.primary)
                     .flex_shrink(0.0),
             ),
             TokenPreview::Typography => View::new()
                 .style(Style::new().size(16.0, 12.0).center().flex_shrink(0.0))
                 .child(
                     label("Aa")
-                        .font_size(9.0)
+                        .tier(TextTier::Footnote)
                         .weight(FontWeight::SemiBold)
                         .color(tc.primary)
                         .build(),
@@ -1440,7 +1457,7 @@ impl TokenInspectorState {
                     .size(12.0, 12.0)
                     .corner_radius(Radius::Px(3.0))
                     .background(tc.surface_elevated)
-                    .border(0.75, tc.border)
+                    .border(1.0, tc.border.with_alpha(0.75))
                     .shadow(
                         soft.clamp(0.0, 4.0),
                         Color::BLACK.with_alpha(if soft > 0.1 { 0.35 } else { 0.0 }),
@@ -1453,7 +1470,7 @@ impl TokenInspectorState {
                     .size(12.0, 12.0)
                     .corner_radius(Radius::Full)
                     .background(tc.primary.with_alpha(alpha.clamp(0.05, 1.0)))
-                    .border(0.75, tc.border)
+                    .border(1.0, tc.border.with_alpha(0.75))
                     .flex_shrink(0.0),
             ),
             TokenPreview::Material => View::new().style(
@@ -1478,7 +1495,6 @@ impl TokenInspectorState {
     ) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
-        let caption = theme.text_style(TextTier::Caption);
         let consumers = usage_index.count(tok);
         let sel_ids = self.selection.get();
         let has_selection = !sel_ids.is_empty();
@@ -1564,27 +1580,57 @@ impl TokenInspectorState {
                 ];
                 if is_palette {
                     let pal_key = tok.name.trim_start_matches('$').to_string();
-                    edit_row.push(
-                        button("Delete")
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(clone!([self => st], move || {
-                                let pole = st.active_pole.get_untracked();
-                                if edit::commit(
-                                    &st.project,
-                                    &st.undo,
-                                    &st.toasts,
-                                    clone!([pal_key => k], move |p| {
-                                        let _ = mutate_project_theme_doc(p, pole, |doc, _| {
-                                            doc.remove_palette_entry(&k);
-                                        });
-                                    }),
-                                ) {
-                                    st.sync_store_after_edit();
-                                    st.select_token(None);
-                                }
-                            }))
-                            .build(),
-                    );
+                    let confirming =
+                        self.pending_delete_token.get().as_deref() == Some(tok.name.as_str());
+                    if confirming {
+                        edit_row.push(
+                            button("Confirm Delete")
+                                .variant(ButtonVariant::Danger)
+                                .on_click(clone!([self => st, tok.name => tok_name], move || {
+                                    let pole = st.active_pole.get_untracked();
+                                    if edit::commit(
+                                        &st.project,
+                                        &st.undo,
+                                        &st.toasts,
+                                        clone!([pal_key => k], move |p| {
+                                            let _ = mutate_project_theme_doc(p, pole, |doc, _| {
+                                                doc.remove_palette_entry(&k);
+                                            });
+                                        }),
+                                    ) {
+                                        st.pending_delete_token.set(None);
+                                        st.sync_store_after_edit();
+                                        st.select_token(None);
+                                        let undo_sc = st
+                                            .actions
+                                            .shortcut_display(crate::keybindings::EDIT_UNDO)
+                                            .unwrap_or_else(|| crate::shortcuts::undo().display());
+                                        st.toasts.info(format!(
+                                            "Deleted token \"{tok_name}\" — press {undo_sc} to undo"
+                                        ));
+                                    }
+                                }))
+                                .build(),
+                        );
+                        edit_row.push(
+                            button("Cancel")
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(clone!([self.pending_delete_token => p], move || {
+                                    p.set(None);
+                                }))
+                                .build(),
+                        );
+                    } else {
+                        edit_row.push(
+                            button("Delete")
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(clone!(
+                                    [self.pending_delete_token => p, tok.name => tok_name],
+                                    move || p.set(Some(tok_name.clone()))
+                                ))
+                                .build(),
+                        );
+                    }
                 }
                 rows.push(hstack(edit_row).gap(Space::Xs).build().fill_width());
                 if has_selection {
@@ -1672,24 +1718,54 @@ impl TokenInspectorState {
                         .flex_fill(),
                 ];
                 if is_custom {
-                    edit_row.push(
-                        button("Delete")
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(clone!([self => st, tok.name => k], move || {
-                                if edit::commit(
-                                    &st.project,
-                                    &st.undo,
-                                    &st.toasts,
-                                    clone!([k], move |p| {
-                                        p.tokens.spacing.remove(&k);
-                                    }),
-                                ) {
-                                    st.sync_store_after_edit();
-                                    st.select_token(None);
-                                }
-                            }))
-                            .build(),
-                    );
+                    let confirming =
+                        self.pending_delete_token.get().as_deref() == Some(tok.name.as_str());
+                    if confirming {
+                        edit_row.push(
+                            button("Confirm Delete")
+                                .variant(ButtonVariant::Danger)
+                                .on_click(clone!([self => st, tok.name => k], move || {
+                                    if edit::commit(
+                                        &st.project,
+                                        &st.undo,
+                                        &st.toasts,
+                                        clone!([k], move |p| {
+                                            p.tokens.spacing.remove(&k);
+                                        }),
+                                    ) {
+                                        st.pending_delete_token.set(None);
+                                        st.sync_store_after_edit();
+                                        st.select_token(None);
+                                        let undo_sc = st
+                                            .actions
+                                            .shortcut_display(crate::keybindings::EDIT_UNDO)
+                                            .unwrap_or_else(|| crate::shortcuts::undo().display());
+                                        st.toasts.info(format!(
+                                            "Deleted token \"{k}\" — press {undo_sc} to undo"
+                                        ));
+                                    }
+                                }))
+                                .build(),
+                        );
+                        edit_row.push(
+                            button("Cancel")
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(clone!([self.pending_delete_token => p], move || {
+                                    p.set(None);
+                                }))
+                                .build(),
+                        );
+                    } else {
+                        edit_row.push(
+                            button("Delete")
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(clone!(
+                                    [self.pending_delete_token => p, tok.name => k],
+                                    move || p.set(Some(k.clone()))
+                                ))
+                                .build(),
+                        );
+                    }
                 }
                 rows.push(hstack(edit_row).gap(Space::Xs).build().fill_width());
                 if has_selection {
@@ -1778,24 +1854,54 @@ impl TokenInspectorState {
                         .flex_fill(),
                 ];
                 if is_custom {
-                    edit_row.push(
-                        button("Delete")
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(clone!([self => st, tok.name => k], move || {
-                                if edit::commit(
-                                    &st.project,
-                                    &st.undo,
-                                    &st.toasts,
-                                    clone!([k], move |p| {
-                                        p.tokens.radii.remove(&k);
-                                    }),
-                                ) {
-                                    st.sync_store_after_edit();
-                                    st.select_token(None);
-                                }
-                            }))
-                            .build(),
-                    );
+                    let confirming =
+                        self.pending_delete_token.get().as_deref() == Some(tok.name.as_str());
+                    if confirming {
+                        edit_row.push(
+                            button("Confirm Delete")
+                                .variant(ButtonVariant::Danger)
+                                .on_click(clone!([self => st, tok.name => k], move || {
+                                    if edit::commit(
+                                        &st.project,
+                                        &st.undo,
+                                        &st.toasts,
+                                        clone!([k], move |p| {
+                                            p.tokens.radii.remove(&k);
+                                        }),
+                                    ) {
+                                        st.pending_delete_token.set(None);
+                                        st.sync_store_after_edit();
+                                        st.select_token(None);
+                                        let undo_sc = st
+                                            .actions
+                                            .shortcut_display(crate::keybindings::EDIT_UNDO)
+                                            .unwrap_or_else(|| crate::shortcuts::undo().display());
+                                        st.toasts.info(format!(
+                                            "Deleted token \"{k}\" — press {undo_sc} to undo"
+                                        ));
+                                    }
+                                }))
+                                .build(),
+                        );
+                        edit_row.push(
+                            button("Cancel")
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(clone!([self.pending_delete_token => p], move || {
+                                    p.set(None);
+                                }))
+                                .build(),
+                        );
+                    } else {
+                        edit_row.push(
+                            button("Delete")
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(clone!(
+                                    [self.pending_delete_token => p, tok.name => k],
+                                    move || p.set(Some(k.clone()))
+                                ))
+                                .build(),
+                        );
+                    }
                 }
                 rows.push(hstack(edit_row).gap(Space::Xs).build().fill_width());
                 if has_selection {
@@ -2058,7 +2164,7 @@ impl TokenInspectorState {
             TokenCategory::Opacity => {
                 let is_custom = OpacityTokenSlot::parse(&tok.name).is_none();
                 let mut edit_row = vec![
-                    label("Alpha").caption().build(),
+                    label("Opacity").caption().build(),
                     number_input(&self.edit_scalar)
                         .key("token-inline-opacity-input")
                         .range(UNIT.min, UNIT.max)
@@ -2081,24 +2187,54 @@ impl TokenInspectorState {
                         .flex_fill(),
                 ];
                 if is_custom {
-                    edit_row.push(
-                        button("Delete")
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(clone!([self => st, tok.name => k], move || {
-                                if edit::commit(
-                                    &st.project,
-                                    &st.undo,
-                                    &st.toasts,
-                                    clone!([k], move |p| {
-                                        p.tokens.opacity.remove(&k);
-                                    }),
-                                ) {
-                                    st.sync_store_after_edit();
-                                    st.select_token(None);
-                                }
-                            }))
-                            .build(),
-                    );
+                    let confirming =
+                        self.pending_delete_token.get().as_deref() == Some(tok.name.as_str());
+                    if confirming {
+                        edit_row.push(
+                            button("Confirm Delete")
+                                .variant(ButtonVariant::Danger)
+                                .on_click(clone!([self => st, tok.name => k], move || {
+                                    if edit::commit(
+                                        &st.project,
+                                        &st.undo,
+                                        &st.toasts,
+                                        clone!([k], move |p| {
+                                            p.tokens.opacity.remove(&k);
+                                        }),
+                                    ) {
+                                        st.pending_delete_token.set(None);
+                                        st.sync_store_after_edit();
+                                        st.select_token(None);
+                                        let undo_sc = st
+                                            .actions
+                                            .shortcut_display(crate::keybindings::EDIT_UNDO)
+                                            .unwrap_or_else(|| crate::shortcuts::undo().display());
+                                        st.toasts.info(format!(
+                                            "Deleted token \"{k}\" — press {undo_sc} to undo"
+                                        ));
+                                    }
+                                }))
+                                .build(),
+                        );
+                        edit_row.push(
+                            button("Cancel")
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(clone!([self.pending_delete_token => p], move || {
+                                    p.set(None);
+                                }))
+                                .build(),
+                        );
+                    } else {
+                        edit_row.push(
+                            button("Delete")
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(clone!(
+                                    [self.pending_delete_token => p, tok.name => k],
+                                    move || p.set(Some(k.clone()))
+                                ))
+                                .build(),
+                        );
+                    }
                 }
                 rows.push(hstack(edit_row).gap(Space::Xs).build().fill_width());
                 if has_selection {
@@ -2194,7 +2330,7 @@ impl TokenInspectorState {
                     )
                     .child(
                         label("LIVE")
-                            .font_size((caption.size - 1.0).max(9.0))
+                            .tier(TextTier::Footnote)
                             .weight(FontWeight::Bold)
                             .color(badge_fg)
                             .build(),
@@ -2292,7 +2428,7 @@ mod tests {
         let theme_btn_b = bounds("token-inspector-open-theme-tip");
         assert!(
             add_btn_b.x + add_btn_b.width <= batch_btn_b.x + 1.0,
-            "+ Token ({add_btn_b:?}) must sit left of Batch ({batch_btn_b:?})"
+            "Token ({add_btn_b:?}) must sit left of Batch ({batch_btn_b:?})"
         );
         assert!(
             batch_btn_b.x + batch_btn_b.width <= theme_btn_b.x + 1.0,

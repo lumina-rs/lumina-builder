@@ -217,6 +217,7 @@ fn build_dialog_content_inner(
             Style::new()
                 .row()
                 .width_percent(100.0)
+                .min_width(0.0)
                 .gap(Space::Sm)
                 .flex_shrink(0.0),
         )
@@ -269,15 +270,15 @@ fn build_dialog_content_inner(
             .with_style(|s| s.height(22.0).center().flex_shrink(0.0))
         };
 
-    let mut filter_items: Vec<View> = Vec::new();
-    filter_items.push(make_filter_pill(
+    let mut status_items: Vec<View> = Vec::new();
+    status_items.push(make_filter_pill(
         "a11y-filter-all".into(),
         format!("All ({})", report.total_widgets),
         status_filter.is_none(),
         tc.primary,
         clone!([state.status_filter => sf], Box::new(move || sf.set(None))),
     ));
-    filter_items.push(make_filter_pill(
+    status_items.push(make_filter_pill(
         "a11y-filter-fail".into(),
         format!("Fail ({})", report.fail_widgets),
         status_filter == Some(AuditStatus::Fail),
@@ -287,7 +288,7 @@ fn build_dialog_content_inner(
             Box::new(move || sf.set(Some(AuditStatus::Fail)))
         ),
     ));
-    filter_items.push(make_filter_pill(
+    status_items.push(make_filter_pill(
         "a11y-filter-warn".into(),
         format!("Warn ({})", report.warning_widgets),
         status_filter == Some(AuditStatus::Warning),
@@ -297,7 +298,7 @@ fn build_dialog_content_inner(
             Box::new(move || sf.set(Some(AuditStatus::Warning)))
         ),
     ));
-    filter_items.push(make_filter_pill(
+    status_items.push(make_filter_pill(
         "a11y-filter-pass".into(),
         format!("Pass ({})", report.pass_widgets),
         status_filter == Some(AuditStatus::Pass),
@@ -308,17 +309,22 @@ fn build_dialog_content_inner(
         ),
     ));
 
-    if report.screens.len() > 1 {
-        filter_items.push(
-            View::new().style(
+    let mut filter_rows: Vec<View> = vec![
+        View::new()
+            .style(
                 Style::new()
-                    .width(1.0)
-                    .height(14.0)
-                    .background(tc.border)
+                    .row()
+                    .width_percent(100.0)
+                    .align(AlignItems::Center)
+                    .gap(Space::Xs)
                     .flex_shrink(0.0),
-            ),
-        );
-        filter_items.push(make_filter_pill(
+            )
+            .children(status_items),
+    ];
+
+    if report.screens.len() > 1 {
+        let mut screen_pills: Vec<View> = Vec::with_capacity(report.screens.len() + 1);
+        screen_pills.push(make_filter_pill(
             "a11y-screen-all".into(),
             "All Screens".into(),
             screen_filter.is_none(),
@@ -327,7 +333,7 @@ fn build_dialog_content_inner(
         ));
         for sc in &report.screens {
             let s_idx = sc.screen_idx;
-            filter_items.push(make_filter_pill(
+            screen_pills.push(make_filter_pill(
                 format!("a11y-screen-{s_idx}"),
                 sc.screen_name.clone(),
                 screen_filter == Some(s_idx),
@@ -338,20 +344,34 @@ fn build_dialog_content_inner(
                 ),
             ));
         }
+        // Chunk screen pills into wrapping rows of up to 5 so 6+ screens never
+        // overflow horizontally past the modal edge.
+        let mut iter = screen_pills.into_iter();
+        loop {
+            let chunk: Vec<View> = iter.by_ref().take(5).collect();
+            if chunk.is_empty() {
+                break;
+            }
+            filter_rows.push(
+                View::new()
+                    .style(
+                        Style::new()
+                            .row()
+                            .width_percent(100.0)
+                            .align(AlignItems::Center)
+                            .gap(Space::Xs)
+                            .flex_shrink(0.0),
+                    )
+                    .children(chunk),
+            );
+        }
     }
 
-    let filter_row = View::new()
+    let filter_row = vstack(filter_rows)
+        .gap(Space::Xs)
+        .build()
         .key("a11y-report-filters")
-        .style(
-            Style::new()
-                .row()
-                .width_percent(100.0)
-                .align(AlignItems::Center)
-                .gap(Space::Xs)
-                .overflow(Overflow::Hidden)
-                .flex_shrink(0.0),
-        )
-        .children(filter_items);
+        .with_style(|s| s.width_percent(100.0).flex_shrink(0.0));
 
     let summary_band = View::new()
         .key("a11y-report-summary")
@@ -359,8 +379,9 @@ fn build_dialog_content_inner(
             Style::new()
                 .column()
                 .width_percent(100.0)
+                .min_width(0.0)
                 .gap(Space::Sm)
-                .padding_vh(Space::Px(10.0), Space::Px(18.0))
+                .padding_vh(Space::Px(10.0), Space::Px(14.0))
                 .background(tc.background)
                 .flex_shrink(0.0),
         )
@@ -596,6 +617,12 @@ fn build_dialog_content_inner(
         .size(dlg_w, dlg_h)
         .build()
         .key("a11y-report-dialog")
+        .with_style(|mut s| {
+            s.max_width = lumina::Dimension::Percent(94.0);
+            s.max_height = lumina::Dimension::Percent(92.0);
+            s.min_width = lumina::Dimension::Px(0.0);
+            s
+        })
 }
 
 fn build_widget_audit_row(
@@ -895,6 +922,80 @@ mod tests {
         assert!(
             viewport.height >= 260.0,
             "viewport crushed under populated AAA report: {viewport:?}"
+        );
+    }
+
+    #[test]
+    fn screen_filter_pills_wrap_cleanly_for_many_screens() {
+        let mut proj = Project::new("ManyScreensProject");
+        for i in 1..=8 {
+            proj.screens.push(Screen::new(&format!("Screen {i}")));
+        }
+
+        let report = generate_audit_report(&proj, None, AuditReportOptions::default());
+        assert_eq!(report.screens.len(), 9);
+
+        let state = A11yReportDialogState::new();
+        let toasts = ToastHost::new();
+        let view = build_dialog_content(&state, &report, &toasts, None);
+
+        let mut tree = ViewTree::new(view).expect("ViewTree");
+        tree.compute_layout(900.0, 700.0).expect("compute_layout");
+
+        let filters_id = tree
+            .find_view_by_key("a11y-report-filters")
+            .expect("filters");
+        let filters = tree.get_bounds(filters_id).expect("filters bounds");
+        let viewport_id = tree
+            .find_view_by_key("a11y-report-viewport")
+            .expect("viewport");
+        let viewport = tree.get_bounds(viewport_id).expect("viewport bounds");
+
+        assert!(
+            viewport.height >= 220.0,
+            "viewport crushed with 9 screens: {viewport:?}"
+        );
+        for i in 0..9 {
+            let key = format!("a11y-screen-{i}");
+            let pid = tree
+                .find_view_by_key(&key)
+                .unwrap_or_else(|| panic!("missing pill {key}"));
+            let pb = tree.get_bounds(pid).expect("pill bounds");
+            assert!(
+                pb.x + pb.width <= filters.x + filters.width + 0.5,
+                "screen pill {key} overflowed filter bar: {pb:?} vs {filters:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a11y_report_dialog_clamps_within_720px_viewport() {
+        let proj = Project::new("NarrowA11yReport");
+        let report = generate_audit_report(&proj, None, AuditReportOptions::default());
+        let state = A11yReportDialogState::new();
+        let toasts = ToastHost::new();
+        let view = build_dialog_content(&state, &report, &toasts, None);
+
+        let mut tree = ViewTree::new(
+            View::new()
+                .style(Style::new().width(720.0).height(640.0))
+                .child(view),
+        )
+        .expect("ViewTree");
+        tree.compute_layout(720.0, 640.0).expect("720px layout");
+
+        let dlg_id = tree.find_view_by_key("a11y-report-dialog").expect("dialog");
+        let dlg = tree.get_bounds(dlg_id).expect("dialog bounds");
+        let kpi_id = tree.find_view_by_key("a11y-report-kpis").expect("kpis");
+        let kpi = tree.get_bounds(kpi_id).expect("kpi bounds");
+
+        assert!(
+            dlg.width <= 720.0,
+            "a11y report dialog overflowed 720px viewport: {dlg:?}"
+        );
+        assert!(
+            kpi.x + kpi.width <= dlg.x + dlg.width + 0.5,
+            "kpi row overflowed dialog width: {kpi:?} vs {dlg:?}"
         );
     }
 }

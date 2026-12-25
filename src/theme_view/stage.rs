@@ -3,8 +3,9 @@
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, Color, CursorStyle, Event, EventResult, FilterResult, FontWeight, Overflow,
-    PointerEvent, Position, Radius, Role, Shadow, Space, Style, StyleOverride, View, clone,
+    AlignItems, Color, CursorStyle, Event, EventResult, FilterResult, FontWeight, Key, KeyEvent,
+    Overflow, PointerEvent, Position, Radius, Role, Shadow, Shortcut, Space, Style, StyleOverride,
+    View, clone,
 };
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::overlay::Tooltip;
@@ -199,13 +200,13 @@ impl ThemeViewState {
 
         let source_toggle = {
             let fmt_tag = match doc.format {
-                ThemeFileFormat::Toml => "</> TOML",
-                ThemeFileFormat::Json => "</> JSON",
+                ThemeFileFormat::Toml => "TOML",
+                ThemeFileFormat::Json => "JSON",
             };
             Tooltip::new(if show_source {
                 "Hide live theme source drawer"
             } else {
-                "Show live TOML/JSON theme source drawer"
+                "Show live theme source drawer"
             })
             .trigger(
                 View::new()
@@ -225,14 +226,27 @@ impl ThemeViewState {
                             .flex_shrink(0.0),
                     )
                     .child(
-                        label(fmt_tag)
-                            .caption()
-                            .color(if show_source {
-                                tc.text
-                            } else {
-                                tc.text_secondary
-                            })
-                            .build(),
+                        hstack([
+                            icon(crate::icons::CODE_ICON)
+                                .size(13.0)
+                                .color(if show_source {
+                                    tc.text
+                                } else {
+                                    tc.text_secondary
+                                })
+                                .build()
+                                .no_shrink(),
+                            label(fmt_tag)
+                                .caption()
+                                .color(if show_source {
+                                    tc.text
+                                } else {
+                                    tc.text_secondary
+                                })
+                                .build(),
+                        ])
+                        .gap(Space::Xs)
+                        .build(),
                     )
                     .role(Role::Button)
                     .label("Toggle live theme source")
@@ -631,7 +645,7 @@ impl ThemeViewState {
                             s.size(18.0, 32.0)
                                 .corner_radius(Radius::Px(9.0))
                                 .background(tc.surface_elevated)
-                                .border(1.5, tc.primary)
+                                .border(1.0, tc.primary)
                                 .box_shadow(vec![Shadow {
                                     offset: [0.0, 2.0],
                                     blur: 6.0,
@@ -653,6 +667,7 @@ impl ThemeViewState {
                         .background(tc.primary),
                 );
 
+                let focus = chrome.focus_ring();
                 let handle = View::new()
                     .key("theme-diff-curtain-handle")
                     .style(
@@ -666,10 +681,51 @@ impl ThemeViewState {
                             .center()
                             .cursor(CursorStyle::ColResize),
                     )
+                    .focused_style(
+                        StyleOverride::new()
+                            .outline(focus.width, tc.focus_ring)
+                            .outline_offset(focus.offset),
+                    )
+                    .focusable(true)
                     .children(vec![divider_line, grab_pill])
                     .role(Role::Slider)
                     .label("Before and after curtain divider")
                     .a11y_number(ratio as f64, 0.05..=0.95)
+                    .on_key_down(clone!(
+                        [self.curtain_ratio => curtain_sig],
+                        move |e: &KeyEvent| {
+                            let KeyEvent::Down { key, modifiers, .. } = e else {
+                                return EventResult::Propagate;
+                            };
+                            if modifiers.meta || modifiers.ctrl || modifiers.alt {
+                                return EventResult::Propagate;
+                            }
+                            let step = if modifiers.shift { 0.01 } else { 0.05 };
+                            match key {
+                                Key::Left | Key::Down => {
+                                    curtain_sig.update(|r| *r = (*r - step).clamp(0.05, 0.95));
+                                    EventResult::Consume
+                                }
+                                Key::Right | Key::Up => {
+                                    curtain_sig.update(|r| *r = (*r + step).clamp(0.05, 0.95));
+                                    EventResult::Consume
+                                }
+                                Key::Home => {
+                                    curtain_sig.set(0.05);
+                                    EventResult::Consume
+                                }
+                                Key::End => {
+                                    curtain_sig.set(0.95);
+                                    EventResult::Consume
+                                }
+                                Key::Enter | Key::Space => {
+                                    curtain_sig.set(0.5);
+                                    EventResult::Consume
+                                }
+                                _ => EventResult::Propagate,
+                            }
+                        }
+                    ))
                     .on_pointer_down(|_: &PointerEvent| EventResult::ConsumeAndCapture)
                     .on_pointer_move(clone!(
                         [self.curtain_ratio => curtain_sig],
@@ -953,7 +1009,7 @@ impl ThemeViewState {
                             )
                             .build(),
                         spacer().into(),
-                        label("\u{2318}D")
+                        label(Shortcut::new(lumina::Modifier::Primary, Key::D).display())
                             .caption()
                             .color(
                                 preview
@@ -976,7 +1032,7 @@ impl ThemeViewState {
                     hstack([
                         label("Inspect Logs").tier(TextTier::Caption).build(),
                         spacer().into(),
-                        label("\u{2318}L")
+                        label(Shortcut::new(lumina::Modifier::Primary, Key::L).display())
                             .caption()
                             .color(preview.menu().shortcut_color.unwrap_or(pc.text_secondary))
                             .build(),
@@ -1098,7 +1154,7 @@ impl ThemeViewState {
 
         let zone_a = specimen_section(
             preview,
-            "ELEVATION STACK \u{00B7} BACKGROUND \u{2192} SURFACE \u{2192} ELEVATED",
+            "ELEVATION STACK \u{00B7} BACKGROUND / SURFACE / ELEVATED",
             zone_a_body,
         );
 
@@ -1232,6 +1288,7 @@ impl ThemeViewState {
         } else {
             hstack([
                 text_input(&spec_input)
+                    .min_width(225.0)
                     .placeholder("Search or filter\u{2026}")
                     .build()
                     .flex_fill(),
@@ -1243,7 +1300,7 @@ impl ThemeViewState {
                 toggle(&spec_toggle_on, "Live").build(),
                 toggle(&spec_toggle_off, "Muted").build(),
             ])
-            .gap(Space::Md)
+            .gap(Space::Sm)
             .build()
         };
 
@@ -1524,7 +1581,7 @@ impl ThemeViewState {
 
         let specimen_strip = vstack([
             hstack([
-                label("Numerals (tnum)")
+                label("Tabular Numerals")
                     .caption()
                     .tertiary()
                     .build()
@@ -1532,7 +1589,7 @@ impl ThemeViewState {
                         s.width(if compact { 104.0 } else { 136.0 })
                             .flex_shrink(0.0)
                     }),
-                label("0O lI1  12,345.67  fi fl ->")
+                label("0O lI1  12,345.67  fi fl")
                     .body()
                     .tabular_nums()
                     .theme(preview)
@@ -1553,7 +1610,7 @@ impl ThemeViewState {
                         s.width(if compact { 104.0 } else { 136.0 })
                             .flex_shrink(0.0)
                     }),
-                label("fn main() -> Result<()> { 0x1A }")
+                label("let total: usize = items.len();")
                     .body()
                     .monospace()
                     .theme(preview)

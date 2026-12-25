@@ -62,6 +62,8 @@ pub struct KeyboardDirectoryState {
     pub feedback: Signal<Option<CaptureFeedback>>,
     /// Live search/filter query for quickly finding shortcuts.
     pub search: TextFieldState,
+    /// Two-step confirmation arm for Reset All to Defaults.
+    reset_armed: Signal<bool>,
     /// Right-click context menu state on a shortcut badge.
     ctx_visible: Signal<bool>,
     ctx_position: Signal<(f32, f32)>,
@@ -81,6 +83,7 @@ impl KeyboardDirectoryState {
             capturing: Signal::new(None),
             feedback: Signal::new(None),
             search: TextFieldState::new(""),
+            reset_armed: Signal::new(false),
             ctx_visible: Signal::new(false),
             ctx_position: Signal::new((0.0, 0.0)),
             ctx_target: Signal::new(None),
@@ -92,6 +95,7 @@ impl KeyboardDirectoryState {
         self.scroll.set(ScrollState::new());
         self.capturing.set(None);
         self.feedback.set(None);
+        self.reset_armed.set(false);
         self.search.set("");
         self.search.focused_signal().set(true);
         self.ctx_visible.set(false);
@@ -102,6 +106,7 @@ impl KeyboardDirectoryState {
     pub fn close(&self) {
         self.capturing.set(None);
         self.feedback.set(None);
+        self.reset_armed.set(false);
         self.search.set("");
         self.search.focused_signal().set(false);
         self.ctx_visible.set(false);
@@ -234,6 +239,7 @@ impl KeyboardDirectoryState {
     pub fn reset_all(&self) {
         self.capturing.set(None);
         self.feedback.set(None);
+        self.reset_armed.set(false);
         self.ctx_visible.set(false);
         self.actions.reset_all();
         keybindings::save_from_registry(&self.actions);
@@ -322,15 +328,15 @@ fn directory_categories(actions: &ActionRegistry) -> Vec<DirectoryCategory> {
 
 /// Builds the keyboard shortcut directory modal.
 pub fn build_keyboard_directory(state: &KeyboardDirectoryState) -> View {
-    let capturing = state.capturing.get().is_some();
-    let has_search = !state.search.get().trim().is_empty();
     crate::editor_ui::builder_modal(&state.visible, "keyboard-directory-modal")
         .content(clone!([state], move || build_dialog(&state)))
-        // While capturing a shortcut or filtering, Escape cancels capture / clears filter first.
-        .dismiss_on_escape(!capturing && !has_search)
+        // Route Escape through dialog key handling and `Workspace::dismiss_active_modal`
+        // so capture cancellation and search clearing run before closing.
+        .dismiss_on_escape(false)
         .dismiss_on_outside(true)
         .on_dismiss(clone!([state], move |_| {
             state.ctx_visible.set(false);
+            state.reset_armed.set(false);
             state.search.set("");
             state.search.focused_signal().set(false);
             state.cancel_capture();
@@ -477,8 +483,8 @@ fn build_dialog_inner(state: &KeyboardDirectoryState) -> View {
                 .padding_vh(Space::Xl, Space::Px(24.0))
         })
     } else {
-        let left_col = build_column(state, left_cats, capturing, tc);
-        let right_col = build_column(state, right_cats, capturing, tc);
+        let left_col = build_column(state, left_cats, capturing, tc).key("kbd-col-left");
+        let right_col = build_column(state, right_cats, capturing, tc).key("kbd-col-right");
         hstack(vec![left_col, right_col])
             .gap(Space::Xxl)
             .align(AlignItems::Start)
@@ -570,12 +576,41 @@ fn build_dialog_inner(state: &KeyboardDirectoryState) -> View {
     let base_w = 780.0_f32.min(880.0 / density);
 
     let has_overrides = state.actions.has_overrides();
-    let reset_all_btn = button("Reset All to Defaults")
-        .variant(ButtonVariant::Ghost)
-        .disabled(!has_overrides)
-        .theme(&*theme)
-        .on_click(clone!([state => st], move || st.reset_all()))
-        .build();
+    let armed = state.reset_armed.get();
+    let reset_all_btn: View = if armed && has_overrides {
+        hstack(vec![
+            button("Cancel")
+                .key("kbd-reset-all-cancel")
+                .variant(ButtonVariant::Secondary)
+                .theme(&*theme)
+                .on_click(clone!([state.reset_armed => ra], move || ra.set(false)))
+                .build(),
+            button("Confirm Reset All")
+                .key("kbd-reset-all-confirm")
+                .variant(ButtonVariant::Danger)
+                .theme(&*theme)
+                .on_click(clone!([state => st], move || st.reset_all()))
+                .build(),
+        ])
+        .gap(Space::Xs)
+        .build()
+    } else {
+        Tooltip::new(if has_overrides {
+            "Restore all shortcuts back to factory defaults"
+        } else {
+            "All shortcuts are currently using their factory defaults"
+        })
+        .trigger(
+            button("Reset All to Defaults")
+                .key("kbd-reset-all-btn")
+                .variant(ButtonVariant::Secondary)
+                .disabled(!has_overrides)
+                .theme(&*theme)
+                .on_click(clone!([state.reset_armed => ra], move || ra.set(true)))
+                .build(),
+        )
+        .build()
+    };
 
     dialog_shell("Keyboard Shortcuts", body_view)
         .subtitle("Click any shortcut to remap it. Right-click a binding to reset or unbind.")
@@ -678,7 +713,10 @@ fn build_column(
         .map(|cat| build_category(state, cat, capturing, tc))
         .collect();
 
-    vstack(sections).gap(Space::Px(20.0)).build().flex_fill()
+    vstack(sections)
+        .gap(Space::Px(20.0))
+        .build()
+        .with_style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0))
 }
 
 fn build_category(
@@ -750,6 +788,7 @@ fn shortcut_row(
                 } else {
                     FontWeight::Normal
                 })
+                .wrap()
                 .build()
                 .flex_fill();
 
@@ -1005,6 +1044,52 @@ mod tests {
             scroller.height > 200.0,
             "shortcuts scroller collapsed to {} px",
             scroller.height
+        );
+
+        // Two columns must have balanced widths (within 1px).
+        let (_, col_left) = tree.view_by_key("kbd-col-left").expect("left col");
+        let (_, col_right) = tree.view_by_key("kbd-col-right").expect("right col");
+        assert!(
+            (col_left.width - col_right.width).abs() <= 1.0,
+            "columns imbalanced: left={col_left:?}, right={col_right:?}"
+        );
+    }
+
+    #[test]
+    fn reset_all_requires_two_step_confirmation() {
+        use lumina::{InteractionContext, PointerEvent, PointerEventKind, ViewTree};
+
+        let state = KeyboardDirectoryState::new();
+        let sc =
+            Shortcut::with_modifiers([lumina::Modifier::Primary, lumina::Modifier::Shift], Key::K);
+        state
+            .actions
+            .set_shortcut(keybindings::FILE_SAVE, Some(sc.clone()));
+        assert!(state.actions.has_overrides());
+
+        let click_key = |tree: &mut ViewTree, key: &str| {
+            let (_, b) = tree.view_by_key(key).expect(key);
+            let mut ctx = InteractionContext::new();
+            let pt = PointerEvent::new(b.x + b.width * 0.5, b.y + b.height * 0.5);
+            tree.handle_pointer_event(&mut ctx, pt, PointerEventKind::Down);
+            tree.handle_pointer_event(&mut ctx, pt, PointerEventKind::Up);
+        };
+
+        let mut tree = ViewTree::new(build_dialog(&state)).expect("dialog");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+        click_key(&mut tree, "kbd-reset-all-btn");
+        assert!(
+            state.actions.has_overrides(),
+            "first click must arm confirmation rather than wiping overrides immediately"
+        );
+        assert!(state.reset_armed.get_untracked());
+
+        let mut tree = ViewTree::new(build_dialog(&state)).expect("dialog");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+        click_key(&mut tree, "kbd-reset-all-confirm");
+        assert!(
+            !state.actions.has_overrides(),
+            "confirming reset must clear all custom overrides"
         );
     }
 }

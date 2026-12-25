@@ -31,6 +31,33 @@ use super::{DocRef, InspectorState, section_disclosure};
 // Screen Inspector (shown when no widget is selected)
 // =============================================================================
 
+fn human_locale_name(tag: &str) -> String {
+    let lang = tag.split(['-', '_']).next().unwrap_or(tag);
+    match lang.to_ascii_lowercase().as_str() {
+        "en" => "English".to_string(),
+        "de" => "German".to_string(),
+        "fr" => "French".to_string(),
+        "es" => "Spanish".to_string(),
+        "it" => "Italian".to_string(),
+        "pt" => "Portuguese".to_string(),
+        "ja" => "Japanese".to_string(),
+        "ko" => "Korean".to_string(),
+        "zh" => "Chinese".to_string(),
+        "ar" => "Arabic".to_string(),
+        "he" => "Hebrew".to_string(),
+        "fa" => "Persian".to_string(),
+        "hi" => "Hindi".to_string(),
+        "th" => "Thai".to_string(),
+        "nl" => "Dutch".to_string(),
+        "sv" => "Swedish".to_string(),
+        "pl" => "Polish".to_string(),
+        "tr" => "Turkish".to_string(),
+        "ru" => "Russian".to_string(),
+        "uk" => "Ukrainian".to_string(),
+        _ => tag.to_string(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_screen_inspector(
     inspector: &InspectorState,
@@ -460,52 +487,61 @@ pub(super) fn build_screen_inspector(
             "Swap artboard width and height to {orient_label} ({})",
             crate::shortcuts::flip_artboard_orientation().display()
         ))
-        .key("inspector-flip-orientation")
         .trigger(
-            widgets::button(format!("Flip \u{21C4} {orient_label}"))
+            widgets::button(format!("Flip to {orient_label}"))
                 .key("inspector-flip-orientation")
+                .icon(crate::icons::ROTATE_ORIENTATION_ICON)
                 .variant(widgets::ButtonVariant::Secondary)
-                .build()
-                .fill_width()
-                .on_click_event(clone!([doc, inspector.on_fit_canvas => on_fit], move |_| {
-                    doc.update_project(move |proj| {
-                        if proj.artboards.is_empty() {
-                            if let Some(s) = proj.screens.get_mut(screen_idx) {
-                                std::mem::swap(&mut s.width, &mut s.height);
-                            }
-                        } else {
-                            if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
-                                a.flip_orientation();
-                            }
-                            if active_ab_idx == 0
-                                && let Some(s) = proj.screens.get_mut(screen_idx)
-                            {
-                                std::mem::swap(&mut s.width, &mut s.height);
-                            }
-                        }
-                    });
-                    if let Some(fit) = &on_fit {
-                        fit();
-                    }
-                    EventResult::Consume
-                })),
+                .truncate()
+                .build(),
         )
         .build()
-        .flex_fill(),
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0))
+        .on_click_event(clone!([doc, inspector.on_fit_canvas => on_fit], move |_| {
+            doc.update_project(move |proj| {
+                if proj.artboards.is_empty() {
+                    if let Some(s) = proj.screens.get_mut(screen_idx) {
+                        std::mem::swap(&mut s.width, &mut s.height);
+                    }
+                } else {
+                    if let Some(a) = proj.artboards.get_mut(active_ab_idx) {
+                        a.flip_orientation();
+                    }
+                    if active_ab_idx == 0
+                        && let Some(s) = proj.screens.get_mut(screen_idx)
+                    {
+                        std::mem::swap(&mut s.width, &mut s.height);
+                    }
+                }
+            });
+            if let Some(fit) = &on_fit {
+                fit();
+            }
+            EventResult::Consume
+        })),
     ];
     if let Some(on_fit_content) = inspector.on_fit_content.clone() {
         artboard_actions.push(
-            widgets::button("Fit Content")
-                .key("inspector-fit-content")
-                .variant(widgets::ButtonVariant::Secondary)
+            lumina_ui::overlay::Tooltip::new("Resize artboard height to match its current content")
+                .trigger(
+                    widgets::button("Fit Content")
+                        .key("inspector-fit-content")
+                        .variant(widgets::ButtonVariant::Secondary)
+                        .truncate()
+                        .build(),
+                )
                 .build()
+                .with_style(|s| s.min_width(0.0))
                 .on_click_event(move |_| {
                     on_fit_content();
                     EventResult::Consume
                 }),
         );
     }
-    let actions_row = hstack(artboard_actions).gap(Space::Xs).build().fill_width();
+    let actions_row = hstack(artboard_actions)
+        .gap(Space::Xs)
+        .build()
+        .with_style(|s| s.width_percent(100.0).min_width(0.0));
 
     // Device bezel chrome toggle
     let show_bezel = active_ab.show_bezel;
@@ -696,12 +732,14 @@ pub(super) fn build_screen_inspector(
         let tags_summary = if proj.i18n.locales.is_empty() {
             "none".to_string()
         } else {
-            proj.i18n
-                .locales
-                .keys()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ")
+            let mut names = Vec::new();
+            for tag in proj.i18n.locales.keys() {
+                let name = human_locale_name(tag);
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            names.join(", ")
         };
         i18n_children.push(
             label(format!(
@@ -785,9 +823,10 @@ pub(super) fn build_screen_inspector(
             }));
     let transparent_window_row = vstack(vec![
         transparent_window_toggle,
-        label("Clears window backdrop for glass/HUD apps (AppBuilder::transparent).")
+        label("Clears the window background for floating HUDs and translucent glass apps.")
             .caption()
             .tertiary()
+            .wrap()
             .build(),
     ])
     .gap(Space::Px(2.0))
@@ -838,21 +877,34 @@ pub(super) fn build_screen_inspector(
     let is_shell = screen.is_shell;
     let is_overlay = screen.is_overlay();
     let start_sig = cache.synced_bool("__screen_is_start__", is_start);
-    let start_toggle = widgets::toggle(&start_sig, "Start screen")
-        .theme(theme)
-        .disabled(is_overlay || is_shell)
-        .on_change(clone!([doc, start_sig => sig], move |checked: bool| {
-            if checked && !is_start && !is_overlay && !is_shell {
-                doc.update_project(move |proj| {
-                    for (i, s) in proj.screens.iter_mut().enumerate() {
-                        s.is_start = i == screen_idx;
+    let start_tip = if is_overlay {
+        "Overlay screens cannot be the starting screen"
+    } else if is_shell {
+        "Shared layout shells cannot be the starting screen"
+    } else if is_start {
+        "App launches directly into this screen"
+    } else {
+        "Set this screen as the app's starting screen"
+    };
+    let start_toggle = lumina_ui::overlay::Tooltip::new(start_tip)
+        .trigger(
+            widgets::toggle(&start_sig, "Start screen")
+                .theme(theme)
+                .disabled(is_overlay || is_shell)
+                .on_change(clone!([doc, start_sig => sig], move |checked: bool| {
+                    if checked && !is_start && !is_overlay && !is_shell {
+                        doc.update_project(move |proj| {
+                            for (i, s) in proj.screens.iter_mut().enumerate() {
+                                s.is_start = i == screen_idx;
+                            }
+                        });
+                    } else if !checked && is_start {
+                        // A project always needs a start screen; keep active until another screen is promoted.
+                        sig.set(true);
                     }
-                });
-            } else if !checked && is_start {
-                // A project always needs a start screen; keep active until another screen is promoted.
-                sig.set(true);
-            }
-        }))
+                }))
+                .build(),
+        )
         .build();
 
     let mut identity_items = vec![title_row, name_field, start_toggle];
@@ -881,7 +933,8 @@ pub(super) fn build_screen_inspector(
                     .build(),
             );
             identity_items.push(
-                widgets::button("+ Insert Route Outlet")
+                widgets::button("Insert Route Outlet")
+                    .icon(lumina_ui::WidgetIcons::builtin().plus)
                     .variant(widgets::ButtonVariant::Secondary)
                     .build()
                     .key("inspector-insert-route-outlet")
@@ -1105,14 +1158,16 @@ pub(super) fn build_screen_inspector(
 // =============================================================================
 
 pub(super) fn build_multi_selection_inspector(
+    inspector: &InspectorState,
     doc: &DocRef,
-    selection: &Signal<HashSet<String>>,
     root: &WidgetNode,
     selected_ids: &HashSet<String>,
-    sec_wrap_in: &Signal<bool>,
-    sec_bulk_actions: &Signal<bool>,
     theme: &dyn lumina_ui::theme::Theme,
 ) -> Vec<View> {
+    let selection = &inspector.selection;
+    let sec_wrap_in = &inspector.sec_wrap_in;
+    let sec_bulk_actions = &inspector.sec_bulk_actions;
+    let actions = &inspector.actions;
     let tc = theme.colors();
 
     let mut type_counts: std::collections::BTreeMap<&'static str, usize> =
@@ -1285,12 +1340,15 @@ pub(super) fn build_multi_selection_inspector(
             EventResult::Consume
         }));
 
+    let undo_shortcut = actions
+        .shortcut_display(crate::keybindings::EDIT_UNDO)
+        .unwrap_or_else(|| crate::shortcuts::undo().display());
     let delete_btn = widgets::button("Delete Selected")
         .variant(widgets::ButtonVariant::Danger)
         .disabled(deletable_count == 0)
         .build()
         .fill_width()
-        .on_click_event(clone!([doc, selection], move |_| {
+        .on_click_event(clone!([doc, selection, undo_shortcut], move |_| {
             if deletable_count == 0 {
                 return EventResult::Consume;
             }
@@ -1302,6 +1360,14 @@ pub(super) fn build_multi_selection_inspector(
                 }
             }));
             selection.update(|s| s.clear());
+            doc.toasts.info(format!(
+                "Deleted {deletable_count} {} — press {undo_shortcut} to undo",
+                if deletable_count == 1 {
+                    "widget"
+                } else {
+                    "widgets"
+                }
+            ));
             EventResult::Consume
         }));
 
@@ -1321,4 +1387,18 @@ pub(super) fn build_multi_selection_inspector(
             theme,
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::human_locale_name;
+
+    #[test]
+    fn human_locale_name_maps_common_tags_without_raw_codes() {
+        assert_eq!(human_locale_name("en-US"), "English");
+        assert_eq!(human_locale_name("de-DE"), "German");
+        assert_eq!(human_locale_name("fr-FR"), "French");
+        assert_eq!(human_locale_name("pt_BR"), "Portuguese");
+        assert_eq!(human_locale_name("ja-JP"), "Japanese");
+    }
 }

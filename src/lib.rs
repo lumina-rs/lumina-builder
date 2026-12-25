@@ -516,15 +516,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let widget_icons: Rc<Cell<Option<WidgetIcons>>> = Rc::new(Cell::new(None));
 
-    // ── Shared Settings & Preferences ───────────────────────────────────
-    let shared_settings = Rc::new(RefCell::new(settings.clone()));
-    let settings_revision = Signal::new(0u64);
-    let prefs_state = PreferencesState::with_shared(
-        shared_settings.clone(),
-        settings_revision,
-        appearance.clone(),
-    );
-
     // ── Keybindings & Keyboard directory ───────────────────────────────
     let actions = keybindings::default_registry();
     let saved_overrides = keybindings::load_overrides();
@@ -536,6 +527,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let kbd_state = KeyboardDirectoryState::with_actions(actions.clone());
+
+    // ── Shared Settings & Preferences ───────────────────────────────────
+    let shared_settings = Rc::new(RefCell::new(settings.clone()));
+    let settings_revision = Signal::new(0u64);
+    let prefs_state = PreferencesState::with_shared(
+        shared_settings.clone(),
+        settings_revision,
+        appearance.clone(),
+    )
+    .with_actions(actions.clone());
 
     // ── Workspace ───────────────────────────────────────────────────────
     // Start with a blank Untitled project — the welcome screen offers
@@ -610,12 +611,13 @@ pub(crate) fn build_test_workspace_app(
     let widget_icons = Rc::new(Cell::new(Some(WidgetIcons::builtin())));
     let shared_settings = Rc::new(RefCell::new(settings.clone()));
     let settings_revision = Signal::new(0u64);
+    let actions = keybindings::default_registry();
     let prefs_state = PreferencesState::with_shared(
         shared_settings.clone(),
         settings_revision,
         appearance.clone(),
-    );
-    let actions = keybindings::default_registry();
+    )
+    .with_actions(actions.clone());
     let kbd_state = KeyboardDirectoryState::with_actions(actions.clone());
     let ws = Workspace::new_with_recovery_store(
         project,
@@ -1005,7 +1007,7 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
         )
         // ── Escape (global — fires even when a text input has focus) ──
         // Priority: keybinding capture > inspector shortcut record > search palette >
-        // live preview > screen rename > tree panel rename > open modal (handled by Modal) >
+        // live preview > screen rename > tree panel rename > open modal >
         // popovers / overlays / Live Connect selection / canvas pan tool / selection clear.
         .action(
             keybindings::spec_for(keybindings::CANVAS_DISMISS),
@@ -1015,20 +1017,22 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
                 } else if ws.inspector.recording_shortcut.get_untracked().is_some() {
                     ws.inspector.cancel_shortcut_recording();
                 } else if ws.search_visible.get_untracked() {
-                    ws.close_search();
+                    ws.handle_search_escape();
                 } else if ws.preview.active.get_untracked() {
                     ws.preview.handle_escape();
                 } else if ws.screen_rename_target.get_untracked().is_some() {
                     ws.cancel_screen_rename();
                 } else if ws.tree_panel.rename_target.get_untracked().is_some() {
                     ws.tree_panel.cancel_rename();
-                } else if ws.has_open_modal() {
-                    // Active modal owns Escape dismissal; never dismiss background overlays behind it.
+                } else if ws.dismiss_active_modal() {
+                    // Active modal dismissed cleanly via its cancel/revert path.
                 } else if ws.a11y_sim_popover_open.get_untracked() {
                     ws.a11y_sim_popover_open.set(false);
                 } else if ws.is_live_connect_active() {
                     #[cfg(not(target_arch = "wasm32"))]
-                    if ws.live_connect.selected_id.get_untracked().is_some() {
+                    if !ws.live_connect.search_query.get_untracked().trim().is_empty() {
+                        ws.live_connect.search_query.set("");
+                    } else if ws.live_connect.selected_id.get_untracked().is_some() {
                         ws.live_connect.select_node(None);
                     }
                 } else if ws.canvas.focus_overlay.get_untracked()

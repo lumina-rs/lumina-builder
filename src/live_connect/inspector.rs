@@ -365,21 +365,31 @@ fn build_override_action_bar(
         .build()
         .fill_width();
 
-    let copy_btn = widgets::button("Copy Rust")
-        .variant(ButtonVariant::Secondary)
-        .size(ControlSize::Small)
+    let copy_btn = Tooltip::new("Copy generated Rust style overrides for this widget")
+        .trigger(
+            widgets::button("Copy Rust")
+                .variant(ButtonVariant::Secondary)
+                .size(ControlSize::Small)
+                .truncate()
+                .build()
+                .key("live-copy-rust-btn")
+                .on_click(clone!([state], move || state.copy_rust_snippet())),
+        )
         .build()
-        .key("live-copy-rust-btn")
-        .flex_fill()
-        .on_click(clone!([state], move || state.copy_rust_snippet()));
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
-    let reset_btn = widgets::button("Reset Node")
-        .variant(ButtonVariant::Ghost)
-        .size(ControlSize::Small)
+    let reset_btn = Tooltip::new("Revert all live style overrides on this widget")
+        .trigger(
+            widgets::button("Reset Node")
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .truncate()
+                .build()
+                .key("live-reset-node-btn")
+                .on_click(clone!([state], move || state.reset_selected_node())),
+        )
         .build()
-        .key("live-reset-node-btn")
-        .flex_fill()
-        .on_click(clone!([state], move || state.reset_selected_node()));
+        .with_style(|s| s.flex_grow(1.0).min_width(0.0));
 
     let actions_row = hstack([copy_btn, reset_btn])
         .gap(Space::Xs)
@@ -1261,7 +1271,7 @@ fn dimension_editor(
         select_option("Auto").on_select(clone!([state], move || {
             state.set_live_property(id, build_prop(Dimension::Auto))
         })),
-        select_option("Px").on_select(clone!([state, val_sig => vs], move || {
+        select_option("Pixels").on_select(clone!([state, val_sig => vs], move || {
             let raw = vs.get_untracked().max(0.0);
             let v = if raw < 0.001 { 100.0 } else { raw };
             state.set_live_property(id, build_prop(Dimension::Px(v)));
@@ -1559,12 +1569,16 @@ fn build_mini_box_model(node: &WidgetSnapshot, tc: &ThemeColors) -> View {
     let [pt, pr, pb, pl] = node.padding;
     let [mt, mr, mb, ml] = node.margin;
 
+    let (content_bg, content_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.14);
+    let (pad_bg, pad_fg) = crate::theme::accent_pill(tc.success, tc.surface, 0.14);
+    let (margin_bg, margin_fg) = crate::theme::accent_pill(tc.warning, tc.surface, 0.12);
+
     let content_box = View::new()
         .style(
             Style::new()
                 .width_percent(100.0)
                 .padding_vh(Space::Xs, Space::Sm)
-                .background(tc.primary.with_alpha(0.14))
+                .background(content_bg)
                 .border(1.0, tc.primary.with_alpha(0.6))
                 .corner_radius(Radius::Px(3.0))
                 .center(),
@@ -1572,45 +1586,57 @@ fn build_mini_box_model(node: &WidgetSnapshot, tc: &ThemeColors) -> View {
         .child(
             label(format!("{bw:.0} \u{00D7} {bh:.0}"))
                 .tier(TextTier::Caption)
+                .color(content_fg)
                 .weight(FontWeight::SemiBold)
                 .build(),
         );
 
     let pad_middle = hstack([
-        label(format!("{pl:.0}")).caption().build().no_shrink(),
+        label(format!("{pl:.0}"))
+            .caption()
+            .color(pad_fg)
+            .build()
+            .no_shrink(),
         content_box.flex_fill(),
-        label(format!("{pr:.0}")).caption().build().no_shrink(),
+        label(format!("{pr:.0}"))
+            .caption()
+            .color(pad_fg)
+            .build()
+            .no_shrink(),
     ])
     .gap(Space::Xs)
     .build()
     .fill_width();
 
     let pad_box = vstack([
-        label(format!("pad {pt:.0}")).caption().build(),
+        label(format!("pad {pt:.0}"))
+            .caption()
+            .color(pad_fg)
+            .build(),
         pad_middle,
-        label(format!("{pb:.0}")).caption().build(),
+        label(format!("{pb:.0}")).caption().color(pad_fg).build(),
     ])
     .gap(Space::Px(2.0))
     .align(AlignItems::Center)
     .build()
-    .with_style(|s| {
+    .with_style(move |s| {
         s.width_percent(100.0)
             .padding(Space::Xs)
-            .background(Color::srgba(0.39, 0.78, 0.47, 0.14))
-            .border(1.0, Color::srgba(0.39, 0.78, 0.47, 0.45))
+            .background(pad_bg)
+            .border(1.0, tc.success.with_alpha(0.45))
             .corner_radius(Radius::Px(4.0))
     });
 
     let margin_middle = hstack([
         label(format!("{ml:.0}"))
             .caption()
-            .tertiary()
+            .color(margin_fg)
             .build()
             .no_shrink(),
         pad_box.flex_fill(),
         label(format!("{mr:.0}"))
             .caption()
-            .tertiary()
+            .color(margin_fg)
             .build()
             .no_shrink(),
     ])
@@ -1621,20 +1647,20 @@ fn build_mini_box_model(node: &WidgetSnapshot, tc: &ThemeColors) -> View {
     vstack([
         label(format!("margin {mt:.0}"))
             .caption()
-            .tertiary()
+            .color(margin_fg)
             .build(),
         margin_middle,
-        label(format!("{mb:.0}")).caption().tertiary().build(),
+        label(format!("{mb:.0}")).caption().color(margin_fg).build(),
     ])
     .gap(Space::Px(2.0))
     .align(AlignItems::Center)
     .justify(JustifyContent::Center)
     .build()
-    .with_style(|s| {
+    .with_style(move |s| {
         s.width_percent(100.0)
             .padding(Space::Xs)
-            .background(Color::srgba(0.96, 0.65, 0.25, 0.12))
-            .border(1.0, Color::srgba(0.96, 0.65, 0.25, 0.4))
+            .background(margin_bg)
+            .border(1.0, tc.warning.with_alpha(0.45))
             .corner_radius(Radius::Px(5.0))
     })
 }

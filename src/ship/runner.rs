@@ -325,7 +325,7 @@ impl BuildRunner {
         match event {
             PipelineEvent::StageStarted { stage, message } => {
                 self.push_log_line(LogLine {
-                    text: format!("\u{25B6} {stage} \u{2014} {message}"),
+                    text: format!("{stage} \u{2014} {message}"),
                     kind: LogKind::Stage,
                 });
                 let current = self.state.get_untracked();
@@ -354,7 +354,7 @@ impl BuildRunner {
             }
             PipelineEvent::StageCompleted { stage } => {
                 self.push_log_line(LogLine {
-                    text: format!("\u{2713} {stage}"),
+                    text: format!("Completed {stage}"),
                     kind: LogKind::Stage,
                 });
             }
@@ -397,7 +397,7 @@ impl BuildRunner {
             }
             PipelineEvent::Warning { message } => {
                 self.push_log_line(LogLine {
-                    text: format!("\u{26A0} {message}"),
+                    text: format!("Warning: {message}"),
                     kind: LogKind::Warning,
                 });
             }

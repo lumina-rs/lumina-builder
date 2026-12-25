@@ -786,7 +786,7 @@ impl LiveConnectState {
     /// the A/B comparison baseline.
     pub fn open_baseline_trace_file_dialog(&self) {
         let cfg = FileDialogConfig::new()
-            .title("Compare Against Baseline .lumina-trace")
+            .title("Compare Against Baseline Trace Capture")
             .filter(FileFilter::new("Lumina Trace", &["lumina-trace"]));
         if let Some(path) = FileDialog::open_file(cfg) {
             self.load_baseline_trace_file(&path);
@@ -808,7 +808,7 @@ impl LiveConnectState {
                     }
                     Err(err) => {
                         self.toasts
-                            .error(format!("Invalid baseline .lumina-trace: {err}"));
+                            .error(format!("Invalid baseline trace capture: {err}"));
                     }
                 }
             }
@@ -856,7 +856,7 @@ impl LiveConnectState {
                 self.toasts.success(msg);
             }
             Err(err) => {
-                self.toasts.error(format!("Invalid .lumina-trace: {err}"));
+                self.toasts.error(format!("Invalid trace capture: {err}"));
             }
         }
     }

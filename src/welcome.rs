@@ -173,7 +173,7 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
     #[cfg(not(target_arch = "wasm32"))]
     let open_card = action_card(
         "Open Project\u{2026}",
-        "Browse for a .lumina file on disk",
+        "Browse for a project file on disk",
         false,
         &*theme,
         clone!([state.visible => visible, actions.open_project => f], move || {

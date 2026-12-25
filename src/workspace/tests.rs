@@ -2109,7 +2109,7 @@ fn reusable_components_workspace_layout_and_project_integration() {
     let mut saw_master_header = false;
     master_tree.for_each_view(|v| {
         if let Some(tc) = v.text_content() {
-            if tc.text.starts_with("\u{2190} Back to") {
+            if tc.text.starts_with("Back to ") {
                 saw_banner_back = true;
             }
             if tc.text == "Component Master" {
@@ -2233,5 +2233,314 @@ fn reusable_components_workspace_layout_and_project_integration() {
     assert_eq!(
         proj.components[0].root.style.material,
         Some(MaterialRef::Named("FrostedCard".into()))
+    );
+}
+
+#[test]
+fn p0_5_dismiss_active_modal_covers_all_modals_and_reverts_prefs() {
+    let ws = test_workspace();
+    // Welcome modal starts visible by default on startup; clear it cleanly first.
+    assert!(ws.welcome.visible.get_untracked());
+    assert!(ws.dismiss_active_modal());
+    assert!(!ws.has_open_modal());
+
+    // 1. Export dialog
+    ws.export_dialog.visible.set(true);
+    assert!(ws.has_open_modal());
+    assert!(ws.dismiss_active_modal());
+    assert!(!ws.export_dialog.visible.get_untracked());
+    assert!(!ws.has_open_modal());
+
+    // 2. Accessibility report dialog
+    ws.a11y_report_dialog.visible.set(true);
+    assert!(ws.has_open_modal());
+    assert!(ws.dismiss_active_modal());
+    assert!(!ws.a11y_report_dialog.visible.get_untracked());
+
+    // 3. Preferences dialog: must run cancel() and revert live preview edits.
+    let initial_accent = ws.prefs.live().accent_color.get_untracked();
+    ws.prefs.snapshot();
+    ws.prefs.visible.set(true);
+    ws.prefs.live().accent_color.set(Some(lumina::Color::RED));
+    assert!(ws.has_open_modal());
+    assert!(ws.dismiss_active_modal());
+    assert!(!ws.prefs.visible.get_untracked());
+    assert_eq!(ws.prefs.live().accent_color.get_untracked(), initial_accent);
+
+    // 4. Keyboard directory: non-empty search clears first, second dismisses.
+    ws.keyboard_directory.visible.set(true);
+    ws.keyboard_directory.search.set("undo");
+    assert!(ws.dismiss_active_modal());
+    assert!(ws.keyboard_directory.visible.get_untracked());
+    assert_eq!(ws.keyboard_directory.search.get_untracked(), "");
+    assert!(ws.dismiss_active_modal());
+    assert!(!ws.keyboard_directory.visible.get_untracked());
+
+    // 5. Recovery dialog: disarms pending_discard first, then closes and falls
+    // back to Welcome when startup-linked.
+    ws.recovery_dialog.open_with(Vec::new(), true);
+    ws.recovery_dialog
+        .pending_discard
+        .set(Some(crate::recovery_dialog::PendingDiscard::All));
+    assert!(ws.has_open_modal());
+    assert!(ws.dismiss_active_modal());
+    assert!(ws.recovery_dialog.visible.get_untracked());
+    assert_eq!(ws.recovery_dialog.pending_discard.get_untracked(), None);
+    assert!(ws.dismiss_active_modal());
+    assert!(!ws.recovery_dialog.visible.get_untracked());
+    assert!(ws.welcome.visible.get_untracked());
+
+    // 6. Welcome modal
+    assert!(ws.has_open_modal());
+    assert!(ws.dismiss_active_modal());
+    assert!(!ws.welcome.visible.get_untracked());
+
+    // 7. Localization dialog
+    ws.i18n_dialog.visible.set(true);
+    assert!(ws.has_open_modal());
+    assert!(ws.dismiss_active_modal());
+    assert!(!ws.i18n_dialog.visible.get_untracked());
+
+    // 8. Asset relink modal
+    ws.asset_sidebar.relink_visible.set(true);
+    assert!(ws.has_open_modal());
+    assert!(ws.dismiss_active_modal());
+    assert!(!ws.asset_sidebar.relink_visible.get_untracked());
+
+    // 9. Inspector delete-state confirmation modal
+    ws.inspector.delete_state_modal_visible.set(true);
+    assert!(ws.has_open_modal());
+    assert!(ws.dismiss_active_modal());
+    assert!(!ws.inspector.delete_state_modal_visible.get_untracked());
+
+    // 10. Desktop-only modals (Version History & Live Connect dialog)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        ws.version_history.visible.set(true);
+        assert!(ws.has_open_modal());
+        assert!(ws.dismiss_active_modal());
+        assert!(!ws.version_history.visible.get_untracked());
+
+        ws.live_connect.dialog_open.set(true);
+        assert!(ws.has_open_modal());
+        assert!(ws.dismiss_active_modal());
+        assert!(!ws.live_connect.dialog_open.get_untracked());
+    }
+
+    assert!(!ws.has_open_modal());
+    assert!(!ws.dismiss_active_modal());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn p0_5_unsaved_version_history_uses_non_blocking_info_toast() {
+    use lumina::ViewTree;
+
+    let ws = test_workspace();
+    ws.welcome.visible.set(false);
+    assert!(ws.file.borrow().path.is_none());
+
+    ws.show_version_history();
+    assert!(!ws.version_history.visible.get_untracked());
+
+    let mut tree = ViewTree::new(ws.build()).expect("workspace tree");
+    tree.set_overlay_resolver(Some(Box::new(lumina_ui::overlay::StandardResolver::new())));
+    let mut ctx = lumina::InteractionContext::new();
+    struct FixedMeasurer;
+    impl lumina::TextMeasurer for FixedMeasurer {
+        fn measure_text(
+            &mut self,
+            text: &str,
+            font_size: f32,
+            line_height: f32,
+            _max_width: Option<f32>,
+            _font_weight: Option<u16>,
+            _font_family: Option<&str>,
+        ) -> (f32, f32) {
+            (text.len() as f32 * font_size * 0.6, line_height)
+        }
+    }
+    let mut measurer = FixedMeasurer;
+    ctx.layout_frame(&mut tree, 1280.0, 800.0, 0.016, &mut measurer)
+        .expect("layout frame");
+
+    let has_toast = tree.overlays().any(|ov| {
+        ov.tree.generate_positioned_text(None).iter().any(|t| {
+            t.text
+                .contains("Save the project first to start a version history.")
+        })
+    });
+    assert!(
+        has_toast,
+        "unsaved version history request should emit an in-app toast instead of blocking"
+    );
+}
+
+#[test]
+fn p0_6_search_escape_clears_query_before_closing_and_paints_above_shell_badge() {
+    use lumina::ViewTree;
+
+    let ws = test_workspace();
+    ws.welcome.visible.set(false);
+    ws.add_shell_screen();
+    // Switch back to screen 0 (normal screen) so the canvas renders its "Shell: App Shell" badge.
+    ws.active_screen.set(0);
+    ws.open_search();
+    ws.search_query.set("Button");
+    ws.search_selected_idx.set(2);
+
+    // First Escape clears a non-empty search query while keeping the palette open.
+    ws.handle_search_escape();
+    assert_eq!(ws.search_query.get_untracked(), "");
+    assert_eq!(ws.search_selected_idx.get_untracked(), 0);
+    assert!(ws.search_visible.get_untracked());
+
+    // Verify search palette renders strictly above canvas artboard badges ("Shell: ...").
+    let mut tree = ViewTree::new(ws.build()).expect("workspace tree");
+    tree.compute_layout(1280.0, 800.0).expect("layout");
+    let texts = tree.generate_positioned_text(None);
+    let shell_badge_z = texts
+        .iter()
+        .find(|t| t.text.starts_with("Shell:"))
+        .map(|t| t.z_index)
+        .expect("Shell artboard badge should be present in rendered canvas");
+    let palette_prompt_z = texts
+        .iter()
+        .find(|t| t.text.contains("Start typing to search widgets"))
+        .map(|t| t.z_index)
+        .expect("search palette prompt should be rendered");
+    assert!(
+        palette_prompt_z > shell_badge_z,
+        "search palette ({palette_prompt_z}) must paint strictly above artboard Shell badge ({shell_badge_z})"
+    );
+
+    // Second Escape closes the search palette.
+    ws.handle_search_escape();
+    assert!(!ws.search_visible.get_untracked());
+}
+
+#[test]
+fn shard_a_p2_4_narrow_1024x680_workspace_chrome_has_non_collapsed_bounds() {
+    use lumina::ViewTree;
+
+    let ws = test_workspace();
+    ws.welcome.visible.set(false);
+    ws.do_action(|p| {
+        p.metadata.name = "A Very Long Customer Workspace Project Name That Truncates".to_string();
+    });
+    ws.cycle_color_vision();
+    ws.left_top_tab.set(super::LeftTopTab::Components);
+
+    let (w, h) = (1024.0, 680.0);
+    let mut tree = ViewTree::new(ws.build()).expect("workspace view");
+    tree.compute_layout(w, h).expect("layout at 1024x680");
+
+    for key in [
+        "tb-preview",
+        "tb-a11y-sim-btn",
+        "sb-theme-select-tip",
+        "sb-a11y-sim-tip",
+        "sb-lint-tip",
+        "sb-appearance-tip",
+        "palette",
+    ] {
+        let id = tree
+            .find_view_by_key(key)
+            .unwrap_or_else(|| panic!("missing workspace key `{key}` at 1024x680"));
+        let b = tree.get_bounds(id).expect("bounds");
+        assert!(
+            b.width > 1.0 && b.height > 1.0,
+            "`{key}` collapsed at 1024x680: {b:?}"
+        );
+        assert!(
+            b.x >= -0.5 && b.x + b.width <= w + 0.5,
+            "`{key}` overflowed 1024px window width: {b:?}"
+        );
+    }
+}
+
+#[test]
+fn p0_11_delete_screen_and_component_emit_undo_toast_with_shortcut() {
+    use crate::description::{Widget, WidgetNode};
+    use lumina::ViewTree;
+    use std::collections::HashSet;
+
+    let ws = test_workspace();
+    ws.welcome.visible.set(false);
+    ws.add_screen();
+
+    let undo_sc = ws
+        .keyboard_directory
+        .actions
+        .shortcut(crate::keybindings::EDIT_UNDO)
+        .expect("EDIT_UNDO shortcut should be bound")
+        .display();
+
+    let overlay_contains = |ws: &Workspace, needle: &str| -> bool {
+        let mut tree = ViewTree::new(ws.build()).expect("workspace tree");
+        tree.set_overlay_resolver(Some(Box::new(lumina_ui::overlay::StandardResolver::new())));
+        let mut ctx = lumina::InteractionContext::new();
+        struct FixedMeasurer;
+        impl lumina::TextMeasurer for FixedMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _max_width: Option<f32>,
+                _font_weight: Option<u16>,
+                _font_family: Option<&str>,
+            ) -> (f32, f32) {
+                (text.len() as f32 * font_size * 0.6, line_height)
+            }
+        }
+        let mut measurer = FixedMeasurer;
+        ctx.layout_frame(&mut tree, 1280.0, 800.0, 0.016, &mut measurer)
+            .expect("layout frame");
+        tree.overlays().any(|ov| {
+            ov.tree
+                .generate_positioned_text(None)
+                .iter()
+                .any(|t| t.text.contains(needle))
+        })
+    };
+
+    let deleted_screen_name = ws.project.get_untracked().screens[1].name.clone();
+    ws.delete_screen(1);
+    assert!(
+        overlay_contains(&ws, &deleted_screen_name),
+        "screen delete toast must mention deleted screen name `{deleted_screen_name}`"
+    );
+    assert!(
+        overlay_contains(&ws, &undo_sc),
+        "screen delete toast must include live undo shortcut `{undo_sc}`"
+    );
+
+    ws.toasts.dismiss_all();
+
+    let card = WidgetNode::new(Widget::Panel { glass: None }).with_name("ToastTestCard");
+    let card_id = card.id.0.clone();
+    ws.project.update(|p| {
+        p.screens[0].root.children.push(card);
+    });
+    ws.canvas.selection.set(HashSet::from([card_id]));
+    ws.canvas.create_component_from_selection();
+    let comp_id = ws
+        .project
+        .get_untracked()
+        .components
+        .first()
+        .expect("component created")
+        .id
+        .clone();
+
+    ws.delete_component(&comp_id, false);
+    assert!(
+        overlay_contains(&ws, "ToastTestCard"),
+        "component delete toast must mention deleted component name"
+    );
+    assert!(
+        overlay_contains(&ws, &undo_sc),
+        "component delete toast must include live undo shortcut `{undo_sc}`"
     );
 }

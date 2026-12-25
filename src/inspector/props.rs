@@ -125,16 +125,17 @@ fn bindable_prop(
         } else {
             "Bound to repeater item data \u{2014} click to unbind and edit a static value"
         };
-        let badge_text = if is_prop_bind {
-            "\u{25C7} Prop"
+        let (badge_text, badge_icon) = if is_prop_bind {
+            ("Prop", crate::icons::COMPONENT_ICON)
         } else if is_i18n_bind {
-            "Localized"
+            ("Localized", crate::icons::GLOBE_ICON)
         } else {
-            "\u{1F517} Bound"
+            ("Bound", lumina_ui::WidgetIcons::builtin().link)
         };
         let unbind_btn = lumina_ui::overlay::Tooltip::new(tip)
             .trigger(
                 button(badge_text)
+                    .icon(badge_icon)
                     .variant(UiButtonVariant::Ghost)
                     .theme(ctx.theme)
                     .build()
@@ -369,10 +370,12 @@ fn bindable_prop(
         let nid = ctx.node_id.to_string();
         let doc = ctx.doc.clone();
         let prop_key_owned = key.clone();
-        let expose_btn = button("\u{25C7}")
+        let expose_btn = button("")
+            .icon(crate::icons::COMPONENT_ICON)
             .variant(UiButtonVariant::Ghost)
             .theme(ctx.theme)
             .build()
+            .label(format!("Expose {label_text} as a component prop"))
             .no_shrink()
             .on_click(move || {
                 let cid = comp_id.clone();
@@ -484,10 +487,12 @@ fn bindable_prop(
 
     if bctx.repeater.is_some() {
         let default_expr = format!("{item_var}.{prop_key}");
-        let bind_btn = button("\u{1F517}")
+        let bind_btn = button("")
+            .icon(lumina_ui::WidgetIcons::builtin().link)
             .variant(UiButtonVariant::Ghost)
             .theme(ctx.theme)
             .build()
+            .label(format!("Bind {label_text} to {item_var} field"))
             .no_shrink()
             .on_click(move || {
                 handle.update_node(clone!([key, default_expr => expr], move |node| {
@@ -550,7 +555,7 @@ pub(super) fn build_property_editors(
         }
         Widget::RouteOutlet => {
             vec![
-                label("Mounted content slot inside a Shared Shell screen. Routed screens with 'Wrap in Shared Shell' enabled render here during Preview and Export.")
+                label("Active routed screen content renders here when \"Wrap in shell\" is enabled on a screen.")
                     .typography(theme.text_style(TextTier::Caption))
                     .color(theme.colors().text_secondary)
                     .wrap()
@@ -559,7 +564,7 @@ pub(super) fn build_property_editors(
         }
         Widget::ComponentSlot => {
             vec![
-                label("Child content slot inside a reusable Component. Children dropped onto an instance of this component mount here.")
+                label("Placeholder where children dropped onto a component instance appear.")
                     .typography(theme.text_style(TextTier::Caption))
                     .color(theme.colors().text_secondary)
                     .wrap()
@@ -1793,11 +1798,7 @@ pub(super) fn build_property_editors(
             let manifest = ctx.doc.custom_widgets.borrow().get(type_name).cloned();
 
             if let Some(manifest) = manifest {
-                let mut v = vec![
-                    label(format!("{} ({})", manifest.name, manifest.constructor))
-                        .caption()
-                        .build(),
-                ];
+                let mut v = vec![label(&manifest.name).caption().build()];
                 for (prop_key, prop_def) in &manifest.properties {
                     let stored = properties.get(prop_key);
                     let editor = bindable_prop(ctx, prop_key, prop_key, bctx, || match prop_def {
@@ -1936,10 +1937,13 @@ pub(super) fn build_property_editors(
                     ])
                     .gap(Space::Xs)
                     .build(),
-                    label(format!("Exports as slots::{preview_fn}(state)"))
-                        .caption()
-                        .tertiary()
-                        .build(),
+                    label(format!(
+                        "Custom placeholder \"{preview_fn}\" (rendered via custom widget code)"
+                    ))
+                    .caption()
+                    .tertiary()
+                    .wrap()
+                    .build(),
                 ];
                 for (key, val) in properties {
                     v.push(label(format!("{key}: {val}")).caption().build());

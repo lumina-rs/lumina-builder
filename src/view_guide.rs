@@ -288,8 +288,8 @@ fn content_for(mode: WorkspaceMode, actions: &lumina_ui::ActionRegistry) -> View
                 },
             ],
             steps: &[
-                "Pick a built-in starting theme on the left \u{2014} your first edit auto-forks a custom theme.",
-                "Start in DNA to dial accent, polarity, corner radius, spacing, and motion together.",
+                "Pick a built-in starting theme on the left \u{2014} your first edit automatically creates a custom theme.",
+                "Start in DNA to dial accent, appearance, corner radius, spacing, and motion together.",
                 "Watch the top Contrast Health bar and use Auto-Fix if any pair drops below WCAG AA.",
             ],
             tips: vec![
@@ -320,7 +320,7 @@ fn content_for(mode: WorkspaceMode, actions: &lumina_ui::ActionRegistry) -> View
                 },
             ],
             steps: &[
-                "Browse a preset family on the left; adjusting any control auto-forks it into your project.",
+                "Browse a preset family on the left; adjusting any control automatically creates a custom copy in your project.",
                 "Drag the preview card over Current Screen or Color Shapes to judge legibility and blur.",
                 "Assign named materials to containers in Screens, or click Copy Rust for standalone code.",
             ],
@@ -750,7 +750,8 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
         .key("view-guide-manual")
         .placement(OverlayAlignment::Top)
         .trigger(
-            widgets::button("Manual \u{2197}")
+            widgets::button("Manual")
+                .icon(WidgetIcons::builtin().external_link)
                 .variant(ButtonVariant::Ghost)
                 .on_click(clone!([state, actions.open_docs => open_docs], move || {
                     state.close();
@@ -771,7 +772,8 @@ fn build_footer(state: &ViewGuideState, spec: &ViewGuideContent, actions: &Guide
     // Share one stable key across Next and Done so advancing views keeps focus
     // on the primary footer action instead of stranding it on a removed label key.
     let trailing = if let Some(next) = spec.next_mode {
-        widgets::button(format!("Next: {} \u{2192}", next.label()))
+        widgets::button(format!("Next: {}", next.label()))
+            .icon(WidgetIcons::builtin().arrow_right)
             .key("view-guide-next")
             .variant(ButtonVariant::Secondary)
             .on_click(clone!(

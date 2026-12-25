@@ -197,7 +197,13 @@ impl Workspace {
                                     .action(clone!([self => ws, entry.path => path], move || {
                                         #[cfg(not(target_arch = "wasm32"))]
                                         {
-                                            ws.open_path(std::path::Path::new(&path));
+                                            let from_welcome = ws.is_only_welcome_modal_open();
+                                            if (!ws.has_open_modal() || from_welcome)
+                                                && ws.open_path(std::path::Path::new(&path))
+                                                && from_welcome
+                                            {
+                                                ws.welcome.visible.set(false);
+                                            }
                                         }
                                         #[cfg(target_arch = "wasm32")]
                                         let _ = (&ws, &path);
@@ -284,28 +290,39 @@ impl Workspace {
                         .into(),
                     menu_item(&recover_label)
                         .disabled(recoverable_count == 0)
-                        .action(clone!([self => ws], move || ws.show_recovery_dialog()))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() || ws.is_only_welcome_modal_open() {
+                                ws.welcome.visible.set(false);
+                                ws.show_recovery_dialog();
+                            }
+                        }))
                         .into(),
                     menu_item("Welcome\u{2026}")
-                        .action(clone!([self.welcome.visible => visible], move || {
-                            visible.set(true)
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() {
+                                ws.welcome.visible.set(true);
+                            }
                         }))
                         .into(),
                     menu_separator(),
                     menu_item("Import App Theme\u{2026}")
                         .action(clone!([self => ws], move || {
-                            #[cfg(not(target_arch = "wasm32"))]
-                            ws.import_app_theme();
-                            #[cfg(target_arch = "wasm32")]
-                            let _ = &ws;
+                            if !ws.has_open_modal() {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                ws.import_app_theme();
+                                #[cfg(target_arch = "wasm32")]
+                                let _ = &ws;
+                            }
                         }))
                         .into(),
                     menu_item("Export App Theme\u{2026}")
                         .action(clone!([self => ws], move || {
-                            #[cfg(not(target_arch = "wasm32"))]
-                            ws.export_app_theme();
-                            #[cfg(target_arch = "wasm32")]
-                            let _ = &ws;
+                            if !ws.has_open_modal() {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                ws.export_app_theme();
+                                #[cfg(target_arch = "wasm32")]
+                                let _ = &ws;
+                            }
                         }))
                         .into(),
                     menu_item("Localization & Translations\u{2026}")
@@ -626,22 +643,28 @@ impl Workspace {
                     menu_item("Simulate High Contrast")
                         .checked(sim.high_contrast)
                         .disabled(not_screens)
-                        .action(clone!([self.canvas.a11y_simulation => sim_sig], move || {
-                            sim_sig.update(|s| s.high_contrast = !s.high_contrast);
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                ws.canvas.a11y_simulation.update(|s| s.high_contrast = !s.high_contrast);
+                            }
                         }))
                         .into(),
                     menu_item("Simulate Large Text (200%)")
                         .checked(sim.large_text)
                         .disabled(not_screens)
-                        .action(clone!([self.canvas.a11y_simulation => sim_sig], move || {
-                            sim_sig.update(|s| s.large_text = !s.large_text);
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                ws.canvas.a11y_simulation.update(|s| s.large_text = !s.large_text);
+                            }
                         }))
                         .into(),
                     menu_item("Simulate RTL Layout")
                         .checked(sim.rtl_preview)
                         .disabled(not_screens)
-                        .action(clone!([self.canvas.a11y_simulation => sim_sig], move || {
-                            sim_sig.update(|s| s.rtl_preview = !s.rtl_preview);
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                ws.canvas.a11y_simulation.update(|s| s.rtl_preview = !s.rtl_preview);
+                            }
                         }))
                         .into(),
                     menu_item("Cycle Color Vision")
@@ -665,8 +688,12 @@ impl Workspace {
                                     menu_item(mode.label())
                                         .checked(sim.color_vision == mode)
                                         .action(clone!(
-                                            [self.canvas.a11y_simulation => sim_sig],
-                                            move || sim_sig.update(|s| s.color_vision = mode)
+                                            [self => ws],
+                                            move || {
+                                                if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                                    ws.canvas.a11y_simulation.update(|s| s.color_vision = mode);
+                                                }
+                                            }
                                         ))
                                         .into()
                                 })
@@ -785,13 +812,19 @@ impl Workspace {
                         .into(),
                     menu_item("Fit Artboard to Content")
                         .disabled(not_screens)
-                        .action(clone!([self.canvas => c], move || {
-                            c.fit_active_artboard_to_content()
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() && ws.is_screens_canvas_active() {
+                                ws.canvas.fit_active_artboard_to_content();
+                            }
                         }))
                         .into(),
                     menu_separator(),
                     menu_item("Reset Panel Layout")
-                        .action(clone!([self => ws], move || ws.reset_panel_layout()))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() {
+                                ws.reset_panel_layout();
+                            }
+                        }))
                         .into(),
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
@@ -804,7 +837,11 @@ impl Workspace {
                     view_items.push(menu_separator());
                     view_items.push(
                         menu_item(lc_label)
-                            .action(clone!([self.live_connect => lc], move || lc.open_dialog()))
+                            .action(clone!([self => ws], move || {
+                                if !ws.has_open_modal() {
+                                    ws.live_connect.open_dialog();
+                                }
+                            }))
                             .into(),
                     );
                 }
@@ -830,11 +867,17 @@ impl Workspace {
                         .into(),
                     menu_item(&mode_manual_label)
                         .action(clone!([self => ws], move || {
-                            ws.open_manual_for(Some(active_mode))
+                            if !ws.has_open_modal() {
+                                ws.open_manual_for(Some(active_mode));
+                            }
                         }))
                         .into(),
                     menu_item("Builder Manual\u{2026}")
-                        .action(clone!([self => ws], move || ws.open_manual_for(None)))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() {
+                                ws.open_manual_for(None);
+                            }
+                        }))
                         .into(),
                     menu_separator(),
                     menu_item("Keyboard Shortcuts\u{2026}")
@@ -970,6 +1013,7 @@ impl Workspace {
             report.broken_image_count()
         };
 
+        let focus = theme.focus_ring();
         let make_tab = |tab: LeftBottomTab, text: String, tip: String, warn: bool| -> View {
             let is_active = active_tab == tab;
             let text_col = if is_active {
@@ -994,6 +1038,13 @@ impl Workspace {
                 .key(key)
                 .role(Role::Tab)
                 .label(&text)
+                .a11y_selected(is_active)
+                .focusable(true)
+                .focused_style(
+                    StyleOverride::new()
+                        .outline(focus.width, tc.focus_ring)
+                        .outline_offset(focus.offset),
+                )
                 .style(
                     Style::new()
                         .flex_grow(1.0)
@@ -1317,15 +1368,18 @@ impl Workspace {
             actions,
             keybindings::CANVAS_PREVIEW,
         );
+        let play_icon = WidgetIcons::builtin().play;
         let preview_btn = ToolbarItem::custom(
             Tooltip::new(&preview_tip)
                 .key("tb-preview")
                 .trigger(
-                    widgets::button("\u{25B6} Preview")
+                    widgets::button("Preview")
+                        .icon(play_icon)
                         .variant(widgets::ButtonVariant::Secondary)
                         .size(widgets::ControlSize::Small)
                         .on_click(clone!([self => ws], move || ws.toggle_preview()))
-                        .build(),
+                        .build()
+                        .with_style(move |s| s.height(btn_size)),
                 )
                 .placement(OverlayAlignment::Bottom)
                 .build(),
@@ -1418,7 +1472,7 @@ impl Workspace {
                 .with_tooltip(zoom_sel_tip)
             } else {
                 ToolbarItem::icon_disabled(wi.fullscreen_exit, "Zoom to selection")
-                    .with_tooltip(zoom_sel_tip)
+                    .with_tooltip("Select a widget on the canvas to zoom to selection")
             });
         }
 
@@ -1685,12 +1739,18 @@ impl Workspace {
                 )
             }
             ConnectionStatus::Connecting { .. } => ToolbarItem::custom(
-                widgets::button("Connecting\u{2026}")
-                    .variant(widgets::ButtonVariant::Secondary)
-                    .size(widgets::ControlSize::Small)
-                    .build()
-                    .key("tb-live-connect-btn")
-                    .on_click(clone!([self.live_connect => lc], move || lc.open_dialog())),
+                Tooltip::new("Connecting to running Lumina app — click to view status or cancel")
+                    .key("tb-live-connect-tip")
+                    .trigger(
+                        widgets::button("Connecting\u{2026}")
+                            .variant(widgets::ButtonVariant::Secondary)
+                            .size(widgets::ControlSize::Small)
+                            .build()
+                            .key("tb-live-connect-btn")
+                            .on_click(clone!([self.live_connect => lc], move || lc.open_dialog())),
+                    )
+                    .placement(OverlayAlignment::Bottom)
+                    .build(),
             ),
             ConnectionStatus::Disconnected | ConnectionStatus::Error { .. } => ToolbarItem::custom(
                 Tooltip::new("Inspect a running Lumina app over WebSocket")
@@ -1782,7 +1842,6 @@ impl Workspace {
             });
 
         let popover = Popover::new(&self.a11y_sim_popover_open)
-            .key("tb-a11y-sim-popover")
             .placement(OverlayAlignment::BottomEnd)
             .offset(6.0)
             .trap_focus(true)
@@ -1841,6 +1900,7 @@ impl Workspace {
                         }),
                     )
                     .key("a11y-sim-popover-cvd")
+                    .label("Color vision simulation")
                     .size(widgets::ControlSize::Small)
                     .full_width(true)
                     .build()
@@ -1923,15 +1983,15 @@ impl Workspace {
 
                     const ROW1_LOCALES: &[(Option<&str>, &str, &str)] = &[
                         (None, "Auto", "Project Default"),
-                        (Some("en-US"), "en-US", "English · LTR"),
-                        (Some("de-DE"), "de-DE", "Deutsch · LTR"),
-                        (Some("ja-JP-u-ca-japanese"), "ja-JP", "Reiwa · LTR"),
+                        (Some("en-US"), "English", "English \u{00B7} LTR"),
+                        (Some("de-DE"), "German", "Deutsch \u{00B7} LTR"),
+                        (Some("ja-JP-u-ca-japanese"), "Japanese", "Reiwa \u{00B7} LTR"),
                     ];
                     const ROW2_LOCALES: &[(&str, &str, &str)] = &[
-                        ("ar-SA-u-ca-islamic-umalqura", "ar-SA", "Hijri · RTL"),
-                        ("he-IL-u-ca-hebrew", "he-IL", "Hebrew · RTL"),
-                        ("fa-IR-u-ca-persian", "fa-IR", "Persian · RTL"),
-                        ("th-TH-u-ca-buddhist", "th-TH", "Buddhist · LTR"),
+                        ("ar-SA-u-ca-islamic-umalqura", "Arabic", "Hijri \u{00B7} RTL"),
+                        ("he-IL-u-ca-hebrew", "Hebrew", "Hebrew \u{00B7} RTL"),
+                        ("fa-IR-u-ca-persian", "Persian", "Persian \u{00B7} RTL"),
+                        ("th-TH-u-ca-buddhist", "Thai", "Buddhist \u{00B7} LTR"),
                     ];
                     let extra_project_locales: Vec<String> = proj_snap
                         .i18n
@@ -1939,12 +1999,17 @@ impl Workspace {
                         .keys()
                         .filter(|tag| {
                             let base = tag.split("-u-").next().unwrap_or(tag.as_str());
-                            let in_row1 = ROW1_LOCALES
-                                .iter()
-                                .any(|(t, lbl, _)| *t == Some(tag.as_str()) || lbl.eq_ignore_ascii_case(base));
-                            let in_row2 = ROW2_LOCALES
-                                .iter()
-                                .any(|(t, lbl, _)| *t == tag.as_str() || lbl.eq_ignore_ascii_case(base));
+                            let in_row1 = ROW1_LOCALES.iter().any(|(t, _, _)| {
+                                *t == Some(tag.as_str())
+                                    || t.and_then(|s| s.split("-u-").next())
+                                        .is_some_and(|b| b.eq_ignore_ascii_case(base))
+                            });
+                            let in_row2 = ROW2_LOCALES.iter().any(|(t, _, _)| {
+                                *t == tag.as_str()
+                                    || t.split("-u-")
+                                        .next()
+                                        .is_some_and(|b| b.eq_ignore_ascii_case(base))
+                            });
                             !in_row1 && !in_row2
                         })
                         .cloned()
@@ -1965,7 +2030,7 @@ impl Workspace {
                                 let dir = lumina_ui::i18n::LocaleTag::parse(tag)
                                     .map(|l| if l.is_rtl() { "RTL" } else { "LTR" })
                                     .unwrap_or("LTR");
-                                format!("Project · {dir}")
+                                format!("Project \u{00B7} {dir}")
                             })
                         })
                         .unwrap_or_else(|| "Project Default".to_string());
@@ -1984,6 +2049,7 @@ impl Workspace {
                         }),
                     )
                     .key("a11y-sim-popover-locale-row1")
+                    .label("Preview language (left-to-right)")
                     .size(widgets::ControlSize::Small)
                     .full_width(true)
                     .build();
@@ -1999,11 +2065,12 @@ impl Workspace {
                         }),
                     )
                     .key("a11y-sim-popover-locale-row2")
+                    .label("Preview language (right-to-left and regional)")
                     .size(widgets::ControlSize::Small)
                     .full_width(true)
                     .build();
                     let locale_header = lumina_ui::layout::hstack(vec![
-                        label("Preview Locale")
+                        label("Preview Language")
                             .caption()
                             .weight(lumina::FontWeight::SemiBold)
                             .build()
@@ -2016,14 +2083,28 @@ impl Workspace {
                     let mut locale_picker_rows = vec![locale_header, locale_row1, locale_row2];
                     if !extra_project_locales.is_empty() {
                         for (chunk_idx, chunk) in extra_project_locales.chunks(4).enumerate() {
-                            let extra_labels: Vec<&str> =
-                                chunk.iter().map(String::as_str).collect();
+                            let extra_labels: Vec<String> = chunk
+                                .iter()
+                                .map(|tag| match tag.split('-').next().unwrap_or(tag).to_ascii_lowercase().as_str() {
+                                    "fr" => "French".to_string(),
+                                    "es" => "Spanish".to_string(),
+                                    "it" => "Italian".to_string(),
+                                    "pt" => "Portuguese".to_string(),
+                                    "zh" => "Chinese".to_string(),
+                                    "ko" => "Korean".to_string(),
+                                    "nl" => "Dutch".to_string(),
+                                    "ru" => "Russian".to_string(),
+                                    _ => tag.clone(),
+                                })
+                                .collect();
+                            let extra_refs: Vec<&str> =
+                                extra_labels.iter().map(String::as_str).collect();
                             let chunk_owned: Vec<String> = chunk.to_vec();
                             let chunk_sel = cur.preview_locale.as_deref().and_then(|active| {
                                 chunk.iter().position(|tag| tag == active)
                             });
                             let locale_extra_row = widgets::segmented_control_controlled(
-                                &extra_labels,
+                                &extra_refs,
                                 chunk_sel,
                                 clone!([sim_sig], move |idx| {
                                     if let Some(tag) = chunk_owned.get(idx) {
@@ -2034,8 +2115,9 @@ impl Workspace {
                                 }),
                             )
                             .key(format!("a11y-sim-popover-locale-extra-{chunk_idx}"))
+                            .label("Project languages")
                             .size(widgets::ControlSize::Small)
-                            .full_width(true)
+                            .full_width(chunk.len() >= 4)
                             .build();
                             locale_picker_rows.push(locale_extra_row);
                         }
@@ -2100,13 +2182,24 @@ impl Workspace {
             .active_component
             .get()
             .and_then(|cid| proj.component_by_id(&cid));
-        let screen_name: String = if let Some(comp) = active_comp {
-            format!("\u{25C7} {}", comp.name)
+        let screen_badge: View = if let Some(comp) = active_comp {
+            lumina_ui::layout::hstack(vec![
+                icon(crate::icons::COMPONENT_ICON)
+                    .size(11.0)
+                    .color(tc.text_secondary)
+                    .build()
+                    .no_shrink(),
+                label(&comp.name).tier(TextTier::Caption).truncate().build(),
+            ])
+            .gap(Space::Xs)
+            .build()
         } else {
-            proj.screens
+            let name = proj
+                .screens
                 .get(self.active_screen.get())
-                .map(|s| s.name.clone())
-                .unwrap_or_else(|| "\u{2014}".to_string())
+                .map(|s| s.name.as_str())
+                .unwrap_or("\u{2014}");
+            label(name).tier(TextTier::Caption).truncate().build()
         };
         let sel_text = if sel_count > 0 {
             format!("{sel_count} selected")
@@ -2205,7 +2298,7 @@ impl Workspace {
         };
 
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut center_items = vec![label(screen_name).tier(TextTier::Caption).build()];
+        let mut center_items = vec![screen_badge];
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -2260,12 +2353,25 @@ impl Workspace {
             let lc_status = self.live_connect.status.get();
             match &lc_status {
                 crate::live_connect::ConnectionStatus::Connected { .. } => {
+                    let dot = View::new().style(
+                        Style::new()
+                            .width(6.0)
+                            .height(6.0)
+                            .corner_radius(Radius::Full)
+                            .background(tc.success)
+                            .flex_shrink(0.0),
+                    );
                     let live_pill = interactive_surface(
-                        label(format!("\u{25CF} Live \u{00B7} {}", lc_status.pill_label()))
-                            .caption()
-                            .color(tc.success)
-                            .weight(lumina::FontWeight::SemiBold)
-                            .build(),
+                        lumina_ui::layout::hstack([
+                            dot,
+                            label(format!("Live \u{00B7} {}", lc_status.pill_label()))
+                                .caption()
+                                .color(tc.success)
+                                .weight(lumina::FontWeight::SemiBold)
+                                .build(),
+                        ])
+                        .gap(Space::Xs)
+                        .build(),
                     )
                     .padding_vh(Space::Px(1.0), Space::Px(6.0))
                     .background(tc.success.with_alpha(0.14))
@@ -2280,14 +2386,24 @@ impl Workspace {
                 crate::live_connect::ConnectionStatus::Listening { .. } => {
                     let (pill_bg, pill_fg) =
                         crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
+                    let dot = View::new().style(
+                        Style::new()
+                            .width(6.0)
+                            .height(6.0)
+                            .corner_radius(Radius::Full)
+                            .background(pill_fg)
+                            .flex_shrink(0.0),
+                    );
                     let listen_pill = interactive_surface(
-                        label(format!(
-                            "\u{25CF} Listening \u{00B7} {}",
-                            lc_status.pill_label()
-                        ))
-                        .caption()
-                        .color(pill_fg)
-                        .weight(lumina::FontWeight::SemiBold)
+                        lumina_ui::layout::hstack([
+                            dot,
+                            label(format!("Listening \u{00B7} {}", lc_status.pill_label()))
+                                .caption()
+                                .color(pill_fg)
+                                .weight(lumina::FontWeight::SemiBold)
+                                .build(),
+                        ])
+                        .gap(Space::Xs)
                         .build(),
                     )
                     .padding_vh(Space::Px(1.0), Space::Px(6.0))
@@ -2311,16 +2427,26 @@ impl Workspace {
             if sim.is_canvas_simulation_active() {
                 let summary = sim.active_summary();
                 let (sim_bg, sim_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
+                let close_icon = WidgetIcons::builtin().close;
                 right_items.push(
                     Tooltip::new("Canvas accessibility simulation active — click to reset")
                         .key("sb-a11y-sim-tip")
                         .trigger(
                             interactive_surface(
-                                label(format!("A11y Sim: {summary} \u{00D7}"))
-                                    .caption()
-                                    .color(sim_fg)
-                                    .weight(lumina::FontWeight::SemiBold)
-                                    .build(),
+                                lumina_ui::layout::hstack([
+                                    label(format!("Accessibility: {summary}"))
+                                        .caption()
+                                        .color(sim_fg)
+                                        .weight(lumina::FontWeight::SemiBold)
+                                        .build(),
+                                    icon(close_icon)
+                                        .size(10.0)
+                                        .color(sim_fg)
+                                        .build()
+                                        .no_shrink(),
+                                ])
+                                .gap(Space::Xs)
+                                .build(),
                             )
                             .key("sb-a11y-sim-pill")
                             .padding_vh(Space::Px(1.0), Space::Px(6.0))
@@ -2342,26 +2468,68 @@ impl Workspace {
             let warns = lint_report.warning_count();
             let infos = lint_report.info_count();
             let lint_open = self.lint_panel.open.get();
-            let (pill_text, pill_color, pill_bg) = if errs > 0 {
-                (
-                    if warns > 0 {
-                        format!("\u{2715} {errs} \u{00B7} \u{26A0} {warns}")
+            let wi = WidgetIcons::builtin();
+            let (pill_content, pill_bg): (View, lumina::Color) = if errs > 0 {
+                let mut parts = vec![
+                    icon(wi.error)
+                        .size(11.0)
+                        .color(tc.error)
+                        .build()
+                        .no_shrink(),
+                    label(if warns > 0 {
+                        format!("{errs}")
                     } else {
-                        format!("\u{2715} {errs} lint")
-                    },
-                    tc.error,
+                        format!("{errs} lint")
+                    })
+                    .caption()
+                    .color(tc.error)
+                    .weight(lumina::FontWeight::SemiBold)
+                    .build(),
+                ];
+                if warns > 0 {
+                    parts.push(
+                        icon(wi.warning)
+                            .size(11.0)
+                            .color(tc.warning)
+                            .build()
+                            .no_shrink(),
+                    );
+                    parts.push(
+                        label(format!("{warns}"))
+                            .caption()
+                            .color(tc.warning)
+                            .weight(lumina::FontWeight::SemiBold)
+                            .build(),
+                    );
+                }
+                (
+                    lumina_ui::layout::hstack(parts).gap(Space::Xs).build(),
                     tc.error.with_alpha(if lint_open { 0.24 } else { 0.14 }),
                 )
             } else if warns > 0 {
                 (
-                    format!("\u{26A0} {warns} lint"),
-                    tc.warning,
+                    lumina_ui::layout::hstack([
+                        icon(wi.warning)
+                            .size(11.0)
+                            .color(tc.warning)
+                            .build()
+                            .no_shrink(),
+                        label(format!("{warns} lint"))
+                            .caption()
+                            .color(tc.warning)
+                            .weight(lumina::FontWeight::SemiBold)
+                            .build(),
+                    ])
+                    .gap(Space::Xs)
+                    .build(),
                     tc.warning.with_alpha(if lint_open { 0.24 } else { 0.14 }),
                 )
             } else if infos > 0 {
                 (
-                    format!("Lint \u{00B7} {infos}"),
-                    tc.text_secondary,
+                    label(format!("Lint \u{00B7} {infos}"))
+                        .caption()
+                        .color(tc.text_secondary)
+                        .build(),
                     if lint_open {
                         crate::theme::accent_pill(tc.primary, tc.surface, 0.16).0
                     } else {
@@ -2370,8 +2538,16 @@ impl Workspace {
                 )
             } else {
                 (
-                    "\u{2713} Lint".to_string(),
-                    tc.success,
+                    lumina_ui::layout::hstack([
+                        icon(wi.checkmark)
+                            .size(11.0)
+                            .color(tc.success)
+                            .build()
+                            .no_shrink(),
+                        label("Lint").caption().color(tc.success).build(),
+                    ])
+                    .gap(Space::Xs)
+                    .build(),
                     if lint_open {
                         tc.success.with_alpha(0.18)
                     } else {
@@ -2388,24 +2564,14 @@ impl Workspace {
                 Tooltip::new(&lint_tip)
                     .key("sb-lint-tip")
                     .trigger(
-                        interactive_surface(
-                            label(&pill_text)
-                                .caption()
-                                .color(pill_color)
-                                .weight(if errs > 0 || warns > 0 {
-                                    lumina::FontWeight::SemiBold
-                                } else {
-                                    lumina::FontWeight::Normal
-                                })
-                                .build(),
-                        )
-                        .key("sb-lint-pill")
-                        .padding_vh(Space::Px(1.0), Space::Px(6.0))
-                        .background(pill_bg)
-                        .corner_radius(Radius::Px(4.0))
-                        .label("Toggle Design Lint panel")
-                        .on_click(clone!([self.lint_panel => lp], move || lp.toggle()))
-                        .build(),
+                        interactive_surface(pill_content)
+                            .key("sb-lint-pill")
+                            .padding_vh(Space::Px(1.0), Space::Px(6.0))
+                            .background(pill_bg)
+                            .corner_radius(Radius::Px(4.0))
+                            .label("Toggle Design Lint panel")
+                            .on_click(clone!([self.lint_panel => lp], move || lp.toggle()))
+                            .build(),
                     )
                     .placement(OverlayAlignment::Top)
                     .build(),
@@ -2472,7 +2638,7 @@ impl Workspace {
                     interactive_surface(label(pill_text).caption().build())
                         .padding_vh(Space::Px(1.0), Space::Px(6.0))
                         .background(tc.surface_elevated)
-                        .border(0.75, tc.border)
+                        .border(1.0, tc.border)
                         .corner_radius(Radius::Px(4.0))
                         .label("Open Theme workspace to configure app appearance")
                         .on_click(clone!([self => ws], move || {
@@ -2559,11 +2725,38 @@ impl Workspace {
         right_items.push(theme_select);
         right_items.push(zoom_readout);
 
-        let mut left_items = vec![label(&file_text).caption().color(file_color).build()];
+        let full_file_tip = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.file
+                    .borrow()
+                    .path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "Unsaved project".to_string())
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                file_text.clone()
+            }
+        };
+        let file_pill = Tooltip::new(full_file_tip)
+            .key("sb-file-tip")
+            .placement(OverlayAlignment::Top)
+            .trigger(
+                label(&file_text)
+                    .caption()
+                    .color(file_color)
+                    .truncate()
+                    .build()
+                    .with_style(|s| s.min_width(0.0).max_width(240.0)),
+            )
+            .build();
+        let mut left_items = vec![file_pill];
         if dirty && self.autosave_saved_at.get().is_some() {
             left_items.push(
                 Tooltip::new(
-                    "Crash-recovery draft saved automatically (your .lumina file is unchanged until you Save)",
+                    "Crash-recovery draft saved automatically (your project file is unchanged until you Save)",
                 )
                 .key("sb-draft-saved-tip")
                 .placement(OverlayAlignment::Top)
@@ -2595,19 +2788,32 @@ impl Workspace {
         );
 
         let (_, listening_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.16);
+        let dot_color = if is_listening {
+            listening_fg
+        } else {
+            tc.success
+        };
         let left_items = vec![
-            label(if is_listening {
-                format!("\u{25CF} Listening: {addr}")
-            } else {
-                format!("\u{25CF} Live: {addr}")
-            })
-            .caption()
-            .color(if is_listening {
-                listening_fg
-            } else {
-                tc.success
-            })
-            .weight(lumina::FontWeight::SemiBold)
+            lumina_ui::layout::hstack([
+                View::new().style(
+                    Style::new()
+                        .width(6.0)
+                        .height(6.0)
+                        .corner_radius(Radius::Full)
+                        .background(dot_color)
+                        .flex_shrink(0.0),
+                ),
+                label(if is_listening {
+                    format!("Listening: {addr}")
+                } else {
+                    format!("Live: {addr}")
+                })
+                .caption()
+                .color(dot_color)
+                .weight(lumina::FontWeight::SemiBold)
+                .build(),
+            ])
+            .gap(Space::Xs)
             .build(),
         ];
 

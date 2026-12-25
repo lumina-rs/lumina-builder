@@ -679,7 +679,7 @@ impl PaletteState {
             );
         }
 
-        // Custom category (§1.12): always offers "Slot" plus any manifested widgets
+        // Custom category (§1.12): always offers "Custom Widget" plus any manifested widgets
         // loaded from `<project_dir>/widgets/*.json`.
         {
             let mut custom_rows: Vec<(
@@ -687,16 +687,16 @@ impl PaletteState {
                 String,
                 Option<crate::custom_widgets::CustomWidgetManifest>,
             )> = Vec::new();
-            let slot_desc = "Opaque custom widget slot (exports to slots.rs)".to_string();
+            let slot_desc = "Placeholder widget implemented in your project code".to_string();
             if filter.is_empty()
                 || "slot".contains(&filter)
                 || "custom".contains(&filter)
                 || slot_desc.to_lowercase().contains(&filter)
             {
-                custom_rows.push(("Slot".to_string(), slot_desc, None));
+                custom_rows.push(("Custom Widget".to_string(), slot_desc, None));
             }
             for manifest in self.custom_widgets.borrow().iter() {
-                let desc = format!("Custom widget ({})", manifest.constructor);
+                let desc = format!("Custom widget: {}", manifest.name);
                 if filter.is_empty()
                     || manifest.name.to_lowercase().contains(&filter)
                     || manifest.constructor.to_lowercase().contains(&filter)

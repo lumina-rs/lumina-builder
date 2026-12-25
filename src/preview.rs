@@ -952,7 +952,8 @@ impl PreviewState {
                     .key("preview-back-tip")
                     .placement(OverlayAlignment::Bottom)
                     .trigger(
-                        widgets::button("\u{2190} Back")
+                        widgets::button("Back")
+                            .icon(lumina_ui::WidgetIcons::builtin().arrow_left)
                             .variant(UiButtonVariant::Secondary)
                             .disabled(!can_pop)
                             .on_click(clone!([self.nav => nav], move || {
@@ -1143,7 +1144,8 @@ impl PreviewState {
                         .key("preview-replay-tip")
                         .placement(OverlayAlignment::Bottom)
                         .trigger(
-                            widgets::button("\u{21BB} Replay Transition")
+                            widgets::button("Replay Transition")
+                                .icon(lumina_ui::WidgetIcons::builtin().refresh)
                                 .variant(UiButtonVariant::Secondary)
                                 .on_click(clone!([self => st], move || st.replay_edge()))
                                 .build(),
@@ -1376,9 +1378,14 @@ impl PreviewState {
                             .pointer_events(true),
                     )
                     .on_pointer_down(clone!([self => st_shield], move |_| {
-                        st_shield.toasts.info(
-                            "Screen Reader mode is keyboard-only \u{2014} use Tab, Shift+Tab, Arrows, Enter/Space, or Esc",
-                        );
+                        let back_tab = lumina::Shortcut::new(
+                            lumina::Modifier::Shift,
+                            lumina::Key::Tab,
+                        )
+                        .display();
+                        st_shield.toasts.info(format!(
+                            "Screen Reader mode is keyboard-only \u{2014} use Tab, {back_tab}, Arrows, Enter/Space, or Esc"
+                        ));
                         EventResult::Consume
                     })),
             );
@@ -1653,6 +1660,7 @@ impl PreviewState {
                         .opacity(if disabled { 0.6 } else { 1.0 })
                         .flex_shrink(0.0),
                 )
+                .focused_style(StyleOverride::new().border(1.0, stc.focus_ring))
                 .children(vec![
                     View::new().style(
                         Style::new()
@@ -1678,6 +1686,7 @@ impl PreviewState {
                 ]);
             if !disabled {
                 chip = chip
+                    .focusable(true)
                     .hover_style(StyleOverride::new().background(if effective_active {
                         chip_active_hover_bg
                     } else {
@@ -1830,6 +1839,7 @@ impl PreviewState {
     /// Builds the VoiceOver-style Screen Reader caption panel anchored below
     /// the Preview artboard when Screen Reader simulation is active (§4.3).
     fn build_screen_reader_caption_bar(&self, studio: &dyn Theme) -> View {
+        let stc = studio.colors();
         let caption = studio.text_style(TextTier::Caption);
         let body = studio.text_style(TextTier::Body);
         let current = self.sr_current.get();
@@ -1837,13 +1847,22 @@ impl PreviewState {
         let log_open = self.sr_log_open.get();
         let sim = self.simulation.get();
 
-        let dark_bg = Color::hex(0x161513);
-        let dark_surface = Color::hex(0x23211E);
-        let dark_border = Color::hex(0x3D3A34);
-        let dark_text = Color::hex(0xF5F4F0);
-        let dark_muted = Color::hex(0xA8A49B);
-        let accent = Color::hex(0xF59E0B);
-        let warn = Color::hex(0xF87171);
+        let bar_bg = stc.surface_elevated;
+        let btn_surface = stc.surface;
+        let bar_border = stc.border;
+        let bar_text = stc.text;
+        let bar_muted = stc.text_secondary;
+        let accent = crate::theme::accent_ink(stc.primary, bar_bg);
+        let warn = stc.error;
+        let badge_bg = if current
+            .as_ref()
+            .is_some_and(|a| a.missing_label || a.missing_role)
+        {
+            warn
+        } else {
+            stc.primary
+        };
+        let badge_fg = lumina_ui::best_ink(badge_bg);
 
         let spoken_text = current.as_ref().map(|a| a.spoken.as_str()).unwrap_or(
             "Press Tab or Arrow keys to navigate focusable elements, Enter/Space to activate",
@@ -1854,45 +1873,92 @@ impl PreviewState {
 
         let make_sr_btn = |key: &'static str,
                            text: String,
+                           leading_icon: Option<widgets::IconSource>,
+                           trailing_icon: Option<widgets::IconSource>,
+                           tip: &'static str,
                            active: bool,
                            on_click: Box<dyn Fn() + 'static>|
          -> View {
-            View::new()
+            let mut row_items: Vec<View> = Vec::new();
+            let fg = if active { accent } else { bar_text };
+            if let Some(src) = leading_icon {
+                row_items.push(
+                    widgets::icon(src)
+                        .size(11.0)
+                        .color(fg)
+                        .build()
+                        .with_style(|s| s.pointer_events(false)),
+                );
+            }
+            row_items.push(
+                label(&text)
+                    .typography(caption)
+                    .color(fg)
+                    .weight(FontWeight::Medium)
+                    .build()
+                    .with_style(|s| s.pointer_events_none()),
+            );
+            if let Some(src) = trailing_icon {
+                row_items.push(
+                    widgets::icon(src)
+                        .size(11.0)
+                        .color(fg)
+                        .build()
+                        .with_style(|s| s.pointer_events(false)),
+                );
+            }
+            let btn = View::new()
                 .key(key)
                 .role(Role::Button)
-                .label(text.clone())
+                .label(text)
+                .focusable(true)
                 .style(
                     Style::new()
+                        .row()
+                        .align(AlignItems::Center)
+                        .gap(Space::Xs)
                         .height(22.0)
                         .padding_vh(Space::Px(0.0), Space::Px(8.0))
                         .background(if active {
-                            accent.with_alpha(0.22)
+                            stc.primary.with_alpha(0.18)
                         } else {
-                            dark_surface
+                            btn_surface
                         })
                         .border(
                             1.0,
                             if active {
                                 accent.with_alpha(0.7)
                             } else {
-                                dark_border
+                                bar_border
                             },
                         )
                         .corner_radius(Radius::Px(4.0))
-                        .center()
                         .cursor(CursorStyle::Pointer)
                         .flex_shrink(0.0),
                 )
-                .child(
-                    label(text)
-                        .typography(caption)
-                        .color(if active { accent } else { dark_text })
-                        .weight(FontWeight::Medium)
-                        .build()
-                        .with_style(|s| s.pointer_events_none()),
-                )
-                .on_click(on_click)
+                .hover_style(StyleOverride::new().background(stc.hover_on(btn_surface)))
+                .focused_style(StyleOverride::new().border(1.0, stc.focus_ring))
+                .children(row_items)
+                .on_click(on_click);
+            Tooltip::new(tip).trigger(btn).build().no_shrink()
         };
+
+        let icons = lumina_ui::WidgetIcons::builtin();
+        let mut badge_items: Vec<View> = vec![
+            label("SCREEN READER")
+                .typography(caption)
+                .color(badge_fg)
+                .weight(FontWeight::Bold)
+                .build(),
+        ];
+        if needs_warn {
+            badge_items.push(
+                widgets::icon(icons.warning)
+                    .size(11.0)
+                    .color(badge_fg)
+                    .build(),
+            );
+        }
 
         let header_row = View::new()
             .style(
@@ -1906,45 +1972,50 @@ impl PreviewState {
                 View::new()
                     .style(
                         Style::new()
+                            .row()
+                            .align(AlignItems::Center)
+                            .gap(Space::Xs)
                             .height(18.0)
                             .padding_vh(Space::Px(0.0), Space::Px(6.0))
-                            .background(if needs_warn { warn } else { accent })
+                            .background(badge_bg)
                             .corner_radius(Radius::Px(4.0))
-                            .center()
                             .flex_shrink(0.0),
                     )
-                    .child(
-                        label(if needs_warn {
-                            "SCREEN READER \u{26A0}"
-                        } else {
-                            "SCREEN READER"
-                        })
-                        .typography(caption)
-                        .color(Color::hex(0x141311))
-                        .weight(FontWeight::Bold)
-                        .build(),
-                    ),
-                label("Keyboard-only \u{00B7} Tab / Shift+Tab / Arrows / Enter / Esc")
-                    .typography(caption)
-                    .color(dark_muted)
-                    .build()
-                    .with_style(|s| s.flex_shrink(1.0).min_width(0.0)),
+                    .children(badge_items),
+                label({
+                    let back_tab =
+                        lumina::Shortcut::new(lumina::Modifier::Shift, lumina::Key::Tab).display();
+                    format!("Keyboard-only \u{00B7} Tab / {back_tab} / Arrows / Enter / Esc")
+                })
+                .typography(caption)
+                .color(bar_muted)
+                .build()
+                .with_style(|s| s.flex_shrink(1.0).min_width(0.0)),
                 spacer().into(),
                 make_sr_btn(
                     "preview-sr-prev",
-                    "\u{2190} Prev".to_string(),
+                    "Prev".to_string(),
+                    Some(icons.arrow_left),
+                    None,
+                    "Move screen reader cursor to previous element",
                     false,
                     Box::new(clone!([self => st], move || st.sr_step(true))),
                 ),
                 make_sr_btn(
                     "preview-sr-next",
-                    "Next \u{2192}".to_string(),
+                    "Next".to_string(),
+                    None,
+                    Some(icons.arrow_right),
+                    "Move screen reader cursor to next element",
                     false,
                     Box::new(clone!([self => st], move || st.sr_step(false))),
                 ),
                 make_sr_btn(
                     "preview-sr-activate",
-                    "Activate \u{23CE}".to_string(),
+                    "Activate".to_string(),
+                    None,
+                    Some(icons.play),
+                    "Activate the currently focused element",
                     false,
                     Box::new(clone!([self => st], move || {
                         st.sr_activate_current();
@@ -1957,6 +2028,9 @@ impl PreviewState {
                     } else {
                         "Audio: Off".to_string()
                     },
+                    None,
+                    None,
+                    "Toggle spoken audio feedback during screen reader navigation",
                     sim.screen_reader_audio,
                     Box::new(clone!([self => st], move || {
                         let mut next = st.simulation.get_untracked();
@@ -1967,6 +2041,9 @@ impl PreviewState {
                 make_sr_btn(
                     "preview-sr-log-toggle",
                     format!("Log ({})", log.len()),
+                    None,
+                    None,
+                    "Show or hide recent screen reader announcements",
                     log_open,
                     Box::new(clone!([self.sr_log_open => log_sig], move || {
                         log_sig.set(!log_sig.get_untracked());
@@ -1978,7 +2055,7 @@ impl PreviewState {
             header_row,
             label(format!("\"{spoken_text}\""))
                 .typography(body)
-                .color(if needs_warn { warn } else { dark_text })
+                .color(if needs_warn { warn } else { bar_text })
                 .weight(FontWeight::SemiBold)
                 .build(),
         ];
@@ -1989,11 +2066,24 @@ impl PreviewState {
                 .rev()
                 .take(6)
                 .map(|line| {
-                    label(format!("\u{2022} {line}"))
-                        .typography(caption)
-                        .color(dark_muted)
-                        .truncate()
-                        .build()
+                    hstack(vec![
+                        View::new().style(
+                            Style::new()
+                                .size(4.0, 4.0)
+                                .corner_radius(Radius::Full)
+                                .background(bar_muted)
+                                .flex_shrink(0.0),
+                        ),
+                        label(line)
+                            .typography(caption)
+                            .color(bar_muted)
+                            .truncate()
+                            .build()
+                            .flex_fill(),
+                    ])
+                    .gap(Space::Xs)
+                    .align(AlignItems::Center)
+                    .build()
                 })
                 .collect();
             panel_children.push(
@@ -2005,7 +2095,7 @@ impl PreviewState {
                             .width_percent(100.0)
                             .gap(Space::Px(2.0))
                             .padding_top(Space::Xs)
-                            .border_top(1.0, dark_border),
+                            .border_top(1.0, bar_border),
                     )
                     .children(log_rows),
             );
@@ -2016,7 +2106,7 @@ impl PreviewState {
             .width_percent(100.0)
             .gap(Space::Px(6.0))
             .padding_vh(Space::Px(8.0), Space::Px(12.0))
-            .background(dark_bg)
+            .background(bar_bg)
             .border(
                 1.0,
                 if needs_warn {
@@ -3722,10 +3812,22 @@ impl PreviewState {
                                 .corner_radius(Radius::Full),
                         )
                         .child(
-                            label(format!("\u{25CF} {text} (static)"))
-                                .typography(theme.text_style(TextTier::Caption))
-                                .color(tc.text_secondary)
-                                .build(),
+                            hstack(vec![
+                                View::new().style(
+                                    Style::new()
+                                        .size(6.0, 6.0)
+                                        .corner_radius(Radius::Full)
+                                        .background(tc.text_secondary)
+                                        .flex_shrink(0.0),
+                                ),
+                                label(format!("{text} (static)"))
+                                    .typography(theme.text_style(TextTier::Caption))
+                                    .color(tc.text_secondary)
+                                    .build(),
+                            ])
+                            .gap(Space::Xs)
+                            .align(AlignItems::Center)
+                            .build(),
                         );
                 }
                 widget_render::render_spinner(*size, lbl.as_deref(), theme)
@@ -4084,6 +4186,8 @@ impl PreviewState {
                 View::new()
                     .key(key)
                     .role(Role::Tab)
+                    .a11y_selected(is_active)
+                    .focusable(true)
                     .label(format!("Preview state {text}"))
                     .style(
                         Style::new()
@@ -4105,6 +4209,7 @@ impl PreviewState {
                     } else {
                         stc.hover_overlay
                     }))
+                    .focused_style(StyleOverride::new().border(1.0, stc.focus_ring))
                     .child(
                         label(&text)
                             .typography(caption)
@@ -4145,13 +4250,19 @@ impl PreviewState {
                     .map(String::as_str)
                     .unwrap_or("Default");
                 bar_items.push(
-                    widgets::button(format!("{owner_label}: {current_label} \u{25B8}"))
-                        .variant(UiButtonVariant::Secondary)
+                    Tooltip::new(format!("Cycle visual state on {owner_label}"))
+                        .trigger(
+                            widgets::button(format!("{owner_label}: {current_label}"))
+                                .icon(lumina_ui::WidgetIcons::builtin().disclosure_right)
+                                .variant(UiButtonVariant::Secondary)
+                                .build()
+                                .key(format!("preview-cycle-state-{owner_id}"))
+                                .on_click(clone!([self => st, owner_id => oid], move || {
+                                    st.cycle_node_state(&oid)
+                                })),
+                        )
                         .build()
-                        .key(format!("preview-cycle-state-{owner_id}"))
-                        .on_click(clone!([self => st, owner_id => oid], move || {
-                            st.cycle_node_state(&oid)
-                        })),
+                        .no_shrink(),
                 );
             }
         }

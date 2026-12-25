@@ -150,7 +150,9 @@ impl ThemeViewState {
                                     FontWeight::Normal
                                 })
                                 .color(if on { tc.text } else { tc.text_secondary })
-                                .build(),
+                                .truncate()
+                                .build()
+                                .with_style(|s| s.min_width(0.0)),
                         )
                         .active(on)
                         .padding_vh(Space::Xs, Space::Sm)
@@ -163,7 +165,7 @@ impl ThemeViewState {
                             st.refresh_chrome_preview();
                         }))
                         .build()
-                        .with_style(|s| s.flex_grow(1.0).center()),
+                        .with_style(|s| s.flex_grow(1.0).min_width(0.0).center()),
                     )
                     .build()
                     .flex_fill()
@@ -527,10 +529,10 @@ impl ThemeViewState {
                 .map(|&c| {
                     View::new().style(
                         Style::new()
-                            .size(10.0, 10.0)
+                            .size(8.0, 8.0)
                             .corner_radius(Radius::Full)
                             .background(c)
-                            .border(0.75, tc.border)
+                            .border(1.0, tc.border)
                             .flex_shrink(0.0),
                     )
                 })
@@ -564,9 +566,9 @@ impl ThemeViewState {
                 .key(format!("theme-builtin-tip-{slug}"))
                 .placement(OverlayAlignment::End)
                 .trigger(
-                    interactive_surface(hstack(row_items).gap(Space::Sm).build().fill_width())
+                    interactive_surface(hstack(row_items).gap(Space::Xs).build().fill_width())
                         .selected(is_active)
-                        .padding_vh(Space::Xs, Space::Sm)
+                        .padding_vh(Space::Xs, Space::Xs)
                         .label(format!("Select {} theme", builtin_display_name(slug)))
                         .on_click(clone!([self => st], move || {
                             if is_custom {
@@ -600,9 +602,9 @@ impl ThemeViewState {
             );
         }
 
-        // Named $palette Manager
+        // Named palette colors manager
         items.push(
-            label("PALETTE ($REFS)")
+            label("SAVED COLORS")
                 .caption()
                 .build()
                 .with_style(|s| s.padding_edges(Space::Md, Space::Md, Space::Xs, Space::Md)),
@@ -614,7 +616,7 @@ impl ThemeViewState {
                 .swatch(&format!("palette:{pal_name}"), pal_color);
             let pal_row = hstack([
                 color_swatch(&pal_swatch)
-                    .label(format!("${pal_name}"))
+                    .label(pal_name)
                     .on_change(clone!([self => st, pal_name => k], move |c| {
                         st.edit_doc(|d, _| {
                             d.set_palette_entry(&k, c);
@@ -622,7 +624,7 @@ impl ThemeViewState {
                     }))
                     .build(),
                 vstack([
-                    label(format!("${pal_name}"))
+                    label(pal_name)
                         .tier(TextTier::Caption)
                         .weight(FontWeight::Medium)
                         .truncate()
@@ -637,7 +639,7 @@ impl ThemeViewState {
                 .flex_fill(),
                 widgets::icon_button(
                     lumina_ui::WidgetIcons::builtin().close,
-                    format!("Remove palette entry {pal_name}"),
+                    format!("Remove saved color {pal_name}"),
                 )
                 .size(12.0)
                 .color(tc.text_secondary)
@@ -659,7 +661,7 @@ impl ThemeViewState {
             items.push(pal_row);
         }
 
-        // Add new $palette entry row (Enter or "+" adds the swatch)
+        // Add new palette color row (Enter or "+" adds the swatch)
         let new_palette_name = self.controls.text_draft("new_palette_name", "");
         let new_palette_swatch = self
             .controls
@@ -679,21 +681,25 @@ impl ThemeViewState {
         );
         let add_pal_row = hstack([
             text_input(&new_palette_name)
-                .placeholder("brand_gold")
+                .placeholder("Brand gold")
                 .on_submit(clone!([add_palette_entry => add], move |_| add()))
                 .build()
                 .flex_fill(),
             color_swatch(&new_palette_swatch)
-                .label("New palette color")
+                .label("New saved color")
                 .build(),
             Tooltip::new("Add named color to theme palette")
                 .key("theme-add-palette-tip")
                 .placement(OverlayAlignment::Top)
                 .trigger(
-                    widgets::button("+")
-                        .variant(ButtonVariant::Secondary)
-                        .on_click(add_palette_entry)
-                        .build(),
+                    widgets::icon_button(
+                        lumina_ui::WidgetIcons::builtin().plus,
+                        "Add named color to theme palette",
+                    )
+                    .size(14.0)
+                    .color(tc.text_secondary)
+                    .on_click(add_palette_entry)
+                    .build(),
                 )
                 .build(),
         ])
@@ -721,7 +727,7 @@ impl ThemeViewState {
             );
             for (sec, mat_name) in linked_slots {
                 let mat_row = hstack([
-                    label(format!("{} \u{2192} ${mat_name}", sec.label()))
+                    label(format!("{}: {mat_name}", sec.label()))
                         .tier(TextTier::Caption)
                         .truncate()
                         .build()
@@ -730,14 +736,18 @@ impl ThemeViewState {
                         .key(format!("theme-edit-mat-tip-{mat_name}"))
                         .placement(OverlayAlignment::Start)
                         .trigger(
-                            widgets::button("\u{2197}")
-                                .variant(ButtonVariant::Ghost)
-                                .on_click(clone!([self.on_edit_material => on_edit], move || {
-                                    if let Some(ref cb) = on_edit {
-                                        cb(&mat_name);
-                                    }
-                                }))
-                                .build(),
+                            widgets::icon_button(
+                                lumina_ui::WidgetIcons::builtin().external_link,
+                                format!("Open {mat_name} in Materials workspace"),
+                            )
+                            .size(13.0)
+                            .color(tc.text_secondary)
+                            .on_click(clone!([self.on_edit_material => on_edit], move || {
+                                if let Some(ref cb) = on_edit {
+                                    cb(&mat_name);
+                                }
+                            }))
+                            .build(),
                         )
                         .build(),
                 ])

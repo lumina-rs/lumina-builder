@@ -757,18 +757,9 @@ impl Workspace {
         true
     }
 
-    /// Permanently discards a single crashed draft after user confirmation and refreshes the modal.
+    /// Permanently discards a single crashed draft (after in-app confirmation
+    /// in [`crate::recovery_dialog`]) and refreshes the modal.
     pub(super) fn discard_recovery_entry(&self, entry: crate::autosave::RecoveryEntry) {
-        let confirmed = self.confirm_yes_no(
-            "Discard Recovery Draft?",
-            &format!(
-                "Permanently delete the unsaved recovery draft for \"{}\"? This cannot be undone.",
-                entry.project_name
-            ),
-        );
-        if !confirmed {
-            return;
-        }
         self.autosave.borrow().store().discard_entry(&entry);
         let remaining = self.refresh_recoverable();
         if remaining.is_empty() {
@@ -779,17 +770,11 @@ impl Workspace {
         }
     }
 
-    /// Permanently discards all crashed drafts after user confirmation.
+    /// Permanently discards all crashed drafts (after in-app confirmation in
+    /// [`crate::recovery_dialog`]).
     pub(super) fn discard_all_recovery(&self) {
         let entries = self.recovery_dialog.entries.get_untracked();
         if entries.is_empty() {
-            return;
-        }
-        let confirmed = self.confirm_yes_no(
-            "Discard All Recovery Drafts?",
-            "Permanently delete all unsaved recovery drafts? This cannot be undone.",
-        );
-        if !confirmed {
             return;
         }
         self.autosave.borrow().store().discard_all(&entries);
@@ -816,15 +801,12 @@ impl Workspace {
         true
     }
 
-    /// Opens the version history dialog. No-op if the project hasn't been
-    /// saved yet (no path → no history dir).
+    /// Opens the version history dialog, or informs the user via an in-app
+    /// toast if the project hasn't been saved yet (no path -> no history dir).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn show_version_history(&self) {
         if self.file.borrow().path.is_none() {
-            FileDialog::message(
-                "Version History",
-                "Save the project first to start a history.",
-            );
+            self.show_info_toast("Save the project first to start a version history.");
             return;
         }
         self.version_history.open();

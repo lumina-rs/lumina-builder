@@ -247,7 +247,8 @@ pub(super) fn optional_number_editor(
             .with_style(|s| s.width_percent(100.0).align(AlignItems::Center));
         vstack(vec![lbl, row]).gap(Space::Xs).build()
     } else {
-        let set_btn = widgets::button("+ Set")
+        let set_btn = widgets::button("Set")
+            .icon(lumina_ui::WidgetIcons::builtin().plus)
             .variant(widgets::ButtonVariant::Ghost)
             .build()
             .on_click_event({
@@ -519,8 +520,9 @@ pub(super) fn string_list_editor(
         );
     }
 
-    let add_label = format!("+ Add {new_item_prefix}");
+    let add_label = format!("Add {new_item_prefix}");
     let add_btn = widgets::button(add_label)
+        .icon(lumina_ui::WidgetIcons::builtin().plus)
         .variant(widgets::ButtonVariant::Ghost)
         .build()
         .on_click_event({
@@ -617,7 +619,8 @@ pub(super) fn table_columns_editor(ctx: NodeEditorCtx<'_>, columns: &[TableColum
     }
 
     let next_n = cols_owned.len() + 1;
-    let add_btn = widgets::button("+ Add Column")
+    let add_btn = widgets::button("Add Column")
+        .icon(lumina_ui::WidgetIcons::builtin().plus)
         .variant(widgets::ButtonVariant::Ghost)
         .build()
         .on_click_event({

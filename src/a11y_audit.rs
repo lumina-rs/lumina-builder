@@ -1045,7 +1045,7 @@ pub fn rule_wcag_and_remediation(rule: LintRuleId, detail: &str) -> (&'static st
         ),
         LintRuleId::TouchTargetTooSmall => (
             "2.5.5 Target Size (Enhanced) / 2.5.8 Target Size (Minimum)",
-            "Increase widget width and height (or padding/min_width/min_height) to at least 44x44pt on touch artboards (24x24px minimum on desktop).".to_string(),
+            "Increase widget width and height (or padding or minimum size) to at least 44x44pt on touch artboards (24x24px minimum on desktop).".to_string(),
         ),
         LintRuleId::MissingAccessibleLabel => (
             "1.1.1 Non-text Content / 4.1.2 Name, Role, Value",
@@ -1089,7 +1089,7 @@ pub fn rule_wcag_and_remediation(rule: LintRuleId, detail: &str) -> (&'static st
         ),
         LintRuleId::LineLengthTooLong => (
             "1.4.8 Visual Presentation",
-            "Constrain long text paragraphs to ~60-80 characters (max_width around 540-680px) for comfortable reading.".to_string(),
+            "Constrain long text paragraphs to ~60-80 characters (maximum width around 540-680 px) for comfortable reading.".to_string(),
         ),
         LintRuleId::CrampedTextPadding => (
             "1.4.12 Text Spacing",
@@ -1474,7 +1474,7 @@ fn collect_widget_audit_rows(
         adjacent_label,
     );
 
-    let findings = node_findings
+    let mut findings = node_findings
         .remove(&(screen_idx, node.id.0.clone()))
         .unwrap_or_default();
 
@@ -1495,34 +1495,110 @@ fn collect_widget_audit_rows(
             | Widget::Select { .. }
             | Widget::Combobox { .. }
     );
-    let audit_pole =
-        if !project.is_adaptive() && project.active_color_scheme() == lumina::ColorScheme::Dark {
-            crate::theme_editor::ThemePole::Dark
-        } else {
-            crate::theme_editor::ThemePole::Light
-        };
-    let contrast = renders_text
-        .then(|| evaluate_node_contrast(project, screen_idx, &node.id.0, audit_pole))
-        .flatten()
-        .map(|c| {
-            let is_large = c.target_aa <= 3.0;
-            let aa_min = if is_large { 3.0 } else { 4.5 };
-            let aaa_min = if is_large { 4.5 } else { 7.0 };
-            ContrastAuditSummary {
-                normal_ratio: c.ratio,
-                is_large_text: is_large,
-                passes_aa: c.ratio + 0.01 >= aa_min,
-                passes_aaa: c.ratio + 0.01 >= aaa_min,
-                deuteranopia_ratio: ColorVisionMode::Deuteranopia
-                    .simulated_contrast_ratio(c.fg, c.bg),
-                protanopia_ratio: ColorVisionMode::Protanopia.simulated_contrast_ratio(c.fg, c.bg),
-                tritanopia_ratio: ColorVisionMode::Tritanopia.simulated_contrast_ratio(c.fg, c.bg),
+    let contrast = if renders_text {
+        if project.is_adaptive() {
+            // In Adaptive mode a widget is rendered on both Light and Dark themes;
+            // report the lower-contrast pole so failures on either pole are surfaced.
+            let light = evaluate_node_contrast(
+                project,
+                screen_idx,
+                &node.id.0,
+                crate::theme_editor::ThemePole::Light,
+            );
+            let dark = evaluate_node_contrast(
+                project,
+                screen_idx,
+                &node.id.0,
+                crate::theme_editor::ThemePole::Dark,
+            );
+            match (light, dark) {
+                (Some(l), Some(d)) => Some(if d.ratio < l.ratio { d } else { l }),
+                (Some(c), None) | (None, Some(c)) => Some(c),
+                (None, None) => None,
             }
-        });
+        } else {
+            let audit_pole = if project.active_color_scheme() == lumina::ColorScheme::Dark {
+                crate::theme_editor::ThemePole::Dark
+            } else {
+                crate::theme_editor::ThemePole::Light
+            };
+            evaluate_node_contrast(project, screen_idx, &node.id.0, audit_pole)
+        }
+    } else {
+        None
+    }
+    .map(|c| {
+        let is_large = c.target_aa <= 3.0;
+        let aa_min = if is_large { 3.0 } else { 4.5 };
+        let aaa_min = if is_large { 4.5 } else { 7.0 };
+        ContrastAuditSummary {
+            normal_ratio: c.ratio,
+            is_large_text: is_large,
+            passes_aa: c.ratio + 0.01 >= aa_min,
+            passes_aaa: c.ratio + 0.01 >= aaa_min,
+            deuteranopia_ratio: ColorVisionMode::Deuteranopia.simulated_contrast_ratio(c.fg, c.bg),
+            protanopia_ratio: ColorVisionMode::Protanopia.simulated_contrast_ratio(c.fg, c.bg),
+            tritanopia_ratio: ColorVisionMode::Tritanopia.simulated_contrast_ratio(c.fg, c.bg),
+        }
+    });
 
-    let _ = options; // Reserved for per-row filtering extensions.
+    if let Some(ref c) = contrast {
+        let min_aa = if c.is_large_text { 3.0 } else { 4.5 };
+        if !c.passes_aa
+            && !findings
+                .iter()
+                .any(|f| f.status == AuditStatus::Fail && f.wcag_criterion.starts_with("1.4.3"))
+        {
+            let (_, remediation) = rule_wcag_and_remediation(LintRuleId::TextContrast, "");
+            findings.push(AuditFinding {
+                id: format!("audit-contrast-{}-{}", screen_idx, node.id.0),
+                rule: LintRuleId::TextContrast.as_str().to_string(),
+                wcag_criterion: "1.4.3 Contrast (Minimum)".to_string(),
+                status: AuditStatus::Fail,
+                summary: format!(
+                    "Text contrast is {:.2}:1 (below WCAG AA minimum {:.1}:1)",
+                    c.normal_ratio, min_aa
+                ),
+                detail: format!(
+                    "{} text on its effective background measures {:.2}:1.",
+                    if c.is_large_text { "Large" } else { "Normal" },
+                    c.normal_ratio
+                ),
+                remediation,
+                location: Some(format!("{} › {}", screen.name, node.display_name())),
+            });
+        } else if options.level == WcagLevel::Aaa
+            && !c.passes_aaa
+            && !findings
+                .iter()
+                .any(|f| f.status == AuditStatus::Fail && f.wcag_criterion.starts_with("1.4.6"))
+        {
+            let min_aaa = if c.is_large_text { 4.5 } else { 7.0 };
+            let (_, remediation) = rule_wcag_and_remediation(LintRuleId::TextContrastAaa, "");
+            findings.push(AuditFinding {
+                id: format!("audit-contrast-aaa-{}-{}", screen_idx, node.id.0),
+                rule: LintRuleId::TextContrastAaa.as_str().to_string(),
+                wcag_criterion: "1.4.6 Contrast (Enhanced)".to_string(),
+                status: AuditStatus::Fail,
+                summary: format!(
+                    "Text contrast is {:.2}:1 (below WCAG AAA target {:.1}:1)",
+                    c.normal_ratio, min_aaa
+                ),
+                detail: format!(
+                    "{} text on its effective background measures {:.2}:1.",
+                    if c.is_large_text { "Large" } else { "Normal" },
+                    c.normal_ratio
+                ),
+                remediation,
+                location: Some(format!("{} › {}", screen.name, node.display_name())),
+            });
+        }
+    }
 
-    let status = if findings.iter().any(|f| f.status == AuditStatus::Fail) {
+    let contrast_fails = contrast
+        .as_ref()
+        .is_some_and(|c| !c.passes_aa || (options.level == WcagLevel::Aaa && !c.passes_aaa));
+    let status = if contrast_fails || findings.iter().any(|f| f.status == AuditStatus::Fail) {
         AuditStatus::Fail
     } else if findings.iter().any(|f| f.status == AuditStatus::Warning) {
         AuditStatus::Warning
@@ -2593,6 +2669,42 @@ mod tests {
             "200% text scale mismatch: expected {}, got {}",
             normal_body * 2.0,
             large_body
+        );
+    }
+
+    #[test]
+    fn contrast_aa_failure_never_reports_pass_status() {
+        let mut proj = Project::new("ContrastConsistency");
+        let mut low_btn = WidgetNode::new(Widget::Button {
+            text: "New Task".into(),
+            variant: crate::description::ButtonVariant::Primary,
+            icon: None,
+        })
+        .with_name("Sidebar New Task");
+        low_btn.style = NodeStyle {
+            text_color: Some(ColorValue::hex("#8A8A8A")),
+            background: Some(ColorValue::hex("#FFFFFF")),
+            ..Default::default()
+        };
+        let btn_id = low_btn.id.0.clone();
+        proj.screens[0].root.children.push(low_btn);
+
+        let report = generate_audit_report(&proj, None, AuditReportOptions::default());
+        let entry = report
+            .widgets
+            .iter()
+            .find(|w| w.node_id == btn_id)
+            .expect("audit entry for Sidebar New Task");
+        let contrast = entry.contrast.as_ref().expect("contrast summary");
+        assert!(!contrast.passes_aa, "expected contrast AA failure");
+        assert_eq!(
+            entry.status,
+            AuditStatus::Fail,
+            "AA contrast failure must never report AuditStatus::Pass"
+        );
+        assert!(
+            entry.findings.iter().any(|f| f.status == AuditStatus::Fail),
+            "AA contrast failure must emit a Fail finding"
         );
     }
 }

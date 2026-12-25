@@ -27,6 +27,15 @@ use crate::welcome::shorten_home_path;
 // State
 // =============================================================================
 
+/// Pending two-step in-app confirmation for destructive draft deletion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PendingDiscard {
+    /// Armed confirmation to discard a single recovery draft.
+    Entry(RecoveryEntry),
+    /// Armed confirmation to discard all listed recovery drafts.
+    All,
+}
+
 /// Reactive state for the crash recovery dialog.
 #[derive(Clone)]
 pub struct RecoveryDialogState {
@@ -38,6 +47,10 @@ pub struct RecoveryDialogState {
     pub selected: Signal<Option<usize>>,
     /// Scroll position for the draft list.
     pub scroll: Signal<ScrollState>,
+    /// Scroll position for the details pane.
+    pub details_scroll: Signal<ScrollState>,
+    /// Armed two-step confirmation target before unlinking drafts on disk.
+    pub pending_discard: Signal<Option<PendingDiscard>>,
     /// Whether dismissing without recovering should open the Welcome screen
     /// (true when this dialog superseded Welcome on startup).
     open_welcome_on_close: Rc<Cell<bool>>,
@@ -51,6 +64,8 @@ impl RecoveryDialogState {
             entries: Signal::new(Vec::new()),
             selected: Signal::new(None),
             scroll: Signal::new(ScrollState::new()),
+            details_scroll: Signal::new(ScrollState::new()),
+            pending_discard: Signal::new(None),
             open_welcome_on_close: Rc::new(Cell::new(false)),
         }
     }
@@ -63,6 +78,8 @@ impl RecoveryDialogState {
         self.entries.set(entries);
         self.selected.set(initial_sel);
         self.scroll.set(ScrollState::new());
+        self.details_scroll.set(ScrollState::new());
+        self.pending_discard.set(None);
         self.open_welcome_on_close.set(open_welcome_on_close);
         self.visible.set(true);
     }
@@ -77,6 +94,12 @@ impl RecoveryDialogState {
         };
         self.entries.set(entries);
         self.selected.set(next_sel);
+        self.pending_discard.set(None);
+    }
+
+    /// Cancels any armed discard confirmation without deleting drafts.
+    pub fn cancel_confirm(&self) {
+        self.pending_discard.set(None);
     }
 
     /// Consumes and returns whether dismissing should open the Welcome modal.
@@ -119,6 +142,7 @@ pub struct RecoveryDialogActions {
 pub fn build_recovery_dialog(state: &RecoveryDialogState, actions: &RecoveryDialogActions) -> View {
     crate::editor_ui::builder_modal(&state.visible, "recovery-modal")
         .on_cancel(clone!([state, actions], move || {
+            state.pending_discard.set(None);
             state.visible.set(false);
             (actions.on_dismiss)();
         }))
@@ -126,7 +150,7 @@ pub fn build_recovery_dialog(state: &RecoveryDialogState, actions: &RecoveryDial
             let entries = state.entries.get();
             build_dialog(&state, &actions, &entries)
         }))
-        .dismiss_on_escape(true)
+        .dismiss_on_escape(false)
         // Avoid accidental dismissal on launch from a stray click.
         .dismiss_on_outside(false)
         .build()
@@ -149,6 +173,7 @@ fn build_dialog(
 
     let selected_idx = state.selected.get();
     let selected_entry = selected_idx.and_then(|i| entries.get(i)).cloned();
+    let pending = state.pending_discard.get();
 
     let body_view: View = if entries.is_empty() {
         lumina_ui::widgets::empty_state("No recovery drafts")
@@ -167,6 +192,7 @@ fn build_dialog(
                     entry,
                     selected_idx == Some(i),
                     state.selected.clone(),
+                    state.pending_discard.clone(),
                     tc,
                 )
             })
@@ -190,9 +216,16 @@ fn build_dialog(
             )
             .child(scrollable);
 
-        let details = build_details(selected_entry.as_ref(), actions, tc, small);
+        let details = build_details(
+            selected_entry.as_ref(),
+            pending.as_ref(),
+            state,
+            actions,
+            tc,
+            small,
+        );
 
-        columns(vec![list_pane, details])
+        let columns_row = columns(vec![list_pane, details])
             .gap(Space::Lg)
             .build()
             .with_style(|s| {
@@ -200,20 +233,67 @@ fn build_dialog(
                     .flex_grow(1.0)
                     .min_height(0.0)
                     .overflow(Overflow::Hidden)
-                    .padding_vh(Space::Px(12.0), Space::Px(16.0))
-            })
+            });
+
+        let mut body_parts = vec![columns_row];
+        if let Some(PendingDiscard::All) = pending {
+            let confirm_bar = alert(format!(
+                "Permanently delete all {} unsaved recovery draft{}? This cannot be undone.",
+                entries.len(),
+                if entries.len() == 1 { "" } else { "s" }
+            ))
+            .variant(AlertVariant::Error)
+            .compact()
+            .trailing(
+                hstack(vec![
+                    widgets::button("Cancel")
+                        .key("recovery-cancel-discard-all")
+                        .variant(widgets::ButtonVariant::Secondary)
+                        .size(widgets::ControlSize::Small)
+                        .on_click(clone!([state.pending_discard => pd], move || pd.set(None)))
+                        .build(),
+                    widgets::button("Confirm Discard All")
+                        .key("recovery-confirm-discard-all")
+                        .variant(widgets::ButtonVariant::Danger)
+                        .size(widgets::ControlSize::Small)
+                        .on_click(clone!(
+                            [state.pending_discard => pd, actions.discard_all => discard_all],
+                            move || {
+                                pd.set(None);
+                                discard_all();
+                            }
+                        ))
+                        .build(),
+                ])
+                .gap(Space::Xs)
+                .build(),
+            )
+            .build()
+            .key("recovery-discard-all-confirm")
+            .no_shrink();
+            body_parts.push(confirm_bar);
+        }
+
+        vstack(body_parts).gap(Space::Sm).build().with_style(|s| {
+            s.width_percent(100.0)
+                .flex_grow(1.0)
+                .min_height(0.0)
+                .overflow(Overflow::Hidden)
+                .padding_vh(Space::Px(12.0), Space::Px(16.0))
+        })
     };
 
+    let discard_all_armed = matches!(pending, Some(PendingDiscard::All));
     let discard_all_btn = Tooltip::new("Permanently delete all unsaved recovery drafts")
-        .key("recovery-discard-all-tip")
         .placement(OverlayAlignment::Top)
         .trigger(
             widgets::button("Discard All")
+                .key("recovery-discard-all-btn")
                 .variant(widgets::ButtonVariant::Danger)
-                .disabled(entries.is_empty())
+                .disabled(entries.is_empty() || discard_all_armed)
                 .on_click(clone!(
-                    [actions.discard_all => discard_all],
-                    move || discard_all()
+                    [state.pending_discard => pd],
+                    move || pd.set(Some(PendingDiscard::All))
                 ))
                 .build(),
         )
@@ -231,6 +311,7 @@ fn build_dialog(
             let Some(entry) = selected_entry.clone() else {
                 return;
             };
+            state.pending_discard.set(None);
             if recover_fn(entry) {
                 let _ = state.take_open_welcome_on_close();
                 state.visible.set(false);
@@ -243,8 +324,9 @@ fn build_dialog(
         .footer_leading(discard_all_btn)
         .cancel_label("Later")
         .on_cancel(clone!(
-            [state.visible => visible, actions.on_dismiss => on_dismiss],
+            [state.visible => visible, state.pending_discard => pd, actions.on_dismiss => on_dismiss],
             move || {
+                pd.set(None);
                 visible.set(false);
                 on_dismiss();
             }
@@ -254,21 +336,27 @@ fn build_dialog(
         .on_confirm(clone!([do_recover], move || do_recover()))
         .build()
         .on_key_down(clone!(
-            [state.selected => sel, do_recover],
+            [state.selected => sel, state.pending_discard => pd, do_recover],
             move |e: &lumina::KeyEvent| {
-                if entry_count == 0 {
-                    return lumina::EventResult::Propagate;
-                }
                 if let lumina::KeyEvent::Down { key, modifiers } = e
                     && modifiers.is_empty()
                 {
+                    if *key == lumina::Key::Escape && pd.get_untracked().is_some() {
+                        pd.set(None);
+                        return lumina::EventResult::Consume;
+                    }
+                    if entry_count == 0 {
+                        return lumina::EventResult::Propagate;
+                    }
                     let cur = sel.get_untracked().unwrap_or(0);
                     match key {
                         lumina::Key::Down => {
+                            pd.set(None);
                             sel.set(Some((cur + 1).min(entry_count - 1)));
                             return lumina::EventResult::Consume;
                         }
                         lumina::Key::Up => {
+                            pd.set(None);
                             sel.set(Some(cur.saturating_sub(1)));
                             return lumina::EventResult::Consume;
                         }
@@ -293,6 +381,7 @@ fn draft_row(
     entry: &RecoveryEntry,
     is_selected: bool,
     selected: Signal<Option<usize>>,
+    pending_discard: Signal<Option<PendingDiscard>>,
     tc: &ThemeColors,
 ) -> View {
     let (sel_bg, sel_fg) = crate::theme::accent_pill(tc.primary, tc.surface, 0.14);
@@ -375,11 +464,16 @@ fn draft_row(
         .focusable(true)
         .role(Role::Button)
         .label(format!("Select recovery draft {}", entry.project_name))
-        .on_click(move || selected.set(Some(idx)))
+        .on_click(move || {
+            pending_discard.set(None);
+            selected.set(Some(idx));
+        })
 }
 
 fn build_details(
     entry: Option<&RecoveryEntry>,
+    pending_discard: Option<&PendingDiscard>,
+    state: &RecoveryDialogState,
     actions: &RecoveryDialogActions,
     tc: &ThemeColors,
     small: TextMetrics,
@@ -394,7 +488,13 @@ fn build_details(
         children.push(heading);
 
         let source_value = format_draft_location(entry);
-        let saved_label = format_local_timestamp(entry.saved_at);
+        let local_time = format_local_timestamp(entry.saved_at);
+        let relative = format_relative_age(entry.saved_at);
+        let saved_label = if relative.is_empty() {
+            local_time
+        } else {
+            format!("{local_time} ({relative})")
+        };
 
         children.push(detail_pair("Source", &source_value, tc, small));
         children.push(detail_pair("Autosaved", &saved_label, tc, small));
@@ -419,7 +519,7 @@ fn build_details(
 
         if entry.original_modified_after_draft {
             children.push(
-                alert("The saved .lumina file on disk was modified more recently than this draft.")
+                alert("The saved project file on disk was modified more recently than this draft.")
                     .variant(AlertVariant::Warning)
                     .compact()
                     .build()
@@ -430,31 +530,73 @@ fn build_details(
         let note_text = {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                "Recovering opens the draft as unsaved changes without overwriting your .lumina file until you Save. Clicking Later keeps drafts available under File \u{2192} Recover Unsaved Work\u{2026}."
+                "Recovering opens the draft as unsaved changes without overwriting your project file until you Save. Clicking Later keeps drafts available under File \u{203A} Recover Unsaved Work\u{2026}"
             }
             #[cfg(target_arch = "wasm32")]
             {
-                "Recovering restores this browser-saved draft into the workspace. Clicking Later keeps drafts available under File \u{2192} Recover Unsaved Work\u{2026}."
+                "Recovering restores this browser-saved draft into the workspace. Clicking Later keeps drafts available under File \u{203A} Recover Unsaved Work\u{2026}"
             }
         };
         let note = label(note_text).caption().tertiary().wrap().build();
         children.push(note);
 
-        let discard_one = Tooltip::new("Permanently delete this recovery draft")
-            .key("recovery-discard-one-tip")
-            .placement(OverlayAlignment::Top)
-            .trigger(
-                widgets::button("Discard Draft")
-                    .variant(widgets::ButtonVariant::Danger)
-                    .size(widgets::ControlSize::Small)
-                    .on_click(clone!(
-                        [actions.discard_entry => discard, entry => entry_clone],
-                        move || discard(entry_clone.clone())
-                    ))
-                    .build(),
-            )
-            .build();
-        children.push(discard_one);
+        let entry_armed = matches!(
+            pending_discard,
+            Some(PendingDiscard::Entry(armed)) if armed.session_id == entry.session_id
+        );
+        if entry_armed {
+            children.push(
+                alert("Delete this recovery draft permanently? This cannot be undone.")
+                    .variant(AlertVariant::Error)
+                    .compact()
+                    .build()
+                    .no_shrink(),
+            );
+            children.push(
+                hstack(vec![
+                    widgets::button("Cancel")
+                        .key("recovery-cancel-discard-one")
+                        .variant(widgets::ButtonVariant::Secondary)
+                        .size(widgets::ControlSize::Small)
+                        .on_click(clone!([state.pending_discard => pd], move || pd.set(None)))
+                        .build(),
+                    widgets::button("Confirm Discard")
+                        .key("recovery-confirm-discard-one")
+                        .variant(widgets::ButtonVariant::Danger)
+                        .size(widgets::ControlSize::Small)
+                        .on_click(clone!(
+                            [
+                                state.pending_discard => pd,
+                                actions.discard_entry => discard,
+                                entry => entry_clone,
+                            ],
+                            move || {
+                                pd.set(None);
+                                discard(entry_clone.clone());
+                            }
+                        ))
+                        .build(),
+                ])
+                .gap(Space::Xs)
+                .build(),
+            );
+        } else {
+            let discard_one = Tooltip::new("Permanently delete this recovery draft")
+                .placement(OverlayAlignment::Top)
+                .trigger(
+                    widgets::button("Discard Draft")
+                        .key("recovery-discard-one-btn")
+                        .variant(widgets::ButtonVariant::Danger)
+                        .size(widgets::ControlSize::Small)
+                        .on_click(clone!(
+                            [state.pending_discard => pd, entry => entry_clone],
+                            move || pd.set(Some(PendingDiscard::Entry(entry_clone.clone())))
+                        ))
+                        .build(),
+                )
+                .build();
+            children.push(discard_one);
+        }
     } else {
         children.push(
             label("Select a draft to inspect its details.")
@@ -464,15 +606,22 @@ fn build_details(
         );
     }
 
-    vstack(children)
+    let inner = vstack(children)
         .gap(Space::Sm)
+        .build()
+        .with_style(|s| s.width_percent(100.0).padding(Space::Md));
+
+    scroll_view(inner)
+        .scroll(&state.details_scroll)
+        .key_prefix("recovery-details")
         .build()
         .key("recovery-details-pane")
         .with_style(|s| {
             s.width(248.0)
                 .min_width(248.0)
                 .flex_shrink(0.0)
-                .padding(Space::Md)
+                .min_height(0.0)
+                .overflow(Overflow::Hidden)
                 .background(tc.surface)
                 .border(1.0, tc.border)
                 .corner_radius(Radius::Px(8.0))
@@ -614,5 +763,83 @@ mod tests {
 
         state.set_entries(Vec::new());
         assert_eq!(state.selected.get_untracked(), None);
+    }
+
+    #[test]
+    fn discard_requires_in_app_two_step_confirmation() {
+        use lumina::{InteractionContext, PointerEvent, PointerEventKind};
+        use std::cell::Cell;
+
+        let discarded_one = Rc::new(Cell::new(0usize));
+        let discarded_all = Rc::new(Cell::new(0usize));
+        let actions = RecoveryDialogActions {
+            recover: Rc::new(|_| true),
+            discard_entry: Rc::new(clone!([discarded_one], move |_| {
+                discarded_one.set(discarded_one.get() + 1);
+            })),
+            discard_all: Rc::new(clone!([discarded_all], move || {
+                discarded_all.set(discarded_all.get() + 1);
+            })),
+            on_dismiss: Rc::new(|| {}),
+        };
+
+        let state = RecoveryDialogState::new();
+        let entries = vec![sample_entry("A", false), sample_entry("B", false)];
+        state.open_with(entries.clone(), false);
+
+        let click_key = |tree: &mut ViewTree, key: &str| {
+            let (_, bounds) = tree
+                .view_by_key(key)
+                .unwrap_or_else(|| panic!("missing key {key}"));
+            let mut ctx = InteractionContext::new();
+            let pt = PointerEvent::new(
+                bounds.x + bounds.width * 0.5,
+                bounds.y + bounds.height * 0.5,
+            );
+            tree.handle_pointer_event(&mut ctx, pt, PointerEventKind::Down);
+            tree.handle_pointer_event(&mut ctx, pt, PointerEventKind::Up);
+        };
+
+        // 1. Clicking Discard Draft arms confirmation without deleting yet.
+        let mut tree = ViewTree::new(build_dialog(&state, &actions, &entries)).expect("dialog");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+        click_key(&mut tree, "recovery-discard-one-btn");
+        assert_eq!(discarded_one.get(), 0);
+        assert!(matches!(
+            state.pending_discard.get_untracked(),
+            Some(PendingDiscard::Entry(_))
+        ));
+
+        // 2. Cancel disarms without deleting.
+        let mut tree = ViewTree::new(build_dialog(&state, &actions, &entries)).expect("dialog");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+        click_key(&mut tree, "recovery-cancel-discard-one");
+        assert_eq!(discarded_one.get(), 0);
+        assert!(state.pending_discard.get_untracked().is_none());
+
+        // 3. Arm again and confirm -> invokes discard_entry once.
+        state
+            .pending_discard
+            .set(Some(PendingDiscard::Entry(entries[0].clone())));
+        let mut tree = ViewTree::new(build_dialog(&state, &actions, &entries)).expect("dialog");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+        click_key(&mut tree, "recovery-confirm-discard-one");
+        assert_eq!(discarded_one.get(), 1);
+        assert!(state.pending_discard.get_untracked().is_none());
+
+        // 4. Discard All requires confirmation too.
+        let mut tree = ViewTree::new(build_dialog(&state, &actions, &entries)).expect("dialog");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+        click_key(&mut tree, "recovery-discard-all-btn");
+        assert_eq!(discarded_all.get(), 0);
+        assert!(matches!(
+            state.pending_discard.get_untracked(),
+            Some(PendingDiscard::All)
+        ));
+
+        let mut tree = ViewTree::new(build_dialog(&state, &actions, &entries)).expect("dialog");
+        tree.compute_layout(1400.0, 900.0).expect("layout");
+        click_key(&mut tree, "recovery-confirm-discard-all");
+        assert_eq!(discarded_all.get(), 1);
     }
 }

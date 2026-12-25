@@ -1406,3 +1406,61 @@ fn theme_view_rhythm_font_features_and_specimen_layout_cleanly() {
     assert!(stage.width >= 360.0 && stage.height >= 700.0);
     assert!(right.width >= 280.0 && right.height >= 700.0);
 }
+
+#[test]
+fn split_diff_curtain_slider_operates_via_keyboard_and_left_pane_poles_stay_bounded() {
+    use lumina::{InteractionContext, Key, KeyEvent, Modifiers};
+
+    let st = test_state();
+    st.select_builtin("win11_light");
+    st.stage_mode.set(ThemeStageMode::SplitDiff);
+    st.left_width.set(190.0);
+
+    let root = View::new()
+        .style(Style::new().size(1280.0, 800.0).column())
+        .child(st.build());
+    let mut tree = lumina::ViewTree::new(root).expect("theme view tree");
+    tree.compute_layout(1280.0, 800.0).expect("layout");
+
+    // Narrow left pane pole pills ("Light: Windows 11 Light", "Dark: Windows 11 Dark")
+    // must remain strictly within the left pane width without overflowing.
+    let (_, left_pane) = tree.view_by_key("theme-left-pane").expect("left pane");
+    assert!(
+        left_pane.width <= 200.0,
+        "expected narrow left pane, got {left_pane:?}"
+    );
+
+    // Curtain slider must be focusable and keyboard-operable.
+    let (_, handle_bounds) = tree
+        .view_by_key("theme-diff-curtain-handle")
+        .expect("curtain handle");
+    let mut ctx = InteractionContext::new();
+    let ptr = lumina::PointerEvent::new(
+        handle_bounds.x + handle_bounds.width * 0.5,
+        handle_bounds.y + handle_bounds.height * 0.5,
+    );
+    tree.handle_pointer_event(&mut ctx, ptr, lumina::PointerEventKind::Down);
+    tree.handle_pointer_event(&mut ctx, ptr, lumina::PointerEventKind::Up);
+    assert!(
+        ctx.is_focused("theme-diff-curtain-handle"),
+        "clicking curtain divider must focus it"
+    );
+
+    let initial = st.curtain_ratio.get_untracked();
+    assert!(tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Right, Modifiers::none())));
+    assert!(
+        (st.curtain_ratio.get_untracked() - (initial + 0.05)).abs() < 0.001,
+        "Right arrow must move curtain ratio by +0.05"
+    );
+    assert!(tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Left, Modifiers::shift())));
+    assert!(
+        (st.curtain_ratio.get_untracked() - (initial + 0.04)).abs() < 0.001,
+        "Shift+Left arrow must nudge curtain ratio by -0.01"
+    );
+    assert!(tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Home, Modifiers::none())));
+    assert!((st.curtain_ratio.get_untracked() - 0.05).abs() < 0.001);
+    assert!(tree.handle_key_event(&mut ctx, KeyEvent::down(Key::End, Modifiers::none())));
+    assert!((st.curtain_ratio.get_untracked() - 0.95).abs() < 0.001);
+    assert!(tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Enter, Modifiers::none())));
+    assert!((st.curtain_ratio.get_untracked() - 0.5).abs() < 0.001);
+}

@@ -38,9 +38,10 @@ use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration, Tooltip};
 use lumina_ui::theme::{StyledText, TextTier, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant, ColorSwatchState, ControlSize, HandleVisibility, MenuEntry,
-    NumberInputState, ScrollController, SelectState, TextFieldState, ToastHost, color_swatch,
-    disclosure_group, interactive_surface, menu, menu_item, menu_separator, number_input,
-    rotatable, scroll_view, select_with_state, slider, split_view, with_control_size, xy_pad,
+    NumberInputState, ScrollAxis, ScrollController, SelectState, TextFieldState, ToastHost,
+    color_swatch, disclosure_group, interactive_surface, menu, menu_item, menu_separator,
+    number_input, rotatable, scroll_view, segmented_control_controlled, select_with_state, slider,
+    split_view, with_control_size, xy_pad,
 };
 
 use crate::description::{
@@ -258,12 +259,15 @@ pub struct MaterialsViewState {
     pub canvas_selection: Signal<HashSet<String>>,
     pub undo: Rc<RefCell<UndoStack>>,
     pub toasts: ToastHost,
+    pub actions: lumina_ui::ActionRegistry,
 
     /// Currently active material in the Materials view.
     pub selected: Signal<MaterialSelection>,
     /// Named material currently being inline-renamed in the left pane.
     renaming: Signal<Option<String>>,
     rename_buffer: TextFieldState,
+    /// Named material awaiting two-step delete confirmation in the left pane.
+    pending_delete: Signal<Option<String>>,
 
     // Context menu state
     ctx_visible: Signal<bool>,
@@ -325,9 +329,11 @@ impl MaterialsViewState {
             canvas_selection,
             undo,
             toasts,
+            actions: crate::keybindings::default_registry(),
             selected: Signal::new(initial_sel),
             renaming: Signal::new(None),
             rename_buffer: TextFieldState::new(""),
+            pending_delete: Signal::new(None),
             ctx_visible: Signal::new(false),
             ctx_position: Signal::new((0.0, 0.0)),
             ctx_target: Signal::new(None),
@@ -353,6 +359,12 @@ impl MaterialsViewState {
             last_synced_selection: Rc::new(RefCell::new(None)),
             controls: StateStore::new(),
         }
+    }
+
+    /// Connects the Materials view to the shared live `ActionRegistry` for dynamic shortcut hints.
+    pub fn with_actions(mut self, actions: lumina_ui::ActionRegistry) -> Self {
+        self.actions = actions;
+        self
     }
 
     /// Switches the workspace to Materials mode and focuses the given material
@@ -527,6 +539,7 @@ impl MaterialsViewState {
             cleared = delete_material(proj, &target);
         });
         if committed {
+            self.pending_delete.set(None);
             if matches!(self.selected.get_untracked(), MaterialSelection::Named(ref n) if n == name)
             {
                 let next = self
@@ -540,12 +553,22 @@ impl MaterialsViewState {
                     .unwrap_or(MaterialSelection::Preset(MaterialPreset::RefractiveLens));
                 self.selected.set(next);
             }
-            let msg = if cleared > 0 {
-                format!("Deleted \u{201C}{name}\u{201D} (cleared from {cleared} widget(s))")
-            } else {
-                format!("Deleted \u{201C}{name}\u{201D}")
-            };
-            self.toasts.info(msg);
+            self.toasts.info(self.format_delete_toast(name, cleared));
+        }
+    }
+
+    fn format_delete_toast(&self, name: &str, cleared: usize) -> String {
+        let undo_sc = self
+            .actions
+            .shortcut_display(crate::keybindings::EDIT_UNDO)
+            .unwrap_or_else(|| crate::shortcuts::undo().display());
+        if cleared > 0 {
+            format!(
+                "Deleted \u{201C}{name}\u{201D} (cleared from {cleared} widget{}) — press {undo_sc} to undo",
+                if cleared == 1 { "" } else { "s" }
+            )
+        } else {
+            format!("Deleted \u{201C}{name}\u{201D} — press {undo_sc} to undo")
         }
     }
 
@@ -800,13 +823,20 @@ impl MaterialsViewState {
         let active_sel = self.selected.get();
         let renaming = self.renaming.get();
 
-        // Header row with "+ New" button — starts from a clean blank Material::new()
-        let new_btn = widgets::button("+ New")
-            .variant(ButtonVariant::Secondary)
-            .on_click(clone!([self => st], move || {
-                let _ = st.create_material("New Material", MaterialDef::default());
-            }))
-            .build();
+        // Header row with "New" button — starts from a clean blank Material::new()
+        let new_btn = Tooltip::new("Create a new reusable project material")
+            .trigger(
+                widgets::button("New")
+                    .icon(lumina_ui::WidgetIcons::builtin().plus)
+                    .variant(ButtonVariant::Secondary)
+                    .on_click(clone!([self => st], move || {
+                        st.pending_delete.set(None);
+                        let _ = st.create_material("New Material", MaterialDef::default());
+                    }))
+                    .build(),
+            )
+            .build()
+            .no_shrink();
 
         let header = hstack([
             label("Materials")
@@ -831,7 +861,7 @@ impl MaterialsViewState {
 
         if project.materials.is_empty() {
             list_items.push(
-                label("No project materials yet. Click + New or edit any preset below.")
+                label("No project materials yet. Click New or edit any preset below.")
                     .caption()
                     .build()
                     .with_style(|s| s.padding_edges(Space::Xs, Space::Md, Space::Sm, Space::Md)),
@@ -932,6 +962,7 @@ impl MaterialsViewState {
                         .padding_vh(Space::Xs, Space::Sm)
                         .label(format!("Material {name}"))
                         .on_click(clone!([self => st, name], move || {
+                            st.pending_delete.set(None);
                             st.selected.set(MaterialSelection::Named(name.clone()))
                         }))
                         .build()
@@ -955,26 +986,51 @@ impl MaterialsViewState {
                         .child(row),
                 );
 
-                // Compact action strip when selected: Rename / Duplicate / Delete
+                // Compact action strip when selected: Rename / Duplicate / two-step Delete
                 if is_selected {
-                    let action_strip = hstack([
-                        compact_text_action(
-                            "Rename",
-                            tc.text_secondary,
-                            clone!([self => st, name], move || st.start_rename(&name)),
-                        ),
-                        compact_text_action(
-                            "Duplicate",
-                            tc.text_secondary,
-                            clone!([self => st, name], move || st.duplicate_named(&name)),
-                        ),
-                        spacer().into(),
-                        compact_text_action(
-                            "Delete",
-                            tc.error,
-                            clone!([self => st, name], move || st.delete_named(&name)),
-                        ),
-                    ])
+                    let confirming = self.pending_delete.get().as_deref() == Some(name.as_str());
+                    let action_strip = if confirming {
+                        let delete_lbl = if usages.is_empty() {
+                            "Confirm Delete".to_string()
+                        } else {
+                            format!("Confirm ({} used)", usages.len())
+                        };
+                        hstack([
+                            compact_text_action(
+                                &delete_lbl,
+                                tc.error,
+                                clone!([self => st, name], move || st.delete_named(&name)),
+                            ),
+                            spacer().into(),
+                            compact_text_action(
+                                "Cancel",
+                                tc.text_secondary,
+                                clone!([self.pending_delete => pd], move || pd.set(None)),
+                            ),
+                        ])
+                    } else {
+                        hstack([
+                            compact_text_action(
+                                "Rename",
+                                tc.text_secondary,
+                                clone!([self => st, name], move || st.start_rename(&name)),
+                            ),
+                            compact_text_action(
+                                "Duplicate",
+                                tc.text_secondary,
+                                clone!([self => st, name], move || st.duplicate_named(&name)),
+                            ),
+                            spacer().into(),
+                            compact_text_action(
+                                "Delete",
+                                tc.error,
+                                clone!(
+                                    [self.pending_delete => pd, name],
+                                    move || pd.set(Some(name.clone()))
+                                ),
+                            ),
+                        ])
+                    }
                     .gap(Space::Sm)
                     .padding_edges(Space::Px(2.0), Space::Md, Space::Xs, Space::Md)
                     .build();
@@ -1097,7 +1153,6 @@ impl MaterialsViewState {
         let current_shape = self.card_shape.get();
         let shape_btn =
             Tooltip::new("Toggle preview card shape between rounded rectangle and ellipse")
-                .key("materials-card-shape")
                 .trigger(
                     widgets::button(match current_shape {
                         CardShape::RoundedRect => "Rect",
@@ -1150,7 +1205,6 @@ impl MaterialsViewState {
             let radius_input = Tooltip::new(
                 "Corner radius of the preview card on this stage (not saved on the material)",
             )
-            .key("mat-card-radius")
             .trigger(
                 number_input(&self.card_radius)
                     .key("mat-card-radius")
@@ -1161,20 +1215,39 @@ impl MaterialsViewState {
                         card_radius.set(v.clamp(0.0, DEFAULT_CARD_H * 0.5));
                     }))
                     .build()
-                    .with_style(|s| s.width(64.0).flex_shrink(0.0)),
+                    .with_style(|s| s.width(76.0).flex_shrink(0.0)),
             )
             .build()
             .no_shrink();
-            bar_items.push(label("Radius").caption().build());
+            bar_items.push(label("Radius").caption().build().no_shrink());
             bar_items.push(radius_input);
         }
         bar_items.push(reset_btn);
 
-        let stage_bar = hstack(bar_items)
-            .gap(Space::Md)
-            .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
-            .build()
-            .with_style(move |s| s.background(tc.surface));
+        let stage_bar_scroll = scroll_view(
+            hstack(bar_items)
+                .gap(Space::Sm)
+                .align(AlignItems::Center)
+                .build(),
+        )
+        .axis(ScrollAxis::Horizontal)
+        .show_scrollbar(false)
+        .build()
+        .with_style(|s| s.height(28.0).min_width(0.0));
+
+        let stage_bar = View::new()
+            .key("materials-stage-bar")
+            .style(
+                Style::new()
+                    .row()
+                    .align(AlignItems::Center)
+                    .width_percent(100.0)
+                    .min_width(0.0)
+                    .flex_shrink(0.0)
+                    .padding_edges(Space::Md, Space::Px(12.0), Space::Md, Space::Px(12.0))
+                    .background(tc.surface),
+            )
+            .child(stage_bar_scroll);
 
         // ── Stage canvas: backdrop + draggable/rotatable preview card ───────
         let backdrop_mode = self.backdrop.get();
@@ -1216,11 +1289,12 @@ impl MaterialsViewState {
             card_style = card_style.ellipse();
         }
 
-        let rotate_chord = if lumina::platform::mac_keyboard_conventions() {
-            "Option+drag"
+        let alt_modifier = if lumina::platform::mac_keyboard_conventions() {
+            "Option"
         } else {
-            "Alt+drag"
+            "Alt"
         };
+        let rotate_chord = format!("{alt_modifier}-drag");
         let default_subtitle = format!("Drag to move \u{00B7} {rotate_chord} or handle to rotate");
         let subtitle = if let Some(preset) = preset_opt {
             preset.description()
@@ -2070,37 +2144,17 @@ impl MaterialsViewState {
 
     fn build_bevel_border_controls(&self, cfg: &MaterialConfig) -> View {
         let theme = ThemeContext::current_theme();
-        let tc = theme.colors();
         let per_edge = self.border_per_edge.get();
 
-        let mode_pill = |label_text: &str, key: &str, active: bool, to_per_edge: bool| {
-            let variant = if active {
-                ButtonVariant::Secondary
-            } else {
-                ButtonVariant::Ghost
-            };
-            widgets::button(label_text)
-                .key(key)
-                .variant(variant)
-                .build()
-                .flex_fill()
-                .on_click(clone!([self => st], move || st.set_border_mode(to_per_edge)))
-        };
-
-        let all_btn = mode_pill("All", "mat-border-mode-all", !per_edge, false);
-        let per_edge_btn = mode_pill("Per Side", "mat-border-mode-per-edge", per_edge, true);
-        let mode_bar = View::new()
-            .key("mat-border-mode-bar")
-            .style(
-                Style::new()
-                    .row()
-                    .gap(Space::Px(2.0))
-                    .padding(Space::Px(2.0))
-                    .corner_radius(Radius::Md)
-                    .background(tc.surface)
-                    .border(1.0, tc.border.with_alpha(0.5)),
-            )
-            .children([all_btn, per_edge_btn]);
+        let mode_bar = segmented_control_controlled(
+            &["All", "Per Side"],
+            Some(usize::from(per_edge)),
+            clone!([self => st], move |idx: usize| st.set_border_mode(idx == 1)),
+        )
+        .key("mat-border-mode-bar")
+        .label("Border mode")
+        .theme(&*theme)
+        .build();
 
         let border_header = hstack([
             label("Border")
@@ -3586,6 +3640,76 @@ mod tests {
                 .alpha()
                 > 0.0,
             "zero-width edge swatch must seed a visible fallback color"
+        );
+    }
+
+    #[test]
+    fn materials_stage_bar_does_not_clip_or_collide_at_min_window_width() {
+        struct FlatMeasurer;
+        impl lumina::TextMeasurer for FlatMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _: Option<f32>,
+                _: Option<u16>,
+                _: Option<&str>,
+            ) -> (f32, f32) {
+                (text.len() as f32 * font_size * 0.6, line_height)
+            }
+        }
+
+        let st = test_state();
+        let root = View::new()
+            .style(Style::new().size(960.0, 640.0).column())
+            .child(st.build());
+        let mut tree = lumina::ViewTree::new(root).expect("materials view");
+        tree.compute_layout_with_text(960.0, 640.0, &mut FlatMeasurer)
+            .expect("min width layout");
+
+        let bar_id = tree
+            .find_view_by_key("materials-stage-bar")
+            .expect("materials stage bar");
+        let bar_b = tree.get_bounds(bar_id).expect("stage bar bounds");
+        let shape_id = tree
+            .find_view_by_key("materials-card-shape")
+            .expect("shape button");
+        let shape_b = tree.get_bounds(shape_id).expect("shape bounds");
+        let radius_id = tree
+            .find_view_by_key("mat-card-radius")
+            .expect("radius input");
+        let radius_b = tree.get_bounds(radius_id).expect("radius bounds");
+
+        assert!(
+            bar_b.width >= 300.0 && bar_b.height >= 28.0,
+            "stage bar collapsed at 960px: {bar_b:?}"
+        );
+        assert!(
+            shape_b.width >= 40.0 && radius_b.width >= 70.0,
+            "stage bar controls squeezed at 960px: shape={shape_b:?}, radius={radius_b:?}"
+        );
+        assert!(
+            shape_b.x + shape_b.width <= radius_b.x + 0.5,
+            "shape button ({shape_b:?}) overlapped radius input ({radius_b:?})"
+        );
+    }
+
+    #[test]
+    fn delete_named_toast_uses_live_action_registry_undo_shortcut() {
+        let reg = crate::keybindings::default_registry();
+        reg.set_shortcut(
+            crate::keybindings::EDIT_UNDO,
+            Some(lumina::Shortcut::new(lumina::Modifier::Alt, lumina::Key::U)),
+        );
+        let st = test_state().with_actions(reg.clone());
+        let expected = reg
+            .shortcut_display(crate::keybindings::EDIT_UNDO)
+            .expect("registered undo display");
+        let msg = st.format_delete_toast("GlassCard", 2);
+        assert!(
+            msg.contains(&expected) && msg.contains("cleared from 2 widgets"),
+            "expected live undo shortcut {expected} in toast: {msg}"
         );
     }
 }

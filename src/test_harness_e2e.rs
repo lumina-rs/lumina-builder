@@ -698,7 +698,13 @@ fn live_preview_project_search_and_escape_priority_seam() -> Result<(), TestErro
     harness.type_text("Secret Detail")?;
     harness.run_until_idle(Duration::from_secs(1))?;
 
-    // Escape closes the search palette without clearing canvas selection behind it.
+    // First Escape clears the non-empty query; second Escape closes the search
+    // palette without clearing canvas selection behind it.
+    harness.press_key(Key::Escape, Modifiers::none())?;
+    harness.run_until_idle(Duration::from_secs(1))?;
+    assert!(ws.search_visible.get_untracked());
+    assert!(ws.search_query.get_untracked().is_empty());
+
     harness.press_key(Key::Escape, Modifiers::none())?;
     harness.run_until_idle(Duration::from_secs(1))?;
     assert!(!ws.search_visible.get_untracked());

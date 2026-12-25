@@ -338,17 +338,30 @@ pub(super) fn build_event_editors(
                                         .role(Role::Button)
                                         .label(format!("Toggle item argument {expr}"))
                                         .child(
-                                            label(if already {
-                                                format!("\u{2713} {field}")
-                                            } else {
-                                                format!("+ {field}")
-                                            })
-                                            .caption()
-                                            .color(if already {
-                                                pill_fg
-                                            } else {
-                                                tc.text_secondary
-                                            })
+                                            hstack(vec![
+                                                widgets::icon(if already {
+                                                    lumina_ui::WidgetIcons::builtin().checkmark
+                                                } else {
+                                                    lumina_ui::WidgetIcons::builtin().plus
+                                                })
+                                                .size(11.0)
+                                                .color(if already {
+                                                    pill_fg
+                                                } else {
+                                                    tc.text_secondary
+                                                })
+                                                .build(),
+                                                label(field)
+                                                    .caption()
+                                                    .color(if already {
+                                                        pill_fg
+                                                    } else {
+                                                        tc.text_secondary
+                                                    })
+                                                    .build(),
+                                            ])
+                                            .gap(Space::Px(3.0))
+                                            .align(AlignItems::Center)
                                             .build(),
                                         )
                                         .on_click(clone!(
@@ -574,7 +587,7 @@ pub(super) fn build_event_editors(
             }
             EventAction::NavigateBack => {
                 card_children.push(
-                    label("Pops the navigation stack (guard-aware via nav.back()).")
+                    label("Returns to the previous screen in the navigation stack.")
                         .caption()
                         .build(),
                 );
@@ -704,7 +717,7 @@ pub(super) fn build_event_editors(
             EventAction::ToggleColorScheme => {
                 if is_adaptive {
                     card_children.push(
-                        label("Flips Light / Dark at runtime via toggle_color_scheme().")
+                        label("Switches between Light and Dark appearance at runtime.")
                             .caption()
                             .build(),
                     );
@@ -756,15 +769,20 @@ pub(super) fn build_event_editors(
         }
         let ev_owned = ev_name.clone();
         items.push(
-            widgets::button(format!("+ {ev_name}"))
-                .variant(widgets::ButtonVariant::Ghost)
-                .build()
-                .on_click_event(clone!([handle, ev_owned], move |_| {
-                    handle.update_node(clone!([ev_owned], move |node| {
-                        node.events.insert(ev_owned, EventAction::handler("Action"));
-                    }));
-                    EventResult::Consume
-                })),
+            lumina_ui::overlay::Tooltip::new(format!("Bind an action to {ev_name}"))
+                .trigger(
+                    widgets::button(ev_name)
+                        .icon(lumina_ui::WidgetIcons::builtin().plus)
+                        .variant(widgets::ButtonVariant::Ghost)
+                        .build()
+                        .on_click_event(clone!([handle, ev_owned], move |_| {
+                            handle.update_node(clone!([ev_owned], move |node| {
+                                node.events.insert(ev_owned, EventAction::handler("Action"));
+                            }));
+                            EventResult::Consume
+                        })),
+                )
+                .build(),
         );
     }
 

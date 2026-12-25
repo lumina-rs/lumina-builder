@@ -836,7 +836,8 @@ pub(super) fn build_project_toast_list(
                 .on_submit(clone!([commit_add_toast => commit], move |_: &str| commit()))
                 .build()
                 .flex_fill(),
-            button("+ Add")
+            button("Add")
+                .icon(lumina_ui::WidgetIcons::builtin().plus)
                 .variant(UiButtonVariant::Secondary)
                 .on_click(commit_add_toast)
                 .build(),
@@ -986,7 +987,8 @@ pub(super) fn build_project_guard_list(
                 .on_submit(clone!([commit_add_guard => commit], move |_: &str| commit()))
                 .build()
                 .flex_fill(),
-            button("+ Add")
+            button("Add")
+                .icon(lumina_ui::WidgetIcons::builtin().plus)
                 .variant(UiButtonVariant::Secondary)
                 .on_click(commit_add_guard)
                 .build(),

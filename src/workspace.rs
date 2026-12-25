@@ -417,7 +417,7 @@ impl Workspace {
         let preview = PreviewState::new(project.clone())
             .with_assets(assets.clone(), assets_revision.clone(), file.clone())
             .with_custom_widgets(custom_widgets.clone(), custom_widgets_revision.clone())
-            .with_actions(actions)
+            .with_actions(actions.clone())
             .with_fallback_toasts(prefs.live().preview_fallback_toasts.clone());
         let materials_view = MaterialsViewState::new(
             project.clone(),
@@ -426,7 +426,8 @@ impl Workspace {
             canvas.selection.clone(),
             undo.clone(),
             toasts.clone(),
-        );
+        )
+        .with_actions(actions.clone());
         #[cfg(not(target_arch = "wasm32"))]
         let build_runner = crate::ship::BuildRunner::new();
         #[cfg(not(target_arch = "wasm32"))]
@@ -524,6 +525,7 @@ impl Workspace {
             undo.clone(),
             toasts.clone(),
         )
+        .with_actions(actions.clone())
         .with_open_i18n_editor(
             clone!([i18n_dialog => dlg, project => proj_sig], move |loc| {
                 let proj = proj_sig.get_untracked();
@@ -596,6 +598,7 @@ impl Workspace {
             toasts.clone(),
             token_store.clone(),
         )
+        .with_actions(actions)
         .with_reveal_node(clone!(
             [active_screen, canvas.selection => selection, canvas => canvas_zoom, mode],
             move |screen_idx, node_id| {
@@ -839,7 +842,7 @@ impl Workspace {
             self.custom_widgets_revision
                 .update(|r| *r = r.wrapping_add(1));
             for (file, err) in self.custom_widgets.borrow().load_errors() {
-                self.show_error_toast(&format!("Custom widget manifest `{file}`: {err}"));
+                self.show_error_toast(&format!("Custom widget manifest \"{file}\": {err}"));
             }
         }
     }
@@ -1223,17 +1226,15 @@ impl Workspace {
     /// was the active one, the neighbor to its left takes over (or right,
     /// if it was at index 0).
     pub fn delete_screen(&self, idx: usize) {
-        let screen_count = self.project.get_untracked().screens.len();
-        if screen_count <= 1 {
+        let proj_snap = self.project.get_untracked();
+        if proj_snap.screens.len() <= 1 {
             return;
         }
-        let was_start = self
-            .project
-            .get_untracked()
-            .screens
-            .get(idx)
-            .map(|s| s.is_start)
-            .unwrap_or(false);
+        let Some(screen) = proj_snap.screens.get(idx) else {
+            return;
+        };
+        let deleted_name = screen.name.clone();
+        let was_start = screen.is_start;
         self.do_action(move |proj| {
             if idx >= proj.screens.len() {
                 return;
@@ -1266,6 +1267,14 @@ impl Workspace {
             self.active_screen.set_unchecked(clamped);
         }
         self.canvas.selection.update(|s| s.clear());
+        let undo_hint = crate::keybindings::tooltip_with_shortcut(
+            "Undo",
+            &self.keyboard_directory.actions,
+            crate::keybindings::EDIT_UNDO,
+        );
+        self.show_info_toast(&format!(
+            "Deleted screen \u{201C}{deleted_name}\u{201D} \u{2014} {undo_hint} to restore."
+        ));
     }
 
     /// Moves a screen from `from` to `to`, keeping the currently active
@@ -1387,6 +1396,11 @@ impl Workspace {
 
     /// Deletes component `id`, optionally detaching all existing instances in-place.
     pub fn delete_component(&self, id: &ComponentId, detach_instances: bool) {
+        let deleted_name = self
+            .project
+            .get_untracked()
+            .component_by_id(id)
+            .map(|c| c.name.clone());
         let cid = id.clone();
         self.do_action(move |proj| {
             proj.delete_component(&cid, detach_instances);
@@ -1395,6 +1409,16 @@ impl Workspace {
             self.canvas.exit_component_edit();
         }
         self.validate_selection();
+        if let Some(name) = deleted_name {
+            let undo_hint = crate::keybindings::tooltip_with_shortcut(
+                "Undo",
+                &self.keyboard_directory.actions,
+                crate::keybindings::EDIT_UNDO,
+            );
+            self.show_info_toast(&format!(
+                "Deleted component \u{201C}{name}\u{201D} \u{2014} {undo_hint} to restore."
+            ));
+        }
     }
 
     /// Removes selected node IDs that no longer exist in the project.
@@ -1601,6 +1625,84 @@ impl Workspace {
     /// so app-level shortcuts cannot mutate the canvas or stack modals behind it.
     pub fn has_open_modal(&self) -> bool {
         self.welcome.visible.get_untracked() || self.has_non_welcome_modal()
+    }
+
+    /// Dismisses whichever modal dialog is currently active via its own
+    /// cancel/revert path, returning `true` if an open modal was handled.
+    ///
+    /// Note: `search_visible` is handled separately before this call so Escape
+    /// can clear a non-empty search query before closing the palette.
+    pub fn dismiss_active_modal(&self) -> bool {
+        if self.export_dialog.visible.get_untracked() {
+            self.export_dialog.visible.set(false);
+            return true;
+        }
+        if self.a11y_report_dialog.visible.get_untracked() {
+            self.a11y_report_dialog.visible.set(false);
+            return true;
+        }
+        if self.prefs.visible.get_untracked() {
+            self.prefs.cancel();
+            return true;
+        }
+        if self.keyboard_directory.visible.get_untracked() {
+            if !self
+                .keyboard_directory
+                .search
+                .get_untracked()
+                .trim()
+                .is_empty()
+            {
+                self.keyboard_directory.search.set("");
+            } else {
+                self.keyboard_directory.close();
+            }
+            return true;
+        }
+        if self.recovery_dialog.visible.get_untracked() {
+            if self
+                .recovery_dialog
+                .pending_discard
+                .get_untracked()
+                .is_some()
+            {
+                self.recovery_dialog.cancel_confirm();
+            } else {
+                self.recovery_dialog.visible.set(false);
+                if self.recovery_dialog.take_open_welcome_on_close() {
+                    self.welcome.visible.set(true);
+                }
+            }
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.version_history.visible.get_untracked() {
+            self.version_history.selected.set(None);
+            self.version_history.visible.set(false);
+            return true;
+        }
+        if self.i18n_dialog.visible.get_untracked() {
+            self.i18n_dialog.visible.set(false);
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.live_connect.dialog_open.get_untracked() {
+            self.live_connect.close_dialog();
+            return true;
+        }
+        if self.asset_sidebar.relink_visible.get_untracked() {
+            self.asset_sidebar.close_relink();
+            return true;
+        }
+        if self.inspector.delete_state_modal_visible.get_untracked() {
+            self.inspector.cancel_delete_state();
+            return true;
+        }
+        if self.welcome.visible.get_untracked() {
+            self.welcome.visible.set(false);
+            return true;
+        }
+        false
     }
 
     /// Returns `true` when the Welcome screen is the only open modal (so launch

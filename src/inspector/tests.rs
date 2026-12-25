@@ -518,11 +518,11 @@ fn optional_properties_starting_as_none_can_be_set_and_cleared() {
 
     let mut set_btn = None;
     tree.for_each_view(|v| {
-        if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("+ Set") {
+        if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("Set") {
             set_btn = tree.get_bounds(v.id());
         }
     });
-    let b = set_btn.expect("+ Set button for Panel.glass");
+    let b = set_btn.expect("Set button for Panel.glass");
     let mut ctx = InteractionContext::new();
     let click = PointerEvent::new(b.x + b.width / 2.0, b.y + b.height / 2.0);
     tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
@@ -551,7 +551,7 @@ fn optional_properties_starting_as_none_can_be_set_and_cleared() {
 
 #[test]
 fn select_options_and_table_columns_can_be_added_in_inspector() {
-    // Select: click "+ Add Option"
+    // Select: click "Add Option"
     let sel = Inspecting::new(Widget::Select {
         options: vec!["Admin".into()],
         selected: Some(0),
@@ -565,11 +565,11 @@ fn select_options_and_table_columns_can_be_added_in_inspector() {
         .expect("layout");
     let mut add_opt = None;
     tree.for_each_view(|v| {
-        if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("+ Add Option") {
+        if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("Add Option") {
             add_opt = tree.get_bounds(v.id());
         }
     });
-    let b = add_opt.expect("+ Add Option button");
+    let b = add_opt.expect("Add Option button");
     let mut ctx = InteractionContext::new();
     let click = PointerEvent::new(b.x + b.width / 2.0, b.y + b.height / 2.0);
     tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
@@ -583,7 +583,7 @@ fn select_options_and_table_columns_can_be_added_in_inspector() {
         }
     );
 
-    // Table: click "+ Add Column"
+    // Table: click "Add Column"
     let tbl = Inspecting::new(table(4));
     let root = View::new()
         .style(Style::new().width(300.0).height(1200.0))
@@ -593,11 +593,11 @@ fn select_options_and_table_columns_can_be_added_in_inspector() {
         .expect("layout");
     let mut add_col = None;
     tree.for_each_view(|v| {
-        if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("+ Add Column") {
+        if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("Add Column") {
             add_col = tree.get_bounds(v.id());
         }
     });
-    let cb = add_col.expect("+ Add Column button");
+    let cb = add_col.expect("Add Column button");
     let click = PointerEvent::new(cb.x + cb.width / 2.0, cb.y + cb.height / 2.0);
     tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Down);
     tree.handle_pointer_event(&mut ctx, click, PointerEventKind::Up);
@@ -1751,8 +1751,8 @@ fn inspector_text_section_exposes_tracking_monospace_and_tabular_nums() {
     assert!(
         checkboxes
             .iter()
-            .any(|(lbl, b)| lbl.contains("Tabular Nums") && b.height > 12.0),
-        "Text section should render Tabular Nums checkbox: {checkboxes:?}"
+            .any(|(lbl, b)| lbl.contains("Tabular Numbers") && b.height > 12.0),
+        "Text section should render Tabular Numbers checkbox: {checkboxes:?}"
     );
 }
 
@@ -2015,4 +2015,49 @@ fn inspector_visual_section_renders_texture_mask_controls_and_counts_override() 
     );
 
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn screen_inspector_flip_and_fit_content_stay_within_inspector_bounds() {
+    for inspector_width in [240.0_f32, 300.0_f32, 336.0_f32] {
+        lumina_ui::reset_build_ids();
+        let project = Signal::new(Project::new("Test"));
+        let active_screen = Signal::new(0);
+        let selection = Signal::new(HashSet::new());
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+        let inspector = InspectorState::new(project, active_screen, selection, undo, toasts)
+            .with_fit_content(|| {});
+
+        let root = View::new()
+            .style(Style::new().width(inspector_width).height(1200.0))
+            .child(inspector.build());
+        let mut tree = ViewTree::new(root).expect("screen inspector view");
+        tree.compute_layout_with_text(inspector_width, 1200.0, &mut FlatMeasurer)
+            .expect("layout");
+
+        let (_, flip_b) = tree
+            .view_by_key("inspector-flip-orientation")
+            .expect("Flip button");
+        let (_, fit_b) = tree
+            .view_by_key("inspector-fit-content")
+            .expect("Fit Content button");
+
+        assert!(
+            flip_b.width > 40.0 && flip_b.height > 16.0,
+            "width={inspector_width}: Flip bounds collapsed: {flip_b:?}"
+        );
+        assert!(
+            fit_b.width > 40.0 && fit_b.height > 16.0,
+            "width={inspector_width}: Fit Content bounds collapsed: {fit_b:?}"
+        );
+        assert!(
+            flip_b.x + flip_b.width <= fit_b.x + 0.5,
+            "width={inspector_width}: Flip ({flip_b:?}) must not overlap Fit Content ({fit_b:?})"
+        );
+        assert!(
+            fit_b.x + fit_b.width <= inspector_width + 0.5,
+            "width={inspector_width}: Fit Content ({fit_b:?}) overflowed inspector right edge"
+        );
+    }
 }

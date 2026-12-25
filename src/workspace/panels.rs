@@ -43,6 +43,7 @@ impl Workspace {
         } else {
             format!("Components ({})", proj.components.len())
         };
+        let focus = theme.focus_ring();
         let make_top_tab = |tab: LeftTopTab, text: String, key: &'static str| -> View {
             let is_active = top_tab == tab;
             let bg = if is_active {
@@ -59,6 +60,13 @@ impl Workspace {
                 .key(key)
                 .role(Role::Tab)
                 .label(&text)
+                .a11y_selected(is_active)
+                .focusable(true)
+                .focused_style(
+                    StyleOverride::new()
+                        .outline(focus.width, tc.focus_ring)
+                        .outline_offset(focus.offset),
+                )
                 .style(
                     Style::new()
                         .flex_grow(1.0)
@@ -126,12 +134,13 @@ impl Workspace {
         }
 
         // Add screen & overlay screen buttons
+        let plus_icon = lumina_ui::icons::WidgetIcons::builtin().plus;
         items.push(
             lumina_ui::layout::hstack(vec![
                 Tooltip::new("Add a new full screen to the project")
-                    .key("add-screen-btn")
                     .trigger(
-                        widgets::button("+ Screen")
+                        widgets::button("Screen")
+                            .icon(plus_icon)
                             .variant(widgets::ButtonVariant::Ghost)
                             .size(widgets::ControlSize::Small)
                             .build()
@@ -142,11 +151,11 @@ impl Workspace {
                             })),
                     )
                     .build()
-                    .with_style(|s| s.flex_grow(1.0)),
+                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
                 Tooltip::new("Add a new modal, sheet, or drawer overlay screen")
-                    .key("add-overlay-screen-btn")
                     .trigger(
-                        widgets::button("+ Overlay")
+                        widgets::button("Overlay")
+                            .icon(plus_icon)
                             .variant(widgets::ButtonVariant::Ghost)
                             .size(widgets::ControlSize::Small)
                             .build()
@@ -159,7 +168,7 @@ impl Workspace {
                             })),
                     )
                     .build()
-                    .with_style(|s| s.flex_grow(1.0)),
+                    .with_style(|s| s.flex_grow(1.0).min_width(0.0)),
             ])
             .gap(Space::Xs)
             .build()
@@ -284,7 +293,11 @@ impl Workspace {
             // Narrow accessibility hint appended to the name so assistive
             // technology conveys the indicator's meaning without leaning
             // on the visual dot.
-            let hint = label("start").caption().build().no_shrink();
+            let hint = Tooltip::new("Entry screen shown first when the app launches")
+                .key(format!("screen-start-badge-{i}"))
+                .trigger(label("start").caption().build())
+                .build()
+                .no_shrink();
             View::new()
                 .style(
                     Style::new()
@@ -309,7 +322,11 @@ impl Workspace {
                 .truncate()
                 .build()
                 .flex_fill();
-            let hint = label("shell").caption().build().no_shrink();
+            let hint = Tooltip::new("Shared layout shell wrapping routed screens")
+                .key(format!("screen-shell-badge-{i}"))
+                .trigger(label("shell").caption().build())
+                .build()
+                .no_shrink();
             View::new()
                 .style(
                     Style::new()
@@ -339,7 +356,13 @@ impl Workspace {
                 .flex_fill();
             let mut row_children = vec![icon_view, lbl];
             if let Some(badge) = screen.presentation.short_badge() {
-                row_children.push(label(badge).caption().build().no_shrink());
+                row_children.push(
+                    Tooltip::new(format!("Overlay presentation: {badge}"))
+                        .key(format!("screen-overlay-badge-{i}"))
+                        .trigger(label(badge).caption().build())
+                        .build()
+                        .no_shrink(),
+                );
             }
             View::new()
                 .style(
@@ -604,9 +627,10 @@ impl Workspace {
 
         items.push(
             Tooltip::new("Create a new blank reusable component")
-                .key("add-component-btn")
+                .key("add-component-btn-tip")
                 .trigger(
-                    widgets::button("+ Component")
+                    widgets::button("Component")
+                        .icon(lumina_ui::icons::WidgetIcons::builtin().plus)
                         .variant(widgets::ButtonVariant::Ghost)
                         .size(widgets::ControlSize::Small)
                         .build()
@@ -687,11 +711,19 @@ impl Workspace {
                 .build()
                 .with_style(|s| s.width_percent(100.0).flex_grow(1.0))
         } else {
-            let count_lbl = label(format!("{inst_count}\u{00D7}"))
-                .caption()
-                .color(tc.text_secondary)
-                .build()
-                .no_shrink();
+            let count_lbl = Tooltip::new(format!(
+                "Placed {inst_count} time{} in project screens",
+                if inst_count == 1 { "" } else { "s" }
+            ))
+            .key(format!("comp-count-tip-{}", comp.id.0))
+            .trigger(
+                label(format!("{inst_count} used"))
+                    .caption()
+                    .color(tc.text_secondary)
+                    .build(),
+            )
+            .build()
+            .no_shrink();
             View::new()
                 .style(
                     Style::new()
@@ -862,6 +894,17 @@ impl Workspace {
         self.search_visible.set(false);
     }
 
+    /// Handles Escape while the search palette is open: clears a non-empty
+    /// query on the first press, and closes the palette on the second press.
+    pub fn handle_search_escape(&self) {
+        if !self.search_query.get_untracked().is_empty() {
+            self.search_query.set("");
+            self.search_selected_idx.set(0);
+        } else {
+            self.close_search();
+        }
+    }
+
     /// Jumps to a search hit: activates its screen or component, selects the node,
     /// zooms-to-selection so it lands in view, and closes the palette.
     pub(super) fn pick_search_hit(&self, hit: &crate::description::SearchHit) {
@@ -1005,11 +1048,15 @@ impl Workspace {
             .label("Search project")
             .on_click_event(|_| EventResult::Consume)
             .on_key_down(clone!(
-                [self.search_selected_idx => sel],
+                [self => ws, self.search_selected_idx => sel],
                 move |e: &KeyEvent| {
                     let Some(key) = e.key() else {
                         return EventResult::Propagate;
                     };
+                    if key == Key::Escape {
+                        ws.handle_search_escape();
+                        return EventResult::Consume;
+                    }
                     if visible_count == 0 {
                         return EventResult::Propagate;
                     }
@@ -1028,8 +1075,10 @@ impl Workspace {
                 }
             ));
 
-        // Full-window transparent click-outside backdrop hosting the card.
+        // Full-window transparent click-outside backdrop hosting the card,
+        // elevated above all canvas artboard headers and badges (`z_index <= 120`).
         View::new()
+            .key("search-palette-backdrop")
             .style(
                 Style::new()
                     .absolute()
@@ -1037,6 +1086,7 @@ impl Workspace {
                     .right(0.0)
                     .top(0.0)
                     .bottom(0.0)
+                    .z_index(200.0)
                     .padding_top(Space::Px(80.0))
                     .row()
                     .justify(lumina::JustifyContent::Center)
@@ -1070,8 +1120,14 @@ impl Workspace {
         let main_line = label(&display)
             .body()
             .color(if is_selected { sel_fg } else { tc.text })
-            .build();
-        let sub_line = label(&subtitle).caption().build();
+            .truncate()
+            .build()
+            .with_style(|s| s.min_width(0.0));
+        let sub_line = label(&subtitle)
+            .caption()
+            .truncate()
+            .build()
+            .with_style(|s| s.min_width(0.0));
 
         let content = vstack(vec![main_line, sub_line])
             .gap(Space::Xs)

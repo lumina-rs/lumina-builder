@@ -160,7 +160,7 @@ impl ThemeViewState {
             vstack([
                 hstack([
                     label(format!(
-                        "{} \u{00B7} {} ({consumers} slots)",
+                        "{} \u{00B7} {} ({consumers} uses)",
                         widget.label(),
                         role.label()
                     ))
@@ -232,14 +232,29 @@ impl ThemeViewState {
             ThemeLayer::Standard => "AA",
             ThemeLayer::HighContrast => "AAA",
         };
-        let summary_text = if all_ok {
-            format!("Contrast {passing}/{total} {standard_tag} \u{2713}")
+        let summary_content = if all_ok {
+            hstack([
+                label(format!("Contrast {passing}/{total} {standard_tag}"))
+                    .tier(TextTier::Caption)
+                    .weight(FontWeight::SemiBold)
+                    .build(),
+                icon(lumina_ui::WidgetIcons::builtin().checkmark)
+                    .size(11.0)
+                    .color(tc.success)
+                    .build()
+                    .no_shrink(),
+            ])
+            .gap(Space::Xs)
+            .build()
         } else {
             let fails = total - passing;
-            format!(
+            label(format!(
                 "Contrast {passing}/{total} {standard_tag} \u{00B7} {fails} warning{}",
                 if fails == 1 { "" } else { "s" }
-            )
+            ))
+            .tier(TextTier::Caption)
+            .weight(FontWeight::SemiBold)
+            .build()
         };
 
         let chevron_source = match (expanded, theme.widget_icons()) {
@@ -262,11 +277,7 @@ impl ThemeViewState {
                     .background(dot_color)
                     .flex_shrink(0.0),
             ),
-            label(summary_text)
-                .tier(TextTier::Caption)
-                .weight(FontWeight::SemiBold)
-                .build()
-                .with_style(|s| s.flex_grow(1.0)),
+            summary_content.with_style(|s| s.flex_grow(1.0)),
             chevron,
         ])
         .gap(Space::Sm)
@@ -289,7 +300,7 @@ impl ThemeViewState {
                         .size(22.0, 16.0)
                         .center()
                         .background(check.bg)
-                        .border(0.75, tc.border)
+                        .border(1.0, tc.border)
                         .corner_radius(Radius::Sm)
                         .flex_shrink(0.0),
                 )
@@ -366,11 +377,11 @@ impl ThemeViewState {
         let font_features = doc.font_features.clone();
         let mut sections: Vec<View> = Vec::new();
 
-        // 1. Polarity & Neutrals
+        // 1. Appearance & Neutrals
         let accent_hue = Oklch::from_color(resolved.colors.primary).h;
         sections.push(
             disclosure_group(
-                "Polarity & Neutrals",
+                "Appearance & Neutrals",
                 &self.sec_polarity,
                 clone!([self => st, effective_seed => seed], move || {
                     st.build_polarity_controls(&seed, accent_hue, is_adaptive, active_pole)
@@ -454,7 +465,7 @@ impl ThemeViewState {
             };
             vstack([
                 hstack([
-                    label("Surface polarity")
+                    label("Background tone")
                         .tier(TextTier::Caption)
                         .build()
                         .with_style(|s| s.flex_grow(1.0)),
@@ -816,8 +827,8 @@ impl ThemeViewState {
 
         let zero_sig = self.controls.synced_bool("ff_zero", zero_on);
         let zero_row = toggle_row_with_tip(
-            "Slashed Zero (zero)",
-            Some("Distinguish 0 from O in IDs, metrics, and code (OpenType `zero`)."),
+            "Slashed Zero",
+            Some("Distinguish 0 from O in IDs, metrics, and code (OpenType \"zero\")."),
             &zero_sig,
             clone!([self => st], move |on| {
                 st.edit_doc(|doc, _res| {
@@ -833,8 +844,8 @@ impl ThemeViewState {
 
         let liga_sig = self.controls.synced_bool("ff_liga", liga_on);
         let liga_row = toggle_row_with_tip(
-            "Standard Ligatures (liga)",
-            Some("Enable or disable standard OpenType ligatures (`liga`)."),
+            "Standard Ligatures",
+            Some("Enable or disable standard OpenType ligatures (\"liga\")."),
             &liga_sig,
             clone!([self => st], move |on| {
                 st.edit_doc(|doc, _res| {
@@ -1273,9 +1284,9 @@ impl ThemeViewState {
         let is_highlighted = self.highlighted_role.get() == Some(role);
 
         let subtitle = match (&pal_ref, consumers) {
-            (Some(r), n) if n > 0 => format!("${r} ({hex}) \u{00B7} {n} slots"),
-            (Some(r), _) => format!("${r} ({hex})"),
-            (None, n) if n > 0 => format!("{hex} \u{00B7} {n} slots"),
+            (Some(r), n) if n > 0 => format!("{r} ({hex}) \u{00B7} {n} uses"),
+            (Some(r), _) => format!("{r} ({hex})"),
+            (None, n) if n > 0 => format!("{hex} \u{00B7} {n} uses"),
             (None, _) => hex,
         };
 
@@ -1321,36 +1332,41 @@ impl ThemeViewState {
         if !doc.palette.is_empty() {
             let pal_keys: Vec<String> = doc.palette.keys().cloned().collect();
             let pal_tip = match &pal_ref {
-                Some(r) => format!(
-                    "Linked to palette variable ${r} — click to cycle palette variables or unlink"
-                ),
-                None => "Link this color role to a named palette variable ($name)".to_string(),
+                Some(r) => {
+                    format!("Linked to saved color {r} — click to cycle saved colors or unlink")
+                }
+                None => "Link this color role to a named saved color".to_string(),
             };
+            let link_btn =
+                widgets::icon_button(lumina_ui::WidgetIcons::builtin().link, pal_tip.clone())
+                    .size(13.0)
+                    .color(if pal_ref.is_some() {
+                        tc.primary
+                    } else {
+                        tc.text_secondary
+                    })
+                    .on_click(clone!([self => st, pal_ref => cur_ref], move || {
+                        let next_key = match cur_ref.as_deref() {
+                            None => pal_keys.first().cloned(),
+                            Some(cur) => {
+                                let idx = pal_keys.iter().position(|k| k == cur);
+                                match idx {
+                                    Some(i) => pal_keys.get(i + 1).cloned(),
+                                    None => pal_keys.first().cloned(),
+                                }
+                            }
+                        };
+                        st.edit_doc(|d, _| match next_key.as_deref() {
+                            Some(k) => d.set_color_palette_ref(role, k),
+                            None => d.clear_color_override(role),
+                        });
+                    }))
+                    .build()
+                    .key(format!("theme-palette-ref-{role_idx}"));
             items.push(
                 Tooltip::new(pal_tip)
-                    .key(format!("theme-palette-ref-{role_idx}"))
-                    .trigger(
-                        widgets::button(if pal_ref.is_some() { "$*" } else { "$" })
-                            .key(format!("theme-palette-ref-{role_idx}"))
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(clone!([self => st, pal_ref => cur_ref], move || {
-                                let next_key = match cur_ref.as_deref() {
-                                    None => pal_keys.first().cloned(),
-                                    Some(cur) => {
-                                        let idx = pal_keys.iter().position(|k| k == cur);
-                                        match idx {
-                                            Some(i) => pal_keys.get(i + 1).cloned(),
-                                            None => pal_keys.first().cloned(),
-                                        }
-                                    }
-                                };
-                                st.edit_doc(|d, _| match next_key.as_deref() {
-                                    Some(k) => d.set_color_palette_ref(role, k),
-                                    None => d.clear_color_override(role),
-                                });
-                            }))
-                            .build(),
-                    )
+                    .key(format!("theme-palette-ref-tip-{role_idx}"))
+                    .trigger(link_btn)
                     .build()
                     .no_shrink(),
             );
@@ -1360,12 +1376,16 @@ impl ThemeViewState {
             items.push(
                 Tooltip::new(format!("Reset {} to derived value", role.label()))
                     .trigger(
-                        widgets::button("\u{21BA}")
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(clone!([self => st], move || {
-                                st.edit_doc(|d, _| d.clear_color_override(role));
-                            }))
-                            .build(),
+                        widgets::icon_button(
+                            lumina_ui::WidgetIcons::builtin().undo,
+                            format!("Reset {} to derived value", role.label()),
+                        )
+                        .size(13.0)
+                        .color(tc.text_secondary)
+                        .on_click(clone!([self => st], move || {
+                            st.edit_doc(|d, _| d.clear_color_override(role));
+                        }))
+                        .build(),
                     )
                     .build()
                     .no_shrink(),
@@ -1682,7 +1702,7 @@ impl ThemeViewState {
             let widget_material_state = self.controls.select_index("widget_material", mat_idx);
 
             let mat_picker = select_row(
-                "Optical Material ($materials)",
+                "Optical Material",
                 &mat_opt_refs,
                 &widget_material_state,
                 clone!(
@@ -1701,16 +1721,15 @@ impl ThemeViewState {
 
             if let Some(bound) = bound_name {
                 rows.push(
-                    widgets::button(format!(
-                        "Edit \u{201C}{bound}\u{201D} in Materials \u{2197}"
-                    ))
-                    .variant(ButtonVariant::Secondary)
-                    .on_click(clone!([self.on_edit_material => on_edit], move || {
-                        if let Some(ref cb) = on_edit {
-                            cb(&bound);
-                        }
-                    }))
-                    .build(),
+                    widgets::button(format!("Edit \u{201C}{bound}\u{201D} in Materials"))
+                        .icon(lumina_ui::WidgetIcons::builtin().external_link)
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(clone!([self.on_edit_material => on_edit], move || {
+                            if let Some(ref cb) = on_edit {
+                                cb(&bound);
+                            }
+                        }))
+                        .build(),
                 );
             } else if mat_names.is_empty() {
                 rows.push(
@@ -1779,12 +1798,16 @@ impl ThemeViewState {
                         row_items.push(
                             Tooltip::new(format!("Reset {} to theme default", spec.label))
                                 .trigger(
-                                    widgets::button("\u{21BA}")
-                                        .variant(ButtonVariant::Ghost)
-                                        .on_click(clone!([self => st], move || {
-                                            st.edit_doc(|d, _| d.clear_widget_field(section, field));
-                                        }))
-                                        .build(),
+                                    widgets::icon_button(
+                                        lumina_ui::WidgetIcons::builtin().undo,
+                                        format!("Reset {} to theme default", spec.label),
+                                    )
+                                    .size(13.0)
+                                    .color(tc.text_secondary)
+                                    .on_click(clone!([self => st], move || {
+                                        st.edit_doc(|d, _| d.clear_widget_field(section, field));
+                                    }))
+                                    .build(),
                                 )
                                 .build()
                                 .no_shrink(),
@@ -1824,12 +1847,16 @@ impl ThemeViewState {
                                 control.flex_fill(),
                                 Tooltip::new(format!("Reset {} to theme default", spec.label))
                                     .trigger(
-                                        widgets::button("\u{21BA}")
-                                            .variant(ButtonVariant::Ghost)
-                                            .on_click(clone!([self => st], move || {
-                                                st.edit_doc(|d, _| d.clear_widget_field(section, field));
-                                            }))
-                                            .build(),
+                                        widgets::icon_button(
+                                            lumina_ui::WidgetIcons::builtin().undo,
+                                            format!("Reset {} to theme default", spec.label),
+                                        )
+                                        .size(13.0)
+                                        .color(tc.text_secondary)
+                                        .on_click(clone!([self => st], move || {
+                                            st.edit_doc(|d, _| d.clear_widget_field(section, field));
+                                        }))
+                                        .build(),
                                     )
                                     .build()
                                     .no_shrink(),

@@ -241,7 +241,6 @@ impl TreePanelState {
     pub fn build(&self) -> View {
         let theme = ThemeContext::current_theme();
         let tc = theme.colors().clone();
-        let small = theme.text_style(TextTier::Caption);
 
         let proj = self.canvas.project.get();
         let active_comp_id = self.canvas.active_component.get();
@@ -408,7 +407,7 @@ impl TreePanelState {
                                 )
                                 .child(
                                     label(text)
-                                        .font_size((small.size - 1.0).max(9.0))
+                                        .tier(TextTier::Footnote)
                                         .color(badge_fg)
                                         .build(),
                                 )
@@ -549,6 +548,7 @@ impl TreePanelState {
                     },
                 );
 
+                let focus_ring_border = tc.focus_ring;
                 let wrap_action = |key: String, glyph: View| {
                     View::new()
                         .key(key)
@@ -563,6 +563,8 @@ impl TreePanelState {
                         )
                         .hover_style(StyleOverride::new().background(tc.hover_overlay))
                         .pressed_style(StyleOverride::new().background(tc.press_overlay))
+                        .focused_style(StyleOverride::new().border(1.0, focus_ring_border))
+                        .focusable(true)
                         .animate_style_changes()
                         .child(glyph.with_style(|s| s.pointer_events(false)))
                 };

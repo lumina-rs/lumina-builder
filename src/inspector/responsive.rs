@@ -65,7 +65,7 @@ pub(super) fn build_artboards_manager_section(
             .flex_fill(),
             lumina_ui::overlay::Tooltip::new(format!("Duplicate artboard {}", ab.name))
                 .trigger(
-                    widgets::button("Dup")
+                    widgets::button("Duplicate")
                         .variant(widgets::ButtonVariant::Ghost)
                         .build()
                         .on_click_event(clone!(
@@ -149,40 +149,49 @@ pub(super) fn build_artboards_manager_section(
         );
     }
 
-    // Quick "+ Add Artboard" buttons for side-by-side responsive comparison
+    // Quick add-artboard buttons for side-by-side responsive comparison
     let add_presets: &[(&str, f32, f32, bool)] = &[
-        ("+ Mobile", 390.0, 844.0, true),
-        ("+ Tablet", 820.0, 1180.0, false),
-        ("+ Wide", 1280.0, 800.0, false),
+        ("Mobile", 390.0, 844.0, true),
+        ("Tablet", 820.0, 1180.0, false),
+        ("Wide", 1280.0, 800.0, false),
     ];
     let add_buttons: Vec<View> = add_presets
         .iter()
-        .map(|&(btn_lbl, pw, ph, bezel)| {
-            let ab_name = btn_lbl.trim_start_matches("+ ").to_string();
-            widgets::button(btn_lbl)
-                .key(format!(
-                    "inspector-add-artboard-{}",
-                    ab_name.to_ascii_lowercase()
-                ))
-                .variant(widgets::ButtonVariant::Secondary)
-                .build()
-                .on_click_event(clone!(
-                    [doc, inspector.active_artboard => active_sig, inspector.on_fit_canvas => on_fit],
-                    move |_| {
-                        doc.update_project(clone!([ab_name => name], move |proj| {
-                            proj.materialize_artboards(screen_idx);
-                            let mut ab = Artboard::new(name, pw, ph);
-                            ab.show_bezel = bezel;
-                            proj.artboards.push(ab);
-                        }));
-                        let new_len = doc.project.get_untracked().artboards.len();
-                        active_sig.set(new_len.saturating_sub(1));
-                        if let Some(fit) = &on_fit {
-                            fit();
+        .map(|&(ab_title, pw, ph, bezel)| {
+            let ab_name = ab_title.to_string();
+            lumina_ui::overlay::Tooltip::new(format!(
+                "Add a {ab_title} artboard ({}×{})",
+                pw as i32, ph as i32
+            ))
+            .trigger(
+                widgets::button(ab_title)
+                    .key(format!(
+                        "inspector-add-artboard-{}",
+                        ab_name.to_ascii_lowercase()
+                    ))
+                    .icon(lumina_ui::WidgetIcons::builtin().plus)
+                    .variant(widgets::ButtonVariant::Secondary)
+                    .build()
+                    .on_click_event(clone!(
+                        [doc, inspector.active_artboard => active_sig, inspector.on_fit_canvas => on_fit],
+                        move |_| {
+                            doc.update_project(clone!([ab_name => name], move |proj| {
+                                proj.materialize_artboards(screen_idx);
+                                let mut ab = Artboard::new(name, pw, ph);
+                                ab.show_bezel = bezel;
+                                proj.artboards.push(ab);
+                            }));
+                            let new_len = doc.project.get_untracked().artboards.len();
+                            active_sig.set(new_len.saturating_sub(1));
+                            if let Some(fit) = &on_fit {
+                                fit();
+                            }
+                            EventResult::Consume
                         }
-                        EventResult::Consume
-                    }
-                ))
+                    )),
+            )
+            .build()
+            .no_shrink()
         })
         .collect();
     items.push(hstack(add_buttons).gap(Space::Xs).build().fill_width());
@@ -399,13 +408,11 @@ pub(super) fn build_responsive_scope_controls(
 
     let scope_labels: Vec<String> = scope_options
         .iter()
-        .map(|&(opt, lbl)| {
-            if opt.is_some_and(|c| node.has_override_for(c)) {
-                format!("{lbl} \u{2022}")
-            } else {
-                lbl.to_string()
-            }
-        })
+        .map(|&(_, lbl)| lbl.to_string())
+        .collect();
+    let overridden_classes: Vec<&'static str> = scope_options
+        .iter()
+        .filter_map(|&(opt, lbl)| opt.filter(|c| node.has_override_for(*c)).map(|_| lbl))
         .collect();
     let active_scope_idx = scope_options
         .iter()
@@ -485,6 +492,28 @@ pub(super) fn build_responsive_scope_controls(
             .with_style(|s| s.width_percent(100.0).padding_left(Space::Xs)),
         segmented_bar,
     ];
+    if !overridden_classes.is_empty() {
+        let dot = lumina::View::new().style(
+            lumina::Style::new()
+                .size(6.0, 6.0)
+                .corner_radius(Radius::Full)
+                .background(scope_accent)
+                .flex_shrink(0.0),
+        );
+        out.push(
+            hstack(vec![
+                dot,
+                label(format!("Overrides: {}", overridden_classes.join(", ")))
+                    .caption()
+                    .color(scope_accent)
+                    .build(),
+            ])
+            .gap(Space::Xs)
+            .align(lumina::AlignItems::Center)
+            .build()
+            .with_style(|s| s.padding_left(Space::Xs)),
+        );
+    }
 
     let Some(class) = active_scope else {
         return out;

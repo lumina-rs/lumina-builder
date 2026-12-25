@@ -1015,8 +1015,8 @@ impl ThemeDocument {
             DiffTarget::PairedPole => {
                 if let Some(comp) = paired_companion {
                     let lbl = match active_pole {
-                        ThemePole::Light => "Paired Dark Pole".to_string(),
-                        ThemePole::Dark => "Paired Light Pole".to_string(),
+                        ThemePole::Light => "Paired Dark Mode".to_string(),
+                        ThemePole::Dark => "Paired Light Mode".to_string(),
                     };
                     return (lbl, comp.clone());
                 }
@@ -1038,9 +1038,9 @@ impl ThemeDocument {
                     ThemePolarity::Dark
                 };
                 let label = if seed.polarity.is_dark() {
-                    "Dark Polarity".to_string()
+                    "Dark Appearance".to_string()
                 } else {
-                    "Light Polarity".to_string()
+                    "Light Appearance".to_string()
                 };
                 let cfg = ThemeConfig::from_seed(Some(&self.base), seed).unwrap_or_default();
                 (label, cfg)
@@ -1076,8 +1076,8 @@ impl DiffTarget {
     /// Dropdown labels in display order.
     pub const LABELS: &'static [&'static str] = &[
         "Base Theme",
-        "Paired Pole",
-        "Inverted Polarity",
+        "Light / Dark Pair",
+        "Opposite Appearance",
         "Frosted (Light)",
         "Obsidian (Dark)",
         "High Contrast",
@@ -2586,7 +2586,7 @@ mod tests {
             None,
             ThemePole::Light,
         );
-        assert_eq!(lbl, "Light Polarity");
+        assert_eq!(lbl, "Light Appearance");
         assert!(inverted.colors.background.luminance() > 0.5);
     }
 

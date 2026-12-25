@@ -10,16 +10,16 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, Color, CursorStyle, EventResult, FontWeight, JustifyContent, Overflow, Position,
-    Role, Style, StyleOverride, View, clone,
+    AlignItems, Color, CursorStyle, EventResult, FontWeight, JustifyContent, Key, KeyEvent,
+    Overflow, Position, Role, Style, StyleOverride, View, clone,
 };
 use lumina_devtools::WidgetSnapshot;
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant, ControlSize, ScrollAxis, TreeNode, button, panel, scroll_view, split_view,
-    text_input, tree_view, with_control_size,
+    self, ButtonVariant, ControlSize, ScrollAxis, TreeNode, button, icon_button, panel,
+    scroll_view, split_view, text_input, tree_view, with_control_size,
 };
 use lumina_ui::{Radius, component};
 
@@ -97,7 +97,7 @@ impl LiveConnectState {
         }
 
         bar_items.push(
-            button("Open .lumina-trace…")
+            button("Open Trace\u{2026}")
                 .variant(ButtonVariant::Ghost)
                 .on_click(clone!([self => s], move || s.open_trace_file_dialog()))
                 .build(),
@@ -236,19 +236,38 @@ fn build_live_tree_pane(state: &LiveConnectState) -> View {
                 .flex_shrink(0.0)
         });
 
-    let search_bar = View::new()
-        .style(
-            Style::new()
-                .width_percent(100.0)
-                .padding_edges(Space::Px(0.0), Space::Md, Space::Sm, Space::Md)
-                .flex_shrink(0.0),
-        )
-        .child(
-            text_input(&state.search_query)
-                .placeholder("Filter widgets\u{2026}")
-                .build()
-                .fill_width(),
+    let mut search_row_items = vec![
+        text_input(&state.search_query)
+            .placeholder("Filter widgets\u{2026}")
+            .build()
+            .flex_fill(),
+    ];
+    if !query.is_empty() {
+        search_row_items.push(
+            icon_button(WidgetIcons::builtin().close, "Clear widget filter (Esc)")
+                .size(12.0)
+                .color(tc.text_secondary)
+                .on_click(clone!([state.search_query => q], move || q.set("")))
+                .build(),
         );
+    }
+    let search_bar = hstack(search_row_items)
+        .gap(Space::Xs)
+        .build()
+        .with_style(|s| {
+            s.width_percent(100.0)
+                .padding_edges(Space::Px(0.0), Space::Md, Space::Sm, Space::Md)
+                .flex_shrink(0.0)
+        })
+        .on_key_down(clone!([state.search_query => q], move |e: &KeyEvent| {
+            if matches!(e, KeyEvent::Down { key: Key::Escape, modifiers } if modifiers.is_empty())
+                && !q.get_untracked().trim().is_empty()
+            {
+                q.set("");
+                return EventResult::Consume;
+            }
+            EventResult::Propagate
+        }));
 
     let sep = divider().build().no_shrink();
 
