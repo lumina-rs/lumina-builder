@@ -28,7 +28,9 @@ use crate::materials_view::WorkspaceMode;
 use crate::preferences::Settings;
 
 /// Logical width of the anchored View Guide popover body.
-const POPOVER_WIDTH: f32 = 416.0;
+/// Sized so the footer accommodates Windows/Linux `Ctrl+...` shortcut labels
+/// alongside the SVG-icon `Manual`, `Previous`, and `Next: Materials` buttons.
+const POPOVER_WIDTH: f32 = 464.0;
 
 /// Minimum height of the active tab pane so switching between `Quick Start`,
 /// `On Screen`, and `Tips` keeps the footer vertically steady.
@@ -1061,8 +1063,10 @@ mod tests {
                 );
                 assert!(
                     next_b.x + next_b.width <= root.x + root.width + 0.5,
-                    "footer overflows popover width in {}",
-                    mode.label()
+                    "footer overflows popover width in {} (next_right={:.1} > root_right={:.1})",
+                    mode.label(),
+                    next_b.x + next_b.width,
+                    root.x + root.width
                 );
             }
         }
