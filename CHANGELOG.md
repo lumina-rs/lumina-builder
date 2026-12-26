@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-25
+
 ### Fixed
 - **Design Lint shadow-clip gutter parity (`design_lint`):** aligned `ShadowClipped` scroll-viewport clearance with `lumina-ui`'s `ScrollbarGutter::Auto` default, subtracting the `inline-end` scrollbar lane only for persistent-scrollbar themes (`auto_hide: false`) instead of auto-hiding overlay themes.
 - **UI polish, plain-language copy hygiene, SVG icon parity, modal/Escape safety, and destructive-action confirmation (`inspector`, `lint_panel`, `asset_sidebar`, `token_inspector`, `tree_panel`, `palette`, `materials_view`, `preview`, `live_connect`, `workspace`, `modals`, `theme_view`, `flow_view`, `ship`, `icon_browser`, `focus_overlay`, `canvas/overlays`, `canvas/actions`, `copy_hygiene`):**
