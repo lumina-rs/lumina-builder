@@ -9,12 +9,13 @@
 use std::path::{Path, PathBuf};
 
 use cargo_ship::config::{
-    LinuxConfig, MacosConfig, PackageConfig, Platform, ShipConfig, WebConfig, WindowsConfig,
+    AssetConfig, LinuxConfig, MacosConfig, PackageConfig, Platform, ShipConfig, WebConfig,
+    WindowsConfig,
 };
 
 use crate::assets::{ImageAssetStatus, parse_png_dimensions};
 use crate::description::Project;
-use crate::export::crate_slug;
+use crate::export::{THIRD_PARTY_NOTICES_REL_PATH, crate_slug};
 
 /// Freedesktop main categories offered in the Linux desktop entry picker.
 pub const LINUX_CATEGORIES: &[&str] = &[
@@ -424,6 +425,9 @@ pub fn build_ship_config(
     package.universal_binary = project.ship.universal_binary;
     package.formats = formats;
 
+    let mut assets = AssetConfig::default();
+    assets.files.push(THIRD_PARTY_NOTICES_REL_PATH.to_owned());
+
     let mut config = ShipConfig::new(package);
     config.icons.source = project
         .ship
@@ -434,7 +438,44 @@ pub fn build_ship_config(
     config.windows = windows;
     config.linux = linux;
     config.web = web;
+    config.assets = Some(assets);
     config
+}
+
+/// Resolves relative `[assets].files` entries against `export_dir` before
+/// invoking `ShipPipeline`.
+///
+/// `cargo-packager` evaluates `Resource::Single` patterns relative to the
+/// process working directory rather than `project_dir`; resolving present
+/// files to absolute paths ensures `cargo-ship 0.2.1` bundles the exported
+/// crate's `THIRD_PARTY_NOTICES.md` regardless of the builder's CWD while
+/// deduplicating cleanly with `cargo-ship 0.2.2+`.
+pub(crate) fn prepare_ship_config_for_export_dir(config: &mut ShipConfig, export_dir: &Path) {
+    let Some(assets) = config.assets.as_mut() else {
+        return;
+    };
+
+    let mut resolved_files = Vec::with_capacity(assets.files.len());
+    for entry in &assets.files {
+        let path = Path::new(entry);
+        if path.is_absolute() {
+            resolved_files.push(entry.clone());
+            continue;
+        }
+        let candidate = export_dir.join(path);
+        if candidate.is_file() {
+            let abs = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+            resolved_files.push(abs.to_string_lossy().into_owned());
+        } else if entry != THIRD_PARTY_NOTICES_REL_PATH {
+            resolved_files.push(entry.clone());
+        }
+    }
+
+    if resolved_files.is_empty() {
+        config.assets = None;
+    } else {
+        assets.files = resolved_files;
+    }
 }
 
 fn non_empty(raw: Option<&str>) -> Option<String> {
@@ -781,5 +822,53 @@ path = "src/main.rs"
             Some("11111111-2222-3333-4444-555555555555")
         );
         assert!(mac.background_app);
+    }
+
+    #[test]
+    fn build_ship_config_wires_third_party_notices_into_assets_and_resolves_for_export_dir() {
+        let project = Project::new("NoticeDemo");
+        for platform in [
+            Platform::Macos,
+            Platform::Linux,
+            Platform::Windows,
+            Platform::Web,
+        ] {
+            let cfg = build_ship_config(&project, None, platform, None);
+            let assets = cfg.assets.as_ref().expect("assets should be configured");
+            assert_eq!(
+                assets.files,
+                vec![THIRD_PARTY_NOTICES_REL_PATH.to_owned()],
+                "expected THIRD_PARTY_NOTICES.md in ShipConfig::assets for {platform:?}"
+            );
+        }
+
+        // When THIRD_PARTY_NOTICES.md exists in export_dir, prepare resolves it to an absolute path.
+        let root = std::env::temp_dir().join(format!(
+            "lumina-builder-ship-config-notices-{}",
+            std::process::id()
+        ));
+        let populated_dir = root.join("populated");
+        let empty_dir = root.join("empty");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&populated_dir).unwrap();
+        std::fs::create_dir_all(&empty_dir).unwrap();
+
+        let notice_path = populated_dir.join(THIRD_PARTY_NOTICES_REL_PATH);
+        std::fs::write(&notice_path, "# Third-Party Notices\n").unwrap();
+
+        let mut cfg = build_ship_config(&project, None, Platform::Macos, None);
+        prepare_ship_config_for_export_dir(&mut cfg, &populated_dir);
+        let expected = std::fs::canonicalize(&notice_path).unwrap_or(notice_path);
+        assert_eq!(
+            cfg.assets.as_ref().map(|a| a.files.clone()),
+            Some(vec![expected.to_string_lossy().into_owned()])
+        );
+
+        // When export_dir lacks THIRD_PARTY_NOTICES.md, prepare drops the missing entry cleanly.
+        let mut missing_cfg = build_ship_config(&project, None, Platform::Linux, None);
+        prepare_ship_config_for_export_dir(&mut missing_cfg, &empty_dir);
+        assert!(missing_cfg.assets.is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

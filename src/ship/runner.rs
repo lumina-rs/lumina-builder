@@ -8,7 +8,8 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -18,6 +19,9 @@ use cargo_ship::config::{Platform, ShipConfig};
 use cargo_ship::error::ShipError;
 use cargo_ship::pipeline::{CancelToken, PackageOutput, PipelineEvent, ShipPipeline, Stage};
 use lumina::{Signal, clone};
+
+use crate::export::THIRD_PARTY_NOTICES_REL_PATH;
+use crate::ship::config::prepare_ship_config_for_export_dir;
 
 /// Bounded capacity of the build log ring buffer (in lines).
 ///
@@ -196,11 +200,14 @@ impl BuildRunner {
         });
         self.log_revision.update(|r| *r += 1);
 
+        let mut config = config;
+        prepare_ship_config_for_export_dir(&mut config, &project_dir);
+
         thread::spawn(clone!(
             [events => events_cb, result => result_slot],
             move || {
-                let outcome = ShipPipeline::new(config)
-                    .project_dir(project_dir)
+                let mut outcome = ShipPipeline::new(config)
+                    .project_dir(&project_dir)
                     .cancel_token(cancel)
                     .on_progress(move |ev| {
                         if let Ok(mut q) = events_cb.lock() {
@@ -208,6 +215,9 @@ impl BuildRunner {
                         }
                     })
                     .run(platform);
+                if let Ok(outputs) = outcome.as_mut() {
+                    ensure_output_third_party_notices(platform, &project_dir, outputs);
+                }
                 if let Ok(mut slot) = result_slot.lock() {
                     *slot = Some(outcome);
                 }
@@ -505,6 +515,62 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Ensure `THIRD_PARTY_NOTICES.md` from `export_dir` is present in Web `dist/`
+/// and Windows portable `.exe` outputs even when running against `cargo-ship 0.2.1`
+/// (which predates built-in legal-notice auto-bundling).
+fn ensure_output_third_party_notices(
+    platform: Platform,
+    export_dir: &Path,
+    outputs: &mut [PackageOutput],
+) {
+    for output in outputs {
+        if let Some(added_bytes) =
+            ensure_artifact_third_party_notices(platform, export_dir, &output.path, &output.format)
+        {
+            output.size_bytes = output.size_bytes.saturating_add(added_bytes);
+        }
+    }
+}
+
+/// Copies `export_dir/THIRD_PARTY_NOTICES.md` into a Web `dist/` directory (if
+/// absent, preserving any file already placed by Trunk or `cargo-ship 0.2.2+`)
+/// or beside a Windows portable `.exe`. Returns the byte length added to a
+/// directory bundle so callers can keep `PackageOutput::size_bytes` accurate.
+fn ensure_artifact_third_party_notices(
+    platform: Platform,
+    export_dir: &Path,
+    artifact_path: &Path,
+    format: &str,
+) -> Option<u64> {
+    let src = export_dir.join(THIRD_PARTY_NOTICES_REL_PATH);
+    if !src.is_file() {
+        return None;
+    }
+
+    match platform {
+        Platform::Web if artifact_path.is_dir() => {
+            let dst = artifact_path.join(THIRD_PARTY_NOTICES_REL_PATH);
+            if dst.exists() || src == dst {
+                return None;
+            }
+            fs::copy(&src, &dst).ok()
+        }
+        Platform::Windows if format.eq_ignore_ascii_case("exe") => {
+            let out_dir = artifact_path.parent()?;
+            let dst = out_dir.join(THIRD_PARTY_NOTICES_REL_PATH);
+            if src == dst {
+                return None;
+            }
+            let needs_copy = !dst.exists() || fs::read(&dst).ok() != fs::read(&src).ok();
+            if needs_copy {
+                let _ = fs::copy(&src, &dst);
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
 /// Format an elapsed duration concisely (`12s`, `2m 04s`).
 pub fn format_elapsed(elapsed: Duration) -> String {
     let secs = elapsed.as_secs();
@@ -601,5 +667,59 @@ mod tests {
         assert_eq!(format_bytes(3 * 1024 * 1024), "3.0 MB");
         assert_eq!(format_elapsed(Duration::from_secs(9)), "9s");
         assert_eq!(format_elapsed(Duration::from_secs(125)), "2m 05s");
+    }
+
+    #[test]
+    fn ensure_artifact_third_party_notices_copies_for_web_and_windows_portable() {
+        let root = std::env::temp_dir().join(format!(
+            "lumina-builder-ship-runner-notices-{}",
+            std::process::id()
+        ));
+        let export_dir = root.join("export");
+        let dist_dir = root.join("dist");
+        let win_out = root.join("win_out");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&export_dir).unwrap();
+        fs::create_dir_all(&dist_dir).unwrap();
+        fs::create_dir_all(&win_out).unwrap();
+
+        let notice_text = "# Third-Party Notices\nInter Font (OFL-1.1)\n";
+        fs::write(export_dir.join(THIRD_PARTY_NOTICES_REL_PATH), notice_text).unwrap();
+
+        // Web dist: copies when absent and reports added bytes.
+        let added =
+            ensure_artifact_third_party_notices(Platform::Web, &export_dir, &dist_dir, "web");
+        assert_eq!(added, Some(notice_text.len() as u64));
+        assert_eq!(
+            fs::read_to_string(dist_dir.join(THIRD_PARTY_NOTICES_REL_PATH)).unwrap(),
+            notice_text
+        );
+
+        // Web dist: preserves an existing file without overwriting (e.g. Trunk or cargo-ship 0.2.2+).
+        fs::write(
+            dist_dir.join(THIRD_PARTY_NOTICES_REL_PATH),
+            "custom trunk copy",
+        )
+        .unwrap();
+        let second =
+            ensure_artifact_third_party_notices(Platform::Web, &export_dir, &dist_dir, "web");
+        assert_eq!(second, None);
+        assert_eq!(
+            fs::read_to_string(dist_dir.join(THIRD_PARTY_NOTICES_REL_PATH)).unwrap(),
+            "custom trunk copy"
+        );
+
+        // Windows portable .exe: copies alongside the executable and refreshes stale copies.
+        let exe_path = win_out.join("Demo.exe");
+        fs::write(&exe_path, b"exe").unwrap();
+        let win_added =
+            ensure_artifact_third_party_notices(Platform::Windows, &export_dir, &exe_path, "exe");
+        assert_eq!(win_added, None);
+        assert_eq!(
+            fs::read_to_string(win_out.join(THIRD_PARTY_NOTICES_REL_PATH)).unwrap(),
+            notice_text
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

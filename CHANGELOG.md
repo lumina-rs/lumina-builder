@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Third-party notices on export (`export`, `export_dialog`):** added `THIRD_PARTY_NOTICES.md` for bundled Google Material Icons and Feather/Lucide-derived SVGs, and updated standalone Rust export (`GeneratedProject::third_party_notices` / `write_to_dir` / Export Dialog preview) to emit a root `THIRD_PARTY_NOTICES.md` on every export covering the embedded **Inter** font family (SIL Open Font License 1.1) plus Feather/Lucide and/or Google Material Icons notices whenever bundled `lucide:*` or `material:*` icons are exported.
+- **Third-party notices on export & Distribute (`export`, `export_dialog`, `ship`):** added `THIRD_PARTY_NOTICES.md` for bundled Google Material Icons and Feather/Lucide-derived SVGs, updated standalone Rust export (`GeneratedProject::third_party_notices` / `write_to_dir` / Export Dialog preview) to emit a root `THIRD_PARTY_NOTICES.md` on every export covering the embedded **Inter** font family (SIL Open Font License 1.1) plus Feather/Lucide and/or Google Material Icons notices whenever bundled `lucide:*` or `material:*` icons are exported, and wired `THIRD_PARTY_NOTICES.md` into `ShipConfig::assets` and Distribute Web / Windows portable outputs so packaged apps include the notice file automatically.
 
 ### Changed
 - **Self-managed `scroll_view` export codegen (`export`):** simplified exported `Widget::ScrollView` nodes to emit self-managed `scroll_view(content)` without cluttering `UiState` with unused `Signal<ScrollState>` fields (emitting `.key_prefix(...)` only when conditional sibling scroll views share a scope).
