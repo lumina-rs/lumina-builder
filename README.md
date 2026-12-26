@@ -119,6 +119,10 @@ Licensed under either of
 
 at your option.
 
+### Third-party notices
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for attribution notices covering the bundled Google Material Icons (`src/icons/material/`), Feather/Lucide-derived chrome icons (`src/icons/`), and transitive bundled assets. Exported projects that reference bundled `lucide:*` or `material:*` icons automatically include `assets/icons/THIRD_PARTY_NOTICES.txt`.
+
 ### Contribution
 
 Unless you explicitly state otherwise, any contribution intentionally submitted

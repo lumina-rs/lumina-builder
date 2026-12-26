@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Bundled icon third-party notices on export (`export`):** added `THIRD_PARTY_NOTICES.md` for bundled Google Material Icons and Feather/Lucide-derived SVGs, and updated standalone Rust export (`GeneratedProject::icon_notices` / `write_to_dir`) to automatically emit `assets/icons/THIRD_PARTY_NOTICES.txt` whenever bundled `lucide:*` or `material:*` icons are exported.
+
 ## [0.3.2] - 2026-12-25
 
 ### Fixed

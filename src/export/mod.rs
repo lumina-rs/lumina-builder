@@ -33,12 +33,15 @@ mod codegen;
 mod expr;
 mod idents;
 mod manifest;
+mod notices;
 mod tree;
 
 #[allow(unused_imports)] // Public re-exports for callers; not yet used on wasm32.
 pub use idents::crate_slug;
 #[allow(unused_imports)] // Public re-exports for callers; not yet used on wasm32.
 pub use manifest::{ExportChange, ExportEvent, ExportManifest, diff};
+#[allow(unused_imports)] // Public re-export for callers inspecting exported icon notices.
+pub use notices::ICON_NOTICES_REL_PATH;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
@@ -1298,6 +1301,7 @@ pub fn write_to_dir(
         generated_files.len()
             + user_owned_files.len()
             + generated.assets.len()
+            + usize::from(generated.icon_notices.is_some())
             + generated.locale_files.len(),
     );
 
@@ -1324,6 +1328,23 @@ pub fn write_to_dir(
         std::fs::write(&path, bytes)?;
         files.push(ExportFileOutcome {
             path: rel.clone(),
+            action: if existed {
+                FileWriteAction::Overwritten
+            } else {
+                FileWriteAction::Created
+            },
+        });
+    }
+
+    if let Some(icon_notices) = &generated.icon_notices {
+        let path = dir.join(ICON_NOTICES_REL_PATH);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let existed = path.exists();
+        std::fs::write(&path, icon_notices)?;
+        files.push(ExportFileOutcome {
+            path: ICON_NOTICES_REL_PATH.to_string(),
             action: if existed {
                 FileWriteAction::Overwritten
             } else {
@@ -1425,6 +1446,9 @@ pub struct GeneratedProject {
     /// Deduplicated embedded asset files (`("assets/...", bytes)`), written to
     /// `<export_dir>/assets/` alongside the generated crate (§2.3).
     pub assets: Vec<(String, Vec<u8>)>,
+    /// Optional `assets/icons/THIRD_PARTY_NOTICES.txt` emitted when bundled
+    /// `lucide:*` or `material:*` icons are exported; overwritten on every export.
+    pub icon_notices: Option<String>,
     /// Minimal sorted `lumina-ui` feature set required by this exported crate.
     pub required_ui_features: Vec<&'static str>,
     /// The manifest snapshot for this export.
@@ -1610,6 +1634,8 @@ pub fn generate_with_custom_widgets(
         &files.node_state_fields,
     );
 
+    let icon_notices = notices::render_bundled_icon_notices(&files.assets);
+
     Ok(GeneratedProject {
         crate_name: files.crate_name,
         cargo_toml: files.cargo_toml,
@@ -1627,6 +1653,7 @@ pub fn generate_with_custom_widgets(
         hc_dark_theme_file: files.hc_dark_theme_file,
         locale_files: files.locale_files,
         assets: files.assets,
+        icon_notices,
         required_ui_features: files.required_ui_features,
         manifest,
     })
@@ -4559,6 +4586,16 @@ mod tests {
         assert!(export_dir.join("assets/icons/lucide_save.svg").is_file());
         assert!(export_dir.join("assets/icons/material_home.svg").is_file());
         assert!(export_dir.join("assets/icons/lucide_copy.svg").is_file());
+        let icon_notices_path = export_dir.join(ICON_NOTICES_REL_PATH);
+        assert!(icon_notices_path.is_file());
+        let icon_notices = std::fs::read_to_string(&icon_notices_path).unwrap();
+        assert!(icon_notices.contains("Feather Icons (MIT License)"));
+        assert!(icon_notices.contains("Lucide Icons (ISC License)"));
+        assert!(icon_notices.contains("Google Material Icons"));
+        assert_eq!(
+            report.action_for(ICON_NOTICES_REL_PATH),
+            Some(FileWriteAction::Created)
+        );
         assert_eq!(
             report.action_for("assets/hero.png"),
             Some(FileWriteAction::Created)
