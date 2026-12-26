@@ -2321,6 +2321,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn export_dialog_clamps_within_720px_viewport() {
         let state = ExportDialogState::new();

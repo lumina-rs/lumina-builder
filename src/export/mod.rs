@@ -6726,31 +6726,34 @@ fn granular_rebuild_isolation_and_scaling() {
         }
 
         // Write to disk and verify `locales/*.ftl` created on first export and preserved on re-export.
-        let stage =
-            std::env::temp_dir().join(format!("lumina-builder-i18n-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&stage);
-        std::fs::create_dir_all(&stage).expect("create temp dir");
-        let report1 = write_to_dir(&stage, &fl_gen).expect("first write");
-        assert_eq!(
-            report1.action_for("locales/en-US.ftl"),
-            Some(FileWriteAction::Created)
-        );
-        assert_eq!(
-            report1.action_for("locales/ar-SA.ftl"),
-            Some(FileWriteAction::Created)
-        );
-        std::fs::write(
-            stage.join("locales/en-US.ftl"),
-            "welcome = Custom Translator Edit!\n",
-        )
-        .expect("custom edit");
-        let report2 = write_to_dir(&stage, &fl_gen).expect("second write");
-        assert_eq!(
-            report2.action_for("locales/en-US.ftl"),
-            Some(FileWriteAction::Preserved)
-        );
-        let kept = std::fs::read_to_string(stage.join("locales/en-US.ftl")).unwrap();
-        assert_eq!(kept, "welcome = Custom Translator Edit!\n");
-        let _ = std::fs::remove_dir_all(&stage);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let stage = std::env::temp_dir()
+                .join(format!("lumina-builder-i18n-test-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&stage);
+            std::fs::create_dir_all(&stage).expect("create temp dir");
+            let report1 = write_to_dir(&stage, &fl_gen).expect("first write");
+            assert_eq!(
+                report1.action_for("locales/en-US.ftl"),
+                Some(FileWriteAction::Created)
+            );
+            assert_eq!(
+                report1.action_for("locales/ar-SA.ftl"),
+                Some(FileWriteAction::Created)
+            );
+            std::fs::write(
+                stage.join("locales/en-US.ftl"),
+                "welcome = Custom Translator Edit!\n",
+            )
+            .expect("custom edit");
+            let report2 = write_to_dir(&stage, &fl_gen).expect("second write");
+            assert_eq!(
+                report2.action_for("locales/en-US.ftl"),
+                Some(FileWriteAction::Preserved)
+            );
+            let kept = std::fs::read_to_string(stage.join("locales/en-US.ftl")).unwrap();
+            assert_eq!(kept, "welcome = Custom Translator Edit!\n");
+            let _ = std::fs::remove_dir_all(&stage);
+        }
     }
 }
