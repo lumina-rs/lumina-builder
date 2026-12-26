@@ -14,7 +14,7 @@ The 40 filled Material-style SVG icons in `src/icons/material/` are sourced from
 >
 > Licensed under the Apache License, Version 2.0 (the "License"); you may not use these files except in compliance with the License. You may obtain a copy of the License at <http://www.apache.org/licenses/LICENSE-2.0>.
 
-When Lumina Builder exports a project that uses `material:*` icons, it copies the referenced SVGs into the exported project's `assets/icons/` directory alongside `assets/icons/THIRD_PARTY_NOTICES.txt`.
+When Lumina Builder exports a project that uses `material:*` icons, it copies the referenced SVGs into the exported project's `assets/icons/` directory and includes the Google Material Icons Apache-2.0 notice in the exported crate's root `THIRD_PARTY_NOTICES.md`.
 
 ---
 
@@ -22,7 +22,7 @@ When Lumina Builder exports a project that uses `material:*` icons, it copies th
 
 Several 24×24 stroked SVG icons in `src/icons/` (as well as the `lucide:*` icon browser set re-exported from `lumina-ui`) are derived from **Feather Icons** (MIT License) and **Lucide Icons** (ISC License).
 
-When Lumina Builder exports a project that uses `lucide:*` icons, it copies the referenced SVGs into `assets/icons/` alongside `assets/icons/THIRD_PARTY_NOTICES.txt`.
+When Lumina Builder exports a project that uses `lucide:*` icons, it copies the referenced SVGs into the exported project's `assets/icons/` directory and includes the Feather MIT and Lucide ISC notices in the exported crate's root `THIRD_PARTY_NOTICES.md`.
 
 ### Feather Icons (MIT License)
 
@@ -74,7 +74,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ## 3. Transitive Bundled Font — Inter (SIL Open Font License 1.1)
 
-Compiled `lumina-builder` binaries (desktop and WebAssembly) embed the **Inter** font family (`Copyright (c) 2016 The Inter Project Authors`, SIL Open Font License 1.1) via `lumina-engine`'s `default-fonts` feature. See `lumina`'s `THIRD_PARTY_NOTICES.md` and `fonts/Inter-LICENSE.txt` for the full SIL OFL 1.1 text.
+Compiled `lumina-builder` binaries (desktop and WebAssembly) embed the **Inter** font family (`Copyright (c) 2016 The Inter Project Authors`, SIL Open Font License 1.1) via `lumina-engine`'s `default-fonts` feature. See `lumina`'s `THIRD_PARTY_NOTICES.md` and `fonts/Inter-LICENSE.txt` for the full SIL OFL 1.1 text. Every standalone crate exported by Lumina Builder also receives a root `THIRD_PARTY_NOTICES.md` containing Inter's copyright notice and full SIL OFL 1.1 text alongside any referenced bundled icon notices.
 
 ---
 

@@ -121,7 +121,7 @@ at your option.
 
 ### Third-party notices
 
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for attribution notices covering the bundled Google Material Icons (`src/icons/material/`), Feather/Lucide-derived chrome icons (`src/icons/`), and transitive bundled assets. Exported projects that reference bundled `lucide:*` or `material:*` icons automatically include `assets/icons/THIRD_PARTY_NOTICES.txt`.
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for attribution notices covering the bundled Google Material Icons (`src/icons/material/`), Feather/Lucide-derived chrome icons (`src/icons/`), and transitive bundled assets. Every exported crate automatically includes a root `THIRD_PARTY_NOTICES.md` covering the embedded Inter font family (SIL Open Font License 1.1) plus Feather/Lucide and/or Google Material Icons attribution whenever bundled `lucide:*` or `material:*` icons are exported.
 
 ### Contribution
 

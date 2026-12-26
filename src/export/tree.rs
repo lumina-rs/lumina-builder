@@ -717,6 +717,7 @@ impl<'a> Lowerer<'a> {
             in_repeater: false,
             repeater_stack: Vec::new(),
             component_keys: Deduper::new(),
+            disambiguate_scroll_keys: has_conditional_sibling_scroll_views(&def.root),
             component: Some(ComponentScope {
                 def,
                 prop_params,
@@ -817,6 +818,7 @@ impl<'a> Lowerer<'a> {
             in_repeater: false,
             repeater_stack: Vec::new(),
             component_keys: Deduper::new(),
+            disambiguate_scroll_keys: has_conditional_sibling_scroll_views(&screen.root),
             component: None,
         };
         let view = if screen.root.is_hidden_everywhere() {
@@ -1455,19 +1457,9 @@ impl<'a> Lowerer<'a> {
             Widget::HStack { gap } => self.stack_arg("hstack", *gap, Expr::atom(children_var)),
             Widget::ZStack => Expr::call("zstack", vec![Expr::atom(children_var)]).method0("build"),
             Widget::ScrollView => {
-                let field = self.claim(
-                    node,
-                    ctx,
-                    "Signal<ScrollState>",
-                    "Signal::new(ScrollState::new())",
-                );
-                let sv = Expr::call(
-                    "scroll_view",
-                    vec![Expr::call("vstack", vec![Expr::atom(children_var)]).method0("build")],
-                )
-                .method("scroll", vec![Expr::atom(format!("&{field}"))]);
-                self.apply_scroll_content_padding(sv, &node.style)
-                    .method0("build")
+                let key_prefix = scroll_view_key_prefix(node, ctx);
+                let content = Expr::call("vstack", vec![Expr::atom(children_var)]).method0("build");
+                self.build_scroll_view_expr(content, &node.style, key_prefix.as_deref())
             }
             Widget::Panel { glass } => {
                 let mut e = Expr::call0("panel");
@@ -1681,19 +1673,11 @@ impl<'a> Lowerer<'a> {
                     value: Expr::Vector(children),
                 });
             }
-            let field = self.claim(
-                node,
-                ctx,
-                "Signal<ScrollState>",
-                "Signal::new(ScrollState::new())",
-            );
+            let key_prefix = scroll_view_key_prefix(node, ctx);
             let build_arm = |class: ResponsiveSizeClass| -> Expr {
                 let eff_style = node.effective_style(class);
                 let content = Expr::call("vstack", vec![Expr::atom(children_var)]).method0("build");
-                let sv = Expr::call("scroll_view", vec![content])
-                    .method("scroll", vec![Expr::atom(format!("&{field}"))]);
-                self.apply_scroll_content_padding(sv, &eff_style)
-                    .method0("build")
+                self.build_scroll_view_expr(content, &eff_style, key_prefix.as_deref())
             };
             return Ok(responsive_match_expr(build_arm));
         }
@@ -2054,17 +2038,9 @@ impl<'a> Lowerer<'a> {
 
             // ── Containers ──────────────────────────────────────────────
             Widget::ScrollView => {
-                let field = self.claim(
-                    node,
-                    ctx,
-                    "Signal<ScrollState>",
-                    "Signal::new(ScrollState::new())",
-                );
+                let key_prefix = scroll_view_key_prefix(node, ctx);
                 let content = Expr::call("vstack", vec![children.into_vec_expr()]).method0("build");
-                let sv = Expr::call("scroll_view", vec![content])
-                    .method("scroll", vec![Expr::atom(format!("&{field}"))]);
-                self.apply_scroll_content_padding(sv, &node.style)
-                    .method0("build")
+                self.build_scroll_view_expr(content, &node.style, key_prefix.as_deref())
             }
             Widget::SplitView { ratio, vertical } => {
                 let (first, second) = match children {
@@ -3464,6 +3440,22 @@ impl<'a> Lowerer<'a> {
             .unwrap_or_else(|| format!("Radius::Px({})", float(px)))
     }
 
+    /// Builds a self-managed `scroll_view(content)` expression with optional
+    /// disambiguating `.key_prefix(...)` and inner content padding.
+    fn build_scroll_view_expr(
+        &mut self,
+        content: Expr,
+        style: &NodeStyle,
+        key_prefix: Option<&str>,
+    ) -> Expr {
+        let mut sv = Expr::call("scroll_view", vec![content]);
+        if let Some(prefix) = key_prefix {
+            sv = sv.method("key_prefix", vec![string(prefix)]);
+        }
+        self.apply_scroll_content_padding(sv, style)
+            .method0("build")
+    }
+
     /// Attaches `.content_padding(...)` / `.content_padding_edges(...)` onto a
     /// `scroll_view(...)` builder expression so padding lives inside the scroll
     /// viewport rather than shrinking the outer wrapper clip rect.
@@ -4000,7 +3992,65 @@ struct NodeContext<'a> {
     in_repeater: bool,
     repeater_stack: Vec<RepeaterFrame>,
     component_keys: Deduper,
+    /// True when the enclosing screen/component has conditional sibling
+    /// `ScrollView`s that could shift `lumina-ui`'s positional auto-keys across
+    /// breakpoint or state transitions.
+    disambiguate_scroll_keys: bool,
     component: Option<ComponentScope<'a>>,
+}
+
+/// Returns true when a screen/component tree has two or more `ScrollView`s and
+/// at least one sits inside a conditional branch (responsive visibility,
+/// component visibility prop, or a named node state), where positional
+/// auto-keys in `lumina-ui` could shift across toggles.
+fn has_conditional_sibling_scroll_views(root: &WidgetNode) -> bool {
+    fn walk(node: &WidgetNode, under_cond: bool, total: &mut usize, any_cond: &mut bool) {
+        if node.is_hidden_everywhere() {
+            return;
+        }
+        let node_cond = under_cond
+            || visibility_condition(node).is_some()
+            || bound_expr(node, "visible").is_some()
+            || !node.states.is_empty();
+        if matches!(node.widget, Widget::ScrollView) {
+            *total += 1;
+            if node_cond {
+                *any_cond = true;
+            }
+        }
+        for child in &node.children {
+            walk(child, node_cond, total, any_cond);
+        }
+        for variant in node.states.values() {
+            if !variant.hidden {
+                if matches!(variant.widget, Widget::ScrollView) {
+                    *total += 1;
+                    *any_cond = true;
+                }
+                for child in &variant.children {
+                    walk(child, true, total, any_cond);
+                }
+            }
+        }
+    }
+    let mut total = 0usize;
+    let mut any_cond = false;
+    walk(root, false, &mut total, &mut any_cond);
+    total >= 2 && any_cond
+}
+
+fn scroll_view_key_prefix(node: &WidgetNode, ctx: &mut NodeContext<'_>) -> Option<String> {
+    if !ctx.disambiguate_scroll_keys {
+        return None;
+    }
+    let base = node
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(field_ident)
+        .unwrap_or_else(|| "scroll".to_string());
+    Some(ctx.component_keys.unique(&base))
 }
 
 impl NodeContext<'_> {
@@ -5686,7 +5736,15 @@ mod tests {
                 ..Default::default()
             })
             .with_child(WidgetNode::new(Widget::Label { text: "Row".into() }));
-        let (body, _) = lower(vec![uniform]);
+        let (body, uniform_fields) = lower(vec![uniform]);
+        assert!(
+            uniform_fields.is_empty(),
+            "self-managed ScrollView must not claim a UiState field: {uniform_fields:?}"
+        );
+        assert!(
+            !body.contains(".scroll(") && !body.contains(".key_prefix("),
+            "single self-managed ScrollView should not emit .scroll() or .key_prefix(): {body}"
+        );
         assert!(
             body.contains(".content_padding(Space::Xl)"),
             "uniform ScrollView padding must use content_padding: {body}"
@@ -5726,10 +5784,13 @@ mod tests {
                 text: "Card".into(),
             }));
         let (resp_body, fields) = lower(vec![responsive]);
-        assert_eq!(
-            fields.len(),
-            1,
-            "responsive ScrollView must claim a single ScrollState field: {fields:?}"
+        assert!(
+            fields.is_empty(),
+            "responsive ScrollView must not claim a UiState ScrollState field: {fields:?}"
+        );
+        assert!(
+            !resp_body.contains(".scroll("),
+            "responsive self-managed ScrollView must not emit .scroll(): {resp_body}"
         );
         assert!(
             resp_body
@@ -5744,6 +5805,34 @@ mod tests {
         assert!(
             !resp_body.contains("s.padding(") && !resp_body.contains("s.padding_edges("),
             "responsive ScrollView padding must not leak onto outer with_style: {resp_body}"
+        );
+
+        // Conditional sibling ScrollViews emit explicit .key_prefix(...) so
+        // positional auto-keys never shift when toggling breakpoints.
+        let cond_sidebar = WidgetNode::new(Widget::ScrollView)
+            .with_name("Sidebar")
+            .with_responsive(
+                ResponsiveSizeClass::Compact,
+                ResponsiveOverride {
+                    hidden: Some(true),
+                    ..Default::default()
+                },
+            )
+            .with_child(WidgetNode::new(Widget::Label { text: "Nav".into() }));
+        let main_feed = WidgetNode::new(Widget::ScrollView)
+            .with_name("Feed")
+            .with_child(WidgetNode::new(Widget::Label {
+                text: "Body".into(),
+            }));
+        let (cond_body, cond_fields) = lower(vec![cond_sidebar, main_feed]);
+        assert!(
+            cond_fields.is_empty(),
+            "conditional sibling ScrollViews should still stay self-managed: {cond_fields:?}"
+        );
+        assert!(
+            cond_body.contains(".key_prefix(\"sidebar\")")
+                && cond_body.contains(".key_prefix(\"feed\")"),
+            "conditional sibling ScrollViews must emit disambiguating key_prefix: {cond_body}"
         );
     }
 

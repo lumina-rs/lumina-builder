@@ -1128,14 +1128,6 @@ pub(super) fn build_node_widget(
     let mut widget_view = if eff_widget.is_container() && node.children.is_empty() {
         build_empty_container_placeholder(eff_widget.type_name(), is_root, ctx.theme)
     } else {
-        let scroll_key_prefix =
-            matches!(eff_widget, Widget::ScrollView).then(|| match repeater_ctx {
-                Some(rctx) => format!(
-                    "canvas-sv-{}-{}-r{}",
-                    ctx.artboard_idx, node.id.0, rctx.copy_index
-                ),
-                None => format!("canvas-sv-{}-{}", ctx.artboard_idx, node.id.0),
-            });
         render_widget_with_validation(
             eff_widget,
             &eff_style,
@@ -1145,7 +1137,6 @@ pub(super) fn build_node_widget(
             inline_shortcut,
             is_active_route,
             ctx.elevated_overlay_root && is_root,
-            scroll_key_prefix.as_deref(),
         )
     };
 
@@ -1344,7 +1335,6 @@ fn render_component_master_node(
         None,
         false,
         false,
-        None,
     );
 
     if depth == 0 {

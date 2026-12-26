@@ -123,6 +123,10 @@ fn build_preview_files(generated: &GeneratedProject) -> Vec<PreviewFile> {
         ("Cargo.toml", generated.cargo_toml.as_str()),
         ("index.html", generated.index_html.as_str()),
         (".gitignore", generated.gitignore.as_str()),
+        (
+            crate::export::THIRD_PARTY_NOTICES_REL_PATH,
+            generated.third_party_notices.as_str(),
+        ),
     ]);
 
     raw.into_iter()
@@ -290,6 +294,7 @@ fn compute_dir_preflight(
         let mut candidates: Vec<&str> = vec![
             "src/ui.rs",
             "src/main.rs",
+            crate::export::THIRD_PARTY_NOTICES_REL_PATH,
             "src/app.rs",
             "Cargo.toml",
             "index.html",
@@ -676,8 +681,8 @@ fn build_dialog_from_snapshot(
                         &format!(
                             "\"{}\" is not empty and does not contain a previous Lumina export.\n\n\
                              Existing Cargo.toml, index.html, .gitignore, src/app.rs, and src/slots.rs \
-                             will be preserved, while src/ui.rs, src/main.rs, exported theme files, \
-                             and referenced assets may be overwritten. Continue?",
+                             will be preserved, while src/ui.rs, src/main.rs, THIRD_PARTY_NOTICES.md, \
+                             exported theme files, and referenced assets may be overwritten. Continue?",
                             dir.display()
                         ),
                     );
@@ -877,6 +882,16 @@ fn build_dialog_from_snapshot(
                     file_status_pill(
                         "src/main.rs",
                         if exists("src/main.rs") {
+                            "Overwrite"
+                        } else {
+                            "Create"
+                        },
+                        false,
+                        tc,
+                    ),
+                    file_status_pill(
+                        crate::export::THIRD_PARTY_NOTICES_REL_PATH,
+                        if exists(crate::export::THIRD_PARTY_NOTICES_REL_PATH) {
                             "Overwrite"
                         } else {
                             "Create"
@@ -2300,6 +2315,9 @@ mod tests {
             "owned row overflowed modal: {owned_row:?} vs modal_right={modal_right}"
         );
         for key in [
+            "export-pill-src/ui.rs",
+            "export-pill-src/main.rs",
+            "export-pill-THIRD_PARTY_NOTICES.md",
             "export-pill-src/app.rs",
             "export-pill-locales/en-US.ftl",
             "export-pill-locales/ar-SA.ftl",
@@ -2319,6 +2337,19 @@ mod tests {
                 "pill {key} crushed: {pill:?}"
             );
         }
+        let preview_names: Vec<String> = state
+            .cached_snapshot
+            .borrow()
+            .as_ref()
+            .expect("snapshot")
+            .preview_files
+            .iter()
+            .map(|f| f.name.clone())
+            .collect();
+        assert!(
+            preview_names.contains(&crate::export::THIRD_PARTY_NOTICES_REL_PATH.to_string()),
+            "ExportDialog preview tabs must include THIRD_PARTY_NOTICES.md: {preview_names:?}"
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -60,7 +60,6 @@ pub struct UiState {
     pub settings_region_open: Signal<bool>,
     pub settings_section: Signal<usize>,
     pub profile_recent: ListState,
-    pub profile_body: Signal<ScrollState>,
     pub activity_card_state: Signal<ActivityCardState>,
 }
 
@@ -87,7 +86,6 @@ impl UiState {
             settings_region_open: Signal::new(false),
             settings_section: Signal::new(0),
             profile_recent: ListState::new(),
-            profile_body: Signal::new(ScrollState::new()),
             activity_card_state: Signal::new(ActivityCardState::Default),
         }
     }
@@ -451,9 +449,7 @@ fn profile_view(state: &AppState) -> View {
             |data, _selected| label(data.as_str()).build(),
         )
         .build(),
-        scroll_view(vstack(vec![label("Scrolls").build()]).build())
-            .scroll(&state.ui.profile_body)
-            .build(),
+        scroll_view(vstack(vec![label("Scrolls").build()]).build()).build(),
         split_view(label("Sidebar").build(), label("Detail").build())
             .initial_ratio(0.35)
             .build(),

@@ -3474,14 +3474,23 @@ fn canvas_scroll_view_routes_padding_inside_viewport_and_preserves_gutter() {
         let mut tree = ViewTree::new(view).expect("tree");
         tree.compute_layout(600.0, 500.0).expect("layout");
 
-        let sv_bounds = tree
-            .get_bounds(tree.find_view_by_key(&canvas_node_key(&sv_id)).expect("sv"))
-            .expect("sv bounds");
+        let sv_view_id = tree.find_view_by_key(&canvas_node_key(&sv_id)).expect("sv");
+        let sv_bounds = tree.get_bounds(sv_view_id).expect("sv bounds");
+        let mut vp_id = None;
+        tree.for_each_view(|v| {
+            if vp_id.is_none() && v.a11y().role == lumina::Role::ScrollView {
+                let mut cur = Some(v.id());
+                while let Some(id) = cur {
+                    if id == sv_view_id {
+                        vp_id = Some(v.id());
+                        break;
+                    }
+                    cur = tree.find_parent(id);
+                }
+            }
+        });
         let vp_bounds = tree
-            .get_bounds(
-                tree.find_view_by_key(&format!("canvas-sv-0-{sv_id}-scroll-viewport"))
-                    .expect("vp"),
-            )
+            .get_bounds(vp_id.expect("ScrollView viewport descendant"))
             .expect("vp bounds");
         let card_bounds = tree
             .get_bounds(
@@ -3518,6 +3527,92 @@ fn canvas_scroll_view_routes_padding_inside_viewport_and_preserves_gutter() {
             "card must be inset 24px inside viewport right edge: card={card_bounds:?}, vp={vp_bounds:?}"
         );
     }
+}
+
+#[test]
+fn canvas_scroll_view_is_static_and_does_not_register_or_steal_wheel() {
+    use crate::description::Edges;
+    use lumina::api::events::{ScrollEvent, ScrollPhase};
+    use lumina::{InteractionContext, Role, ViewTree};
+    use lumina_ui::theme::VistaTheme;
+
+    let tall = WidgetNode::new(Widget::Panel { glass: None }).with_style(NodeStyle {
+        width: Some(Dimension::Percent(100.0)),
+        height: Some(Dimension::Px(600.0)),
+        ..Default::default()
+    });
+    let sv = WidgetNode::new(Widget::ScrollView)
+        .with_style(NodeStyle {
+            width: Some(Dimension::Percent(100.0)),
+            padding: Some(Edges::Uniform(16.0)),
+            ..Default::default()
+        })
+        .with_child(tall);
+    let sv_id = sv.id.0.clone();
+    let root = WidgetNode::new(Widget::VStack { gap: Some(0.0) })
+        .with_style(NodeStyle {
+            width: Some(Dimension::Percent(100.0)),
+            height: Some(Dimension::Percent(100.0)),
+            ..Default::default()
+        })
+        .with_child(sv);
+
+    let canvas = test_canvas();
+    let initial_zoom = canvas.zoom.get_untracked();
+    let initial_pan_y = canvas.pan_y.get_untracked();
+    let theme = VistaTheme::new();
+    let view = View::new()
+        .style(Style::new().column().size(800.0, 600.0))
+        .child(canvas.build(&root, 400.0, 300.0, &theme));
+    let mut tree = ViewTree::new(view).expect("tree");
+    tree.compute_layout(800.0, 600.0).expect("layout");
+
+    let sv_view_id = tree.find_view_by_key(&canvas_node_key(&sv_id)).expect("sv");
+    let mut vp_key: Option<String> = None;
+    let mut vp_id = None;
+    tree.for_each_view(|v| {
+        if vp_id.is_none() && v.a11y().role == Role::ScrollView {
+            let mut cur = Some(v.id());
+            while let Some(id) = cur {
+                if id == sv_view_id {
+                    vp_id = Some(v.id());
+                    vp_key = v.get_key().map(str::to_owned);
+                    break;
+                }
+                cur = tree.find_parent(id);
+            }
+        }
+    });
+    let vp_id = vp_id.expect("ScrollView viewport descendant");
+    let vp_key = vp_key.expect("ScrollView viewport key");
+
+    assert!(
+        lumina_ui::scroll_registry::scroll_container_signal(&vp_key).is_none()
+            && lumina_ui::scroll_registry::scroll_container_controller(&vp_key).is_none(),
+        "design-canvas ScrollView must not register a live controller in scroll_registry (key={vp_key})"
+    );
+
+    let vp_bounds = tree.get_bounds(vp_id).expect("vp bounds");
+    let cx = vp_bounds.x + vp_bounds.width * 0.5;
+    let cy = vp_bounds.y + vp_bounds.height * 0.5;
+    let mut ctx = InteractionContext::new();
+
+    // Default pan mode: wheel over the artboard ScrollView pans the canvas cleanly.
+    let wheel_pan = ScrollEvent::new(cx, cy, 0.0, -60.0).with_phase(ScrollPhase::Moved);
+    tree.handle_scroll_event(&mut ctx, wheel_pan);
+    assert!(
+        (canvas.pan_y.get_untracked() - initial_pan_y).abs() > 1.0,
+        "wheel event over an artboard ScrollView must pan the design canvas instead of being consumed by the preview"
+    );
+
+    // Wheel-zooms mode: wheel over the artboard ScrollView reaches the canvas zoom handler.
+    canvas.scroll_wheel_zooms.set(true);
+    let wheel_zoom = ScrollEvent::new(cx, cy, 0.0, 60.0).with_phase(ScrollPhase::Moved);
+    tree.handle_scroll_event(&mut ctx, wheel_zoom);
+    assert!(
+        (canvas.zoom.get_untracked() - initial_zoom).abs() > 0.01,
+        "wheel event in zoom mode over an artboard ScrollView must zoom the design canvas"
+    );
 }
 
 #[test]

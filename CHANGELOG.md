@@ -8,7 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Bundled icon third-party notices on export (`export`):** added `THIRD_PARTY_NOTICES.md` for bundled Google Material Icons and Feather/Lucide-derived SVGs, and updated standalone Rust export (`GeneratedProject::icon_notices` / `write_to_dir`) to automatically emit `assets/icons/THIRD_PARTY_NOTICES.txt` whenever bundled `lucide:*` or `material:*` icons are exported.
+- **Third-party notices on export (`export`, `export_dialog`):** added `THIRD_PARTY_NOTICES.md` for bundled Google Material Icons and Feather/Lucide-derived SVGs, and updated standalone Rust export (`GeneratedProject::third_party_notices` / `write_to_dir` / Export Dialog preview) to emit a root `THIRD_PARTY_NOTICES.md` on every export covering the embedded **Inter** font family (SIL Open Font License 1.1) plus Feather/Lucide and/or Google Material Icons notices whenever bundled `lucide:*` or `material:*` icons are exported.
+
+### Changed
+- **Self-managed `scroll_view` export codegen (`export`):** simplified exported `Widget::ScrollView` nodes to emit self-managed `scroll_view(content)` without cluttering `UiState` with unused `Signal<ScrollState>` fields (emitting `.key_prefix(...)` only when conditional sibling scroll views share a scope).
+
+### Fixed
+- **Non-interactive canvas `ScrollView` previews (`canvas`):** switched artboard `Widget::ScrollView` rendering from `lumina_ui::widgets::scroll_view` to `scroll_view_static` so design-canvas previews preserve scrollbar gutter and content padding without registering live `ScrollController`s in `scroll_registry` or stealing pointer wheel and keyboard events (while Live Preview remains interactively scrollable).
 
 ## [0.3.2] - 2026-12-25
 

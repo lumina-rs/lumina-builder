@@ -34,6 +34,7 @@ my-app/
 ├── index.html                   # USER-OWNED — Trunk web shell, scaffolded once
 ├── .gitignore                   # USER-OWNED — scaffolded once (/target, /dist, *.lumina.history/)
 ├── .lumina-export-manifest.json # GENERATED — structural baseline for re-export diffs
+├── THIRD_PARTY_NOTICES.md       # GENERATED — Inter SIL OFL 1.1 + bundled icon license notices
 ├── assets/                      # Copied project image/SVG assets
 └── src/
     ├── ui.rs                    # GENERATED — overwritten on every export

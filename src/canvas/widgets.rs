@@ -1,7 +1,6 @@
 //! Individual widget rendering, repeater previews, and common `NodeStyle` application.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use lumina::{
     AlignItems, Color, Dimension, EventResult, FontWeight, Overflow, Signal, StrokePattern, Style,
@@ -283,7 +282,7 @@ pub(super) fn render_widget(
     children: Vec<View>,
     ctx: &RenderContext<'_>,
 ) -> View {
-    render_widget_with_validation(widget, style, children, ctx, None, None, false, false, None)
+    render_widget_with_validation(widget, style, children, ctx, None, None, false, false)
 }
 
 #[inline(never)]
@@ -297,7 +296,6 @@ pub(super) fn render_widget_with_validation(
     shortcut_hint: Option<lumina::Shortcut>,
     is_active_route: bool,
     elevated_panel: bool,
-    scroll_key_prefix: Option<&str>,
 ) -> View {
     if let Some(cs) = style.control_size {
         return lumina_ui::with_control_size(cs.to_ui(), || {
@@ -310,7 +308,6 @@ pub(super) fn render_widget_with_validation(
                 shortcut_hint,
                 is_active_route,
                 elevated_panel,
-                scroll_key_prefix,
             )
         });
     }
@@ -323,7 +320,6 @@ pub(super) fn render_widget_with_validation(
         shortcut_hint,
         is_active_route,
         elevated_panel,
-        scroll_key_prefix,
     )
 }
 
@@ -338,7 +334,6 @@ fn render_widget_with_validation_inner(
     shortcut_hint: Option<lumina::Shortcut>,
     is_active_route: bool,
     elevated_panel: bool,
-    scroll_key_prefix: Option<&str>,
 ) -> View {
     let theme = ctx.theme;
     let resolved_material = style
@@ -366,7 +361,6 @@ fn render_widget_with_validation_inner(
             ctx.tokens,
             resolved_material.as_ref(),
             elevated_panel,
-            scroll_key_prefix,
         ),
 
         Widget::Button { .. }
@@ -452,8 +446,6 @@ fn render_widget_with_validation_inner(
     })
 }
 
-static FALLBACK_SCROLL_SEQ: AtomicU64 = AtomicU64::new(1);
-
 fn shared_ctx<'a>(ctx: &'a RenderContext<'a>) -> SharedWidgetCtx<'a> {
     SharedWidgetCtx {
         theme: ctx.theme,
@@ -467,7 +459,6 @@ fn shared_ctx<'a>(ctx: &'a RenderContext<'a>) -> SharedWidgetCtx<'a> {
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn render_layout_widget(
     widget: &Widget,
     style: &NodeStyle,
@@ -476,7 +467,6 @@ fn render_layout_widget(
     tokens: &crate::tokens::ResolvedTokens,
     material: Option<&lumina::Material>,
     elevated_panel: bool,
-    scroll_key_prefix: Option<&str>,
 ) -> View {
     match widget {
         Widget::VStack { gap } => widget_render::render_vstack(children, *gap, style, tokens),
@@ -494,13 +484,8 @@ fn render_layout_widget(
             color,
         } => widget_render::render_divider(*vertical, *thickness, color.as_ref(), theme, tokens),
         Widget::ScrollView => {
-            let prefix = scroll_key_prefix.map(str::to_owned).unwrap_or_else(|| {
-                let seq = FALLBACK_SCROLL_SEQ.fetch_add(1, Ordering::Relaxed);
-                format!("canvas-sv-tmp-{seq}")
-            });
-            let mut sv = widgets::scroll_view(vstack(children).build())
+            let mut sv = widgets::scroll_view_static(vstack(children).build())
                 .theme(theme)
-                .key_prefix(prefix)
                 .cache_content(false);
             if let Some([top, right, bottom, left]) = tokens.effective_padding(style) {
                 sv = sv.content_padding_edges(

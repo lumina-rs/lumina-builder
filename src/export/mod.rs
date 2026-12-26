@@ -40,8 +40,9 @@ mod tree;
 pub use idents::crate_slug;
 #[allow(unused_imports)] // Public re-exports for callers; not yet used on wasm32.
 pub use manifest::{ExportChange, ExportEvent, ExportManifest, diff};
-#[allow(unused_imports)] // Public re-export for callers inspecting exported icon notices.
-pub use notices::ICON_NOTICES_REL_PATH;
+#[allow(unused_imports)]
+// Public re-export for callers inspecting exported third-party notices.
+pub use notices::THIRD_PARTY_NOTICES_REL_PATH;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
@@ -1248,6 +1249,7 @@ pub fn write_to_dir(
     let mut generated_files: Vec<(&'static str, &str)> = vec![
         ("src/ui.rs", &generated.ui_rs),
         ("src/main.rs", &generated.main_rs),
+        (THIRD_PARTY_NOTICES_REL_PATH, &generated.third_party_notices),
     ];
     if let Some((rel, content)) = &generated.theme_file {
         let rel_static = if rel == "src/theme.json" {
@@ -1301,7 +1303,6 @@ pub fn write_to_dir(
         generated_files.len()
             + user_owned_files.len()
             + generated.assets.len()
-            + usize::from(generated.icon_notices.is_some())
             + generated.locale_files.len(),
     );
 
@@ -1328,23 +1329,6 @@ pub fn write_to_dir(
         std::fs::write(&path, bytes)?;
         files.push(ExportFileOutcome {
             path: rel.clone(),
-            action: if existed {
-                FileWriteAction::Overwritten
-            } else {
-                FileWriteAction::Created
-            },
-        });
-    }
-
-    if let Some(icon_notices) = &generated.icon_notices {
-        let path = dir.join(ICON_NOTICES_REL_PATH);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let existed = path.exists();
-        std::fs::write(&path, icon_notices)?;
-        files.push(ExportFileOutcome {
-            path: ICON_NOTICES_REL_PATH.to_string(),
             action: if existed {
                 FileWriteAction::Overwritten
             } else {
@@ -1446,9 +1430,10 @@ pub struct GeneratedProject {
     /// Deduplicated embedded asset files (`("assets/...", bytes)`), written to
     /// `<export_dir>/assets/` alongside the generated crate (§2.3).
     pub assets: Vec<(String, Vec<u8>)>,
-    /// Optional `assets/icons/THIRD_PARTY_NOTICES.txt` emitted when bundled
-    /// `lucide:*` or `material:*` icons are exported; overwritten on every export.
-    pub icon_notices: Option<String>,
+    /// `THIRD_PARTY_NOTICES.md` at the crate root covering the embedded Inter
+    /// font (SIL OFL 1.1) plus any exported bundled `lucide:*` / `material:*`
+    /// SVG icons; overwritten on every export.
+    pub third_party_notices: String,
     /// Minimal sorted `lumina-ui` feature set required by this exported crate.
     pub required_ui_features: Vec<&'static str>,
     /// The manifest snapshot for this export.
@@ -1634,7 +1619,7 @@ pub fn generate_with_custom_widgets(
         &files.node_state_fields,
     );
 
-    let icon_notices = notices::render_bundled_icon_notices(&files.assets);
+    let third_party_notices = notices::render_third_party_notices(&files.assets);
 
     Ok(GeneratedProject {
         crate_name: files.crate_name,
@@ -1653,7 +1638,7 @@ pub fn generate_with_custom_widgets(
         hc_dark_theme_file: files.hc_dark_theme_file,
         locale_files: files.locale_files,
         assets: files.assets,
-        icon_notices,
+        third_party_notices,
         required_ui_features: files.required_ui_features,
         manifest,
     })
@@ -2351,6 +2336,10 @@ mod tests {
         check_golden("export_fixture/Cargo.toml.golden", &generated.cargo_toml);
         check_golden("export_fixture/index.html.golden", &generated.index_html);
         check_golden("export_fixture/gitignore.golden", &generated.gitignore);
+        check_golden(
+            "export_fixture/THIRD_PARTY_NOTICES.md",
+            &generated.third_party_notices,
+        );
     }
 
     #[test]
@@ -2362,6 +2351,10 @@ mod tests {
         check_golden("export_minimal/Cargo.toml.golden", &generated.cargo_toml);
         check_golden("export_minimal/index.html.golden", &generated.index_html);
         check_golden("export_minimal/gitignore.golden", &generated.gitignore);
+        check_golden(
+            "export_minimal/THIRD_PARTY_NOTICES.md",
+            &generated.third_party_notices,
+        );
     }
 
     // ── Formatting ──────────────────────────────────────────────────────────
@@ -4586,14 +4579,16 @@ mod tests {
         assert!(export_dir.join("assets/icons/lucide_save.svg").is_file());
         assert!(export_dir.join("assets/icons/material_home.svg").is_file());
         assert!(export_dir.join("assets/icons/lucide_copy.svg").is_file());
-        let icon_notices_path = export_dir.join(ICON_NOTICES_REL_PATH);
-        assert!(icon_notices_path.is_file());
-        let icon_notices = std::fs::read_to_string(&icon_notices_path).unwrap();
-        assert!(icon_notices.contains("Feather Icons (MIT License)"));
-        assert!(icon_notices.contains("Lucide Icons (ISC License)"));
-        assert!(icon_notices.contains("Google Material Icons"));
+        let notices_path = export_dir.join(THIRD_PARTY_NOTICES_REL_PATH);
+        assert!(notices_path.is_file());
+        let notices = std::fs::read_to_string(&notices_path).unwrap();
+        assert!(notices.contains("Inter Font Family (SIL Open Font License 1.1)"));
+        assert!(notices.contains("SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007"));
+        assert!(notices.contains("Feather Icons (MIT License)"));
+        assert!(notices.contains("Lucide Icons (ISC License)"));
+        assert!(notices.contains("Google Material Icons"));
         assert_eq!(
-            report.action_for(ICON_NOTICES_REL_PATH),
+            report.action_for(THIRD_PARTY_NOTICES_REL_PATH),
             Some(FileWriteAction::Created)
         );
         assert_eq!(
@@ -4602,6 +4597,64 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&proj_dir);
+        let _ = std::fs::remove_dir_all(&export_dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn write_to_dir_emits_and_updates_third_party_notices_across_reexports() {
+        let export_dir = std::env::temp_dir().join(format!(
+            "lumina_builder_notices_reexport_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&export_dir);
+
+        // First export: no bundled icons -> Inter SIL OFL 1.1 only.
+        let mut project = minimal_project();
+        let first_gen = generate(&project).unwrap();
+        let first_report = write_to_dir(&export_dir, &first_gen).unwrap();
+        assert!(!first_report.is_reexport);
+        assert_eq!(
+            first_report.action_for(THIRD_PARTY_NOTICES_REL_PATH),
+            Some(FileWriteAction::Created)
+        );
+        let notices_path = export_dir.join(THIRD_PARTY_NOTICES_REL_PATH);
+        let first_text = std::fs::read_to_string(&notices_path).unwrap();
+        assert!(first_text.contains("Inter Font Family (SIL Open Font License 1.1)"));
+        assert!(first_text.contains("SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007"));
+        assert!(!first_text.contains("Feather Icons"));
+        assert!(!first_text.contains("Google Material Icons"));
+        assert!(export_dir.join(MANIFEST_FILENAME).is_file());
+
+        // Re-export after adding bundled lucide + material icons -> notice file
+        // is overwritten with all three sections and manifest tracks cleanly.
+        project.screens[0].root.children.push(node(Widget::Icon {
+            name: "lucide:save".into(),
+            size: Some(16.0),
+            color: None,
+        }));
+        project.screens[0].root.children.push(node(Widget::Icon {
+            name: "material:home".into(),
+            size: Some(16.0),
+            color: None,
+        }));
+        let second_gen = generate(&project).unwrap();
+        let second_report = write_to_dir(&export_dir, &second_gen).unwrap();
+        assert!(second_report.is_reexport);
+        assert_eq!(
+            second_report.action_for(THIRD_PARTY_NOTICES_REL_PATH),
+            Some(FileWriteAction::Overwritten)
+        );
+        assert_eq!(
+            second_report.action_for("src/app.rs"),
+            Some(FileWriteAction::Preserved)
+        );
+        let second_text = std::fs::read_to_string(&notices_path).unwrap();
+        assert!(second_text.contains("Inter Font Family (SIL Open Font License 1.1)"));
+        assert!(second_text.contains("Feather Icons (MIT License)"));
+        assert!(second_text.contains("Lucide Icons (ISC License)"));
+        assert!(second_text.contains("Google Material Icons"));
+
         let _ = std::fs::remove_dir_all(&export_dir);
     }
 
