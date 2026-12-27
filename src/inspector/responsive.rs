@@ -1210,8 +1210,8 @@ pub(super) fn build_presentation_section(
 
             // Minimum Size (optional width × height)
             let has_min = min_width.is_some() || min_height.is_some();
-            let cur_min_w = min_width.unwrap_or_else(|| screen.width.min(320.0).max(160.0));
-            let cur_min_h = min_height.unwrap_or_else(|| screen.height.min(240.0).max(160.0));
+            let cur_min_w = min_width.unwrap_or_else(|| screen.width.clamp(160.0, 320.0));
+            let cur_min_h = min_height.unwrap_or_else(|| screen.height.clamp(160.0, 240.0));
             let cur_max_w_opt = *max_width;
             let cur_max_h_opt = *max_height;
             items.push(

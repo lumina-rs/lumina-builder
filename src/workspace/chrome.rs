@@ -1363,11 +1363,16 @@ impl Workspace {
             },
         ));
 
-        let preview_tip = keybindings::tooltip_with_shortcut(
-            "Toggle live preview",
-            actions,
-            keybindings::CANVAS_PREVIEW,
-        );
+        let preview_detached = self.preview.is_detached();
+        let preview_tip = if preview_detached {
+            "Focus detached Live Preview window".to_string()
+        } else {
+            keybindings::tooltip_with_shortcut(
+                "Toggle live preview",
+                actions,
+                keybindings::CANVAS_PREVIEW,
+            )
+        };
         let play_icon = WidgetIcons::builtin().play;
         let preview_btn = ToolbarItem::custom(
             Tooltip::new(&preview_tip)
@@ -1377,6 +1382,7 @@ impl Workspace {
                         .icon(play_icon)
                         .variant(widgets::ButtonVariant::Secondary)
                         .size(widgets::ControlSize::Small)
+                        .active(preview_detached)
                         .on_click(clone!([self => ws], move || ws.toggle_preview()))
                         .build()
                         .with_style(move |s| s.height(btn_size)),
@@ -1637,6 +1643,7 @@ impl Workspace {
         let tc = theme.colors();
         let status = self.live_connect.status.get();
         let live_active = self.live_connect.view_active.get();
+        let live_detached = self.live_connect.detached.get();
 
         match status {
             ConnectionStatus::Connected { .. } => {
@@ -1665,26 +1672,30 @@ impl Workspace {
                         .build(),
                 )
                 .key("tb-live-connect-pill")
-                .active(live_active)
+                .active(live_active || live_detached)
                 .padding_vh(Space::Px(0.0), Space::Sm)
                 .corner_radius(Radius::Px(btn_radius))
                 .background(bg)
                 .label(if live_active {
                     "Live Connect settings"
+                } else if live_detached {
+                    "Focus detached Live Connect window"
                 } else {
                     "Open Live Connect view"
                 })
-                .on_click(clone!([self.live_connect => lc], move || {
+                .on_click(clone!([self => ws], move || {
                     if live_active {
-                        lc.open_dialog();
+                        ws.live_connect.open_dialog();
                     } else {
-                        lc.view_active.set(true);
+                        ws.open_or_focus_live_connect();
                     }
                 }))
                 .build()
                 .with_style(|s| s.height(btn_size).center());
                 let tip = if live_active {
                     "Connected — click to reconnect or disconnect"
+                } else if live_detached {
+                    "Focus detached Live Connect window"
                 } else {
                     "Return to Live Connect inspector"
                 };
@@ -2377,8 +2388,8 @@ impl Workspace {
                     .background(tc.success.with_alpha(0.14))
                     .corner_radius(Radius::Px(4.0))
                     .label("Return to Live Connect")
-                    .on_click(clone!([self.live_connect => lc], move || {
-                        lc.view_active.set(true)
+                    .on_click(clone!([self => ws], move || {
+                        ws.open_or_focus_live_connect()
                     }))
                     .build();
                     center_items.push(live_pill);
@@ -2775,7 +2786,7 @@ impl Workspace {
 
     /// Status bar rendered while the 3-pane Live Connect inspector is active.
     #[cfg(not(target_arch = "wasm32"))]
-    fn build_live_connect_status_bar(&self, tc: &lumina_ui::theme::ThemeColors) -> View {
+    pub(super) fn build_live_connect_status_bar(&self, tc: &lumina_ui::theme::ThemeColors) -> View {
         let status = self.live_connect.status.get();
         let snapshot = self.live_connect.snapshot.get();
         let selected_id = self.live_connect.selected_id.get();

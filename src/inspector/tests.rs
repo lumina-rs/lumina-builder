@@ -2143,3 +2143,91 @@ fn screen_inspector_flip_and_fit_content_stay_within_inspector_bounds() {
         );
     }
 }
+
+#[test]
+fn screen_inspector_window_presentation_and_close_behavior_layout_cleanly() {
+    use crate::description::{ProjectClosePolicy, Screen, ScreenPresentation};
+
+    for inspector_width in [260.0_f32, 300.0_f32] {
+        lumina_ui::reset_build_ids();
+        let mut proj = Project::new("Multi-Window App");
+        proj.close_policy = ProjectClosePolicy::ExitWhenAllClosed;
+        let mut win_screen = Screen::new("Inspector");
+        win_screen.width = 480.0;
+        win_screen.height = 640.0;
+        win_screen.presentation = ScreenPresentation::Window {
+            title: Some("Properties Inspector".into()),
+            open_on_launch: true,
+            allow_multiple: false,
+            resizable: true,
+            decorations: true,
+            transparent: true,
+            min_width: Some(320.0),
+            min_height: Some(240.0),
+            max_width: Some(960.0),
+            max_height: Some(800.0),
+        };
+        proj.screens.push(win_screen);
+
+        let project = Signal::new(proj);
+        let active_screen = Signal::new(1);
+        let selection = Signal::new(HashSet::new());
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+        let inspector = InspectorState::new(project, active_screen, selection, undo, toasts);
+
+        let root = View::new()
+            .style(Style::new().width(inspector_width).height(2400.0))
+            .child(inspector.build());
+        let mut tree = ViewTree::new(root).expect("window screen inspector view");
+        tree.compute_layout_with_text(inspector_width, 2400.0, &mut FlatMeasurer)
+            .expect("window screen inspector layout");
+
+        let mut labels = Vec::new();
+        let mut control_count = 0usize;
+        tree.for_each_view(|v| {
+            if let Some(t) = v.text_content() {
+                labels.push(t.text.clone());
+            }
+            if matches!(
+                v.a11y().role,
+                Role::TextField | Role::Checkbox | Role::Switch | Role::ComboBox
+            ) {
+                control_count += 1;
+                let b = tree.get_bounds(v.id()).expect("control bounds");
+                assert!(
+                    b.width > 12.0 && b.height >= 12.0,
+                    "width={inspector_width}: collapsed control {:?} ({:?}): {b:?}",
+                    v.a11y().role,
+                    v.a11y().label
+                );
+                assert!(
+                    b.x >= -0.5 && b.x + b.width <= inspector_width + 1.0,
+                    "width={inspector_width}: control {:?} ({:?}) overflowed inspector bounds: {b:?}",
+                    v.a11y().role,
+                    v.a11y().label
+                );
+            }
+        });
+        assert!(
+            control_count >= 10,
+            "expected Window + Close Behavior controls to render, got {control_count}"
+        );
+        for expected in [
+            "Window Title",
+            "Open on Launch",
+            "Allow Multiple Copies",
+            "Resizable",
+            "Show Titlebar",
+            "Transparent Background",
+            "Minimum Size",
+            "Maximum Size",
+            "Close Behavior",
+        ] {
+            assert!(
+                labels.iter().any(|t| t == expected),
+                "width={inspector_width}: missing plain-language label '{expected}' in {labels:?}"
+            );
+        }
+    }
+}

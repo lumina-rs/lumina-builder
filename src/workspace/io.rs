@@ -164,7 +164,7 @@ impl Workspace {
         self.undo.borrow_mut().clear();
         self.export_dialog.reset_for_project();
         self.flow_view.reset_for_project();
-        self.preview.close();
+        self.close_preview();
         #[cfg(not(target_arch = "wasm32"))]
         {
             *self.app_theme_file.borrow_mut() = None;

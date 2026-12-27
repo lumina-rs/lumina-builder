@@ -52,6 +52,10 @@ const FOCUS_ORDER_SVG: &[u8] = include_bytes!("focus_order.svg");
 const COLOR_VISION_SVG: &[u8] = include_bytes!("color_vision.svg");
 const GLOBE_SVG: &[u8] = include_bytes!("globe.svg");
 const CODE_SVG: &[u8] = include_bytes!("code.svg");
+#[cfg(not(target_arch = "wasm32"))]
+const POP_OUT_SVG: &[u8] = include_bytes!("pop_out.svg");
+#[cfg(not(target_arch = "wasm32"))]
+const DOCK_BACK_SVG: &[u8] = include_bytes!("dock_back.svg");
 
 /// Speech-bubble badge icon shown on selected canvas widgets that have a tooltip (§1.20).
 pub const TOOLTIP_BADGE_ICON: IconSource = IconSource::Svg(TOOLTIP_BADGE_SVG);
@@ -85,6 +89,14 @@ pub const CODE_ICON: IconSource = IconSource::Svg(CODE_SVG);
 
 /// Desktop window frame icon for secondary window screens and window switchers.
 pub const WINDOW_ICON: IconSource = IconSource::Svg(OVERLAY_WINDOW_SVG);
+
+/// External-window icon for popping Live Preview or Live Connect into a separate desktop window.
+#[cfg(not(target_arch = "wasm32"))]
+pub const POP_OUT_ICON: IconSource = IconSource::Svg(POP_OUT_SVG);
+
+/// Return-to-window icon for docking a detached companion window back into the main workspace.
+#[cfg(not(target_arch = "wasm32"))]
+pub const DOCK_BACK_ICON: IconSource = IconSource::Svg(DOCK_BACK_SVG);
 
 /// Presentation style icon for overlay and secondary window screens in the screen list and Flow view (§1.14).
 pub fn overlay_presentation_icon(

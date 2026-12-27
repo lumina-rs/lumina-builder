@@ -778,12 +778,10 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
             false
         }))
         .on_setup(clone!(
-            [appearance, widget_icons, ws.canvas => canvas, ws.preview => preview_setup],
+            [appearance, widget_icons, ws],
             move |cx| {
                 #[cfg(not(target_arch = "wasm32"))]
-                preview_setup.set_window_manager(cx.windows());
-                #[cfg(target_arch = "wasm32")]
-                let _ = &preview_setup;
+                ws.set_window_manager(cx.windows());
                 let icons = WidgetIcons::current();
                 widget_icons.set(icons);
                 apply_builder_theme(
@@ -806,7 +804,7 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
                 let (window_w, window_h) = cx.size();
                 let est_viewport_w = window_w * (1.0 - 0.15) * 0.75;
                 let est_viewport_h = window_h - 60.0;
-                canvas.center_in_viewport(est_viewport_w, est_viewport_h);
+                ws.canvas.center_in_viewport(est_viewport_w, est_viewport_h);
             }
         ))
         // ── Theme actions ──────────────────────────────────────────────

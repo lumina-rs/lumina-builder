@@ -1460,3 +1460,117 @@ fn loopback_multi_window_list_select_snapshot_refresh_and_closed_error() {
     state.disconnect();
     server.stop();
 }
+
+#[test]
+fn live_connect_toolbar_with_three_windows_and_pop_out_lays_out_cleanly() {
+    use lumina::layout::TextMeasurer;
+
+    struct FixedCharMeasurer;
+    impl TextMeasurer for FixedCharMeasurer {
+        fn measure_text(
+            &mut self,
+            text: &str,
+            font_size: f32,
+            line_height: f32,
+            _max_width: Option<f32>,
+            _font_weight: Option<u16>,
+            _font_family: Option<&str>,
+        ) -> (f32, f32) {
+            (
+                text.chars().count() as f32 * (font_size * 0.55),
+                line_height,
+            )
+        }
+    }
+
+    ensure_test_theme();
+
+    for (detached, (win_w, win_h)) in [
+        (false, (1040.0_f32, 680.0_f32)),
+        (false, (720.0_f32, 460.0_f32)),
+        (true, (1040.0_f32, 680.0_f32)),
+        (true, (720.0_f32, 460.0_f32)),
+    ] {
+        lumina_ui::reset_build_ids();
+        let state = LiveConnectState::new();
+        state.status.set(ConnectionStatus::Connected {
+            address: "ws://127.0.0.1:9229".into(),
+        });
+        state.detached.set(detached);
+        state.remote_windows.set(vec![
+            WindowSummary::new("primary", "Main Editor", 2560, 1440, 2.0, true, true),
+            WindowSummary::new("preview", "Live Preview", 1280, 800, 2.0, false, false),
+            WindowSummary::new("inspector", "Inspector", 720, 960, 2.0, false, false),
+        ]);
+        state.selected_window_id.set(Some("primary".into()));
+        state.apply_snapshot(sample_snapshot(1));
+
+        let view = state.build_workspace_view_with_window_action(Some(std::rc::Rc::new(|| {})));
+        let mut tree = ViewTree::new(view).expect("live connect view tree");
+        tree.compute_layout_with_text(win_w, win_h, &mut FixedCharMeasurer)
+            .expect("live connect layout");
+
+        let (top_bar_id, bar_b) = tree
+            .view_by_key("live-connect-top-bar")
+            .expect("live-connect-top-bar");
+        assert!(
+            bar_b.width >= win_w - 1.0 && bar_b.height >= 24.0,
+            "detached={detached} {win_w}x{win_h}: top bar collapsed: {bar_b:?}"
+        );
+
+        let (_, switcher_b) = tree
+            .view_by_key("live-connect-window-switcher")
+            .expect("live-connect-window-switcher");
+        assert!(
+            switcher_b.width >= 60.0 && switcher_b.height >= 16.0,
+            "detached={detached} {win_w}x{win_h}: window switcher collapsed: {switcher_b:?}"
+        );
+
+        let (_, sep_b) = tree
+            .view_by_key("live-connect-window-sep")
+            .expect("live-connect-window-sep");
+        assert!(
+            sep_b.width >= 1.0 && sep_b.height >= 12.0,
+            "detached={detached} {win_w}x{win_h}: window separator collapsed: {sep_b:?}"
+        );
+
+        let action_key = if detached {
+            "live-connect-dock-back-btn"
+        } else {
+            "live-connect-pop-out-btn"
+        };
+        let (_, action_b) = tree.view_by_key(action_key).expect(action_key);
+        assert!(
+            action_b.width >= 20.0 && action_b.height >= 20.0,
+            "detached={detached} {win_w}x{win_h}: {action_key} collapsed: {action_b:?}"
+        );
+        assert!(
+            action_b.x + action_b.width <= win_w + 0.5,
+            "detached={detached} {win_w}x{win_h}: {action_key} clipped past right edge: {action_b:?}"
+        );
+
+        // Verify direct children of the toolbar do not overlap horizontally or clip.
+        let mut child_ids = Vec::new();
+        tree.for_each_view(|v| {
+            if v.id() == top_bar_id {
+                child_ids = v.child_views().iter().map(|c| c.id()).collect();
+            }
+        });
+        assert!(!child_ids.is_empty(), "top bar must have child items");
+        let mut prev_right: Option<f32> = None;
+        for cid in child_ids {
+            let cb = tree.get_bounds(cid).expect("toolbar child bounds");
+            if let Some(pr) = prev_right {
+                assert!(
+                    cb.x >= pr - 0.5,
+                    "detached={detached} {win_w}x{win_h}: toolbar child overlap prev_right={pr} next={cb:?}"
+                );
+            }
+            assert!(
+                cb.x + cb.width <= win_w + 0.5,
+                "detached={detached} {win_w}x{win_h}: toolbar child overflowed right edge: {cb:?}"
+            );
+            prev_right = Some(cb.x + cb.width);
+        }
+    }
+}

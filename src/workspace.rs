@@ -3,6 +3,8 @@
 //! Ties together palette (left), canvas (center), and inspector (right)
 //! in a split-pane layout with toolbar and status bar.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -176,6 +178,23 @@ pub struct Workspace {
     /// Live Connect runtime inspector state (§5, desktop-only).
     #[cfg(not(target_arch = "wasm32"))]
     pub live_connect: crate::live_connect::LiveConnectState,
+
+    /// Desktop OS window manager captured in `on_setup` (`None` on `wasm32` / headless).
+    #[cfg(not(target_arch = "wasm32"))]
+    window_manager: Rc<RefCell<Option<lumina_ui::WindowManager>>>,
+
+    /// Handle of the detached Live Preview OS window, if currently popped out.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub preview_window: Signal<Option<lumina_ui::WindowId>>,
+
+    /// Handle of the detached Live Connect OS window, if currently popped out.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub live_connect_window: Signal<Option<lumina_ui::WindowId>>,
+
+    /// Distinguishes an intentional "Dock Back" close from the user closing the
+    /// detached Live Preview OS window directly.
+    #[cfg(not(target_arch = "wasm32"))]
+    preview_docking_back: Rc<Cell<bool>>,
 
     /// Workspace-owned `cargo-ship` build runner (survives view switches).
     #[cfg(not(target_arch = "wasm32"))]
@@ -768,6 +787,14 @@ impl Workspace {
             materials_view,
             #[cfg(not(target_arch = "wasm32"))]
             live_connect,
+            #[cfg(not(target_arch = "wasm32"))]
+            window_manager: Rc::new(RefCell::new(None)),
+            #[cfg(not(target_arch = "wasm32"))]
+            preview_window: Signal::new(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            live_connect_window: Signal::new(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            preview_docking_back: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             build_runner,
             distribute_view,
@@ -1799,6 +1826,242 @@ impl Workspace {
         self.show_info_toast("Reset window and panel layout to defaults");
     }
 
+    /// Installs the desktop [`lumina_ui::WindowManager`] captured during `on_setup`
+    /// so Live Preview (secondary screens + Pop Out) and Live Connect (Pop Out)
+    /// can spawn native companion windows.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_window_manager(&self, wm: lumina_ui::WindowManager) {
+        *self.window_manager.borrow_mut() = Some(wm.clone());
+        self.preview.set_window_manager(wm);
+    }
+
+    /// Pops Live Preview out into a separate desktop OS window sharing the exact
+    /// same reactive `PreviewState` and `Project` signals so edits on the main
+    /// Canvas immediately update the detached preview.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn pop_out_preview(&self) {
+        let Some(wm) = self.window_manager.borrow().clone() else {
+            return;
+        };
+        if let Some(existing) = self.preview_window.get_untracked() {
+            if wm.is_window_open(existing) {
+                self.preview.active.set(false);
+                self.preview.detached.set(true);
+                wm.focus_window(existing);
+                return;
+            }
+            self.preview_window.set(None);
+        }
+
+        let (vp_w, vp_h) = self.preview.viewport_size();
+        let win_w = (vp_w.max(320.0).round() as u32).saturating_add(48).max(360);
+        let win_h = (vp_h.max(320.0).round() as u32).saturating_add(96).max(420);
+        let proj_name = self.project.get_untracked().metadata.name;
+        let title = if proj_name.trim().is_empty() {
+            "Live Preview \u{2014} Untitled".to_string()
+        } else {
+            format!("Live Preview \u{2014} {}", proj_name.trim())
+        };
+
+        self.preview_docking_back.set(false);
+        self.preview.detached.set(true);
+        // Exit the inline overlay in the main Studio window without resetting
+        // navigation or interactive widget state.
+        self.preview.active.set(false);
+
+        let ws_close = self.clone();
+        let spec = lumina_ui::WindowSpec::new(title)
+            .size(win_w, win_h)
+            .min_size(360, 420)
+            .on_close(move || {
+                ws_close.preview_window.set(None);
+                ws_close.preview.detached.set(false);
+                if !ws_close.preview_docking_back.replace(false) {
+                    ws_close.preview.close();
+                }
+                true
+            });
+
+        let ws_win = self.clone();
+        let win_id = wm.open_window(spec, move |_cx| {
+            let ws_dock = ws_win.clone();
+            let ws_exit = ws_win.clone();
+            ws_win.preview.build_detached(
+                move || ws_dock.dock_back_preview(),
+                move || ws_exit.close_detached_preview(),
+            )
+        });
+        self.preview_window.set(Some(win_id));
+    }
+
+    /// Docks a popped-out Live Preview window back into the main Studio window
+    /// without losing navigation or interactive widget state.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn dock_back_preview(&self) {
+        self.preview_docking_back.set(true);
+        self.preview.detached.set(false);
+        self.preview.active.set(true);
+        if let Some(id) = self.preview_window.get_untracked() {
+            self.preview_window.set(None);
+            if let Some(wm) = self.window_manager.borrow().as_ref() {
+                wm.close_window(id);
+            }
+        }
+    }
+
+    /// Closes a popped-out Live Preview window and resets preview overlays/secondary windows.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn close_detached_preview(&self) {
+        self.preview_docking_back.set(false);
+        self.preview.detached.set(false);
+        self.preview.close();
+        if let Some(id) = self.preview_window.get_untracked() {
+            self.preview_window.set(None);
+            if let Some(wm) = self.window_manager.borrow().as_ref() {
+                wm.close_window(id);
+            }
+        }
+    }
+
+    /// Closes Live Preview whether it is docked inline or popped out in a separate window.
+    pub fn close_preview(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.preview_window.get_untracked().is_some() {
+            self.close_detached_preview();
+            return;
+        }
+        self.preview.close();
+    }
+
+    /// Opens Live Preview at `screen_idx` (retargeting and focusing the detached
+    /// preview window if Live Preview is already popped out).
+    pub fn open_preview_at(&self, screen_idx: usize) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(id) = self.preview_window.get_untracked() {
+            if let Some(wm) = self.window_manager.borrow().as_ref()
+                && wm.is_window_open(id)
+            {
+                self.preview.prepare_at(Some(screen_idx));
+                wm.focus_window(id);
+                return;
+            }
+            self.preview_window.set(None);
+            self.preview.detached.set(false);
+        }
+        self.preview.open_at(Some(screen_idx));
+    }
+
+    /// Plays an edge transition preview (retargeting and focusing the detached
+    /// preview window if Live Preview is already popped out).
+    pub fn open_edge_preview(
+        &self,
+        source_idx: usize,
+        target_idx: usize,
+        mode: NavMode,
+        transition: NavTransitionKind,
+    ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(id) = self.preview_window.get_untracked() {
+            if let Some(wm) = self.window_manager.borrow().as_ref()
+                && wm.is_window_open(id)
+            {
+                self.preview
+                    .prepare_edge_preview(source_idx, target_idx, mode, transition);
+                wm.focus_window(id);
+                return;
+            }
+            self.preview_window.set(None);
+            self.preview.detached.set(false);
+        }
+        self.preview
+            .open_edge_preview(source_idx, target_idx, mode, transition);
+    }
+
+    /// Pops Live Connect & Trace Scope out into a separate desktop OS window while
+    /// returning the main Studio window to the user's previous workspace mode.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn pop_out_live_connect(&self) {
+        let Some(wm) = self.window_manager.borrow().clone() else {
+            return;
+        };
+        if let Some(existing) = self.live_connect_window.get_untracked() {
+            if wm.is_window_open(existing) {
+                self.live_connect.detached.set(true);
+                self.live_connect.view_active.set(false);
+                wm.focus_window(existing);
+                return;
+            }
+            self.live_connect_window.set(None);
+        }
+
+        self.live_connect.detached.set(true);
+        self.live_connect.view_active.set(false);
+
+        let ws_close = self.clone();
+        let spec = lumina_ui::WindowSpec::new("Live Connect \u{2014} Lumina Builder")
+            .size(1040, 680)
+            .min_size(720, 460)
+            .on_close(move || {
+                ws_close.live_connect_window.set(None);
+                ws_close.live_connect.detached.set(false);
+                // Keep the WebSocket session alive so the user can re-open or re-dock anytime.
+                true
+            });
+
+        let ws_win = self.clone();
+        let win_id = wm.open_window(spec, move |_cx| {
+            let ws_dock = ws_win.clone();
+            let body = ws_win
+                .live_connect
+                .build_workspace_view_with_window_action(Some(Rc::new(move || {
+                    ws_dock.dock_back_live_connect()
+                })));
+            let status_bar = component(
+                "detached_live_connect_status_bar",
+                clone!([ws_win], move || {
+                    let theme = lumina_ui::theme::ThemeContext::current_theme();
+                    ws_win.build_live_connect_status_bar(theme.colors())
+                }),
+            );
+            View::new()
+                .style(Style::new().column().fill())
+                .children(vec![body, status_bar])
+                .toasts(&ws_win.toasts)
+        });
+        self.live_connect_window.set(Some(win_id));
+    }
+
+    /// Docks a popped-out Live Connect window back into the main Studio window
+    /// while keeping the active WebSocket connection alive.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn dock_back_live_connect(&self) {
+        self.live_connect.detached.set(false);
+        self.live_connect.view_active.set(true);
+        if let Some(id) = self.live_connect_window.get_untracked() {
+            self.live_connect_window.set(None);
+            if let Some(wm) = self.window_manager.borrow().as_ref() {
+                wm.close_window(id);
+            }
+        }
+    }
+
+    /// Focuses the detached Live Connect window if popped out, otherwise opens
+    /// Live Connect docked inside the main Studio window.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_or_focus_live_connect(&self) {
+        if let Some(id) = self.live_connect_window.get_untracked() {
+            if let Some(wm) = self.window_manager.borrow().as_ref()
+                && wm.is_window_open(id)
+            {
+                wm.focus_window(id);
+                return;
+            }
+            self.live_connect_window.set(None);
+            self.live_connect.detached.set(false);
+        }
+        self.live_connect.view_active.set(true);
+    }
+
     /// Builds the full workspace view.
     ///
     /// Sub-panels are assembled in out-of-line helpers and pushed straight into
@@ -1806,6 +2069,17 @@ impl Workspace {
     /// top-level panel's `View` local on the stack at once while building the
     /// canvas.
     pub fn toggle_preview(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(id) = self.preview_window.get_untracked() {
+            if let Some(wm) = self.window_manager.borrow().as_ref()
+                && wm.is_window_open(id)
+            {
+                wm.focus_window(id);
+                return;
+            }
+            self.preview_window.set(None);
+            self.preview.detached.set(false);
+        }
         let active = self.active_screen.get_untracked();
         self.preview.toggle(Some(active));
     }
@@ -1893,10 +2167,23 @@ impl Workspace {
         // interactive preview stage and minimal HUD; exiting restores the exact
         // prior workspace mode, selection, and canvas pan/zoom.
         if self.preview.active.get() {
-            return component(
-                "live_preview",
-                clone!([self.preview => preview], move || preview.build()),
-            );
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                return component(
+                    "live_preview",
+                    clone!([self => ws], move || {
+                        let ws_pop = ws.clone();
+                        ws.preview.build_docked(move || ws_pop.pop_out_preview())
+                    }),
+                );
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                return component(
+                    "live_preview",
+                    clone!([self.preview => preview], move || preview.build()),
+                );
+            }
         }
 
         let mut children = Vec::with_capacity(9);
@@ -1905,15 +2192,17 @@ impl Workspace {
         children.push(component(
             "toolbar",
             clone!([self => ws], move || {
-                // Track selection, project, workspace mode, and Live Connect
+                // Track selection, project, workspace mode, detached preview, and Live Connect
                 // state so toolbar items stay live across all modes.
                 let _ = ws.canvas.selection.get();
                 let _ = ws.project.get();
                 let _ = ws.mode.get();
                 #[cfg(not(target_arch = "wasm32"))]
                 {
+                    let _ = ws.preview.detached.get();
                     let _ = ws.live_connect.status.get();
                     let _ = ws.live_connect.view_active.get();
+                    let _ = ws.live_connect.detached.get();
                 }
                 ws.build_toolbar()
             }),
@@ -1935,7 +2224,11 @@ impl Workspace {
                 let inner_mode_view = if live_active {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        ws.live_connect.build_workspace_view()
+                        let ws_pop = ws.clone();
+                        ws.live_connect
+                            .build_workspace_view_with_window_action(Some(Rc::new(move || {
+                                ws_pop.pop_out_live_connect()
+                            })))
                     }
                     #[cfg(target_arch = "wasm32")]
                     {
@@ -1976,16 +2269,16 @@ impl Workspace {
                                     ws.set_start_screen(idx)
                                 })),
                                 preview_screen: Rc::new(clone!(
-                                    [ws.preview => preview],
-                                    move |idx: usize| preview.open_at(Some(idx))
+                                    [ws],
+                                    move |idx: usize| ws.open_preview_at(idx)
                                 )),
                                 preview_edge: Rc::new(clone!(
-                                    [ws.preview => preview],
+                                    [ws],
                                     move |src: usize,
                                           dst: usize,
                                           mode: NavMode,
                                           tr: NavTransitionKind| {
-                                        preview.open_edge_preview(src, dst, mode, tr);
+                                        ws.open_edge_preview(src, dst, mode, tr);
                                     }
                                 )),
                             };

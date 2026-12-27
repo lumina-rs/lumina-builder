@@ -243,8 +243,10 @@ struct ClientRuntime {
 pub struct LiveConnectState {
     /// Current connection status.
     pub status: Signal<ConnectionStatus>,
-    /// Whether the 3-pane Live Connect workspace body is currently active.
+    /// Whether the 3-pane Live Connect workspace body is currently active in the main window.
     pub view_active: Signal<bool>,
+    /// Whether Live Connect is currently popped out into a secondary desktop window.
+    pub detached: Signal<bool>,
     /// Whether the Connect / Disconnect modal dialog is open.
     pub dialog_open: Signal<bool>,
     /// Selected connection mode in the Live Connect modal (`Connect` vs `Listen`).
@@ -310,6 +312,7 @@ impl LiveConnectState {
         Self {
             status: Signal::new(ConnectionStatus::Disconnected),
             view_active: Signal::new(false),
+            detached: Signal::new(false),
             dialog_open: Signal::new(false),
             mode: Signal::new(ConnectMode::Connect),
             address_input: TextFieldState::new(DEFAULT_ADDRESS),
@@ -981,7 +984,10 @@ impl LiveConnectState {
                 LiveEvent::Connected { session, address } if session == active_session => {
                     self.status.set(ConnectionStatus::Connected { address });
                     self.dialog_open.set(false);
-                    self.view_active.set(true);
+                    // Preserve the user's main workspace mode if Live Connect is already popped out.
+                    if !self.detached.get_untracked() {
+                        self.view_active.set(true);
+                    }
                 }
                 LiveEvent::SelectionChanged { session, id } if session == active_session => {
                     self.apply_remote_selection(id);

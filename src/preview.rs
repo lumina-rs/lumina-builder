@@ -72,6 +72,9 @@ struct FloatingPreviewWindow {
     screen_idx: usize,
 }
 
+type WindowCloseCallback = Rc<dyn Fn()>;
+type WindowCloseSlot = Rc<RefCell<Option<WindowCloseCallback>>>;
+
 /// Reactive state for the builder's interactive Live Preview.
 #[derive(Clone)]
 pub struct PreviewState {
@@ -131,6 +134,9 @@ pub struct PreviewState {
     /// Desktop OS window manager captured in `on_setup` (None on wasm32/headless).
     #[cfg(not(target_arch = "wasm32"))]
     window_manager: Rc<RefCell<Option<lumina_ui::WindowManager>>>,
+    /// Whether Live Preview is currently popped out into a separate desktop window.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub detached: Signal<bool>,
     /// Tracks single-instance secondary preview OS windows by screen index.
     #[cfg(not(target_arch = "wasm32"))]
     secondary_windows: Rc<RefCell<HashMap<usize, lumina_ui::WindowId>>>,
@@ -140,7 +146,7 @@ pub struct PreviewState {
     /// Floating preview frames for secondary `Window` screens on `wasm32` (and headless tests).
     floating_windows: Signal<Vec<FloatingPreviewWindow>>,
     /// Scoped close callback set while building a secondary preview window's subtree.
-    current_window_close: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+    current_window_close: WindowCloseSlot,
 }
 
 /// Active repeater item context while rendering an interactive preview subtree (§1.13).
@@ -192,6 +198,8 @@ impl PreviewState {
             #[cfg(not(target_arch = "wasm32"))]
             window_manager: Rc::new(RefCell::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
+            detached: Signal::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
             secondary_windows: Rc::new(RefCell::new(HashMap::new())),
             #[cfg(not(target_arch = "wasm32"))]
             all_secondary_windows: Rc::new(RefCell::new(Vec::new())),
@@ -205,6 +213,24 @@ impl PreviewState {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_window_manager(&self, wm: lumina_ui::WindowManager) {
         *self.window_manager.borrow_mut() = Some(wm);
+    }
+
+    /// Returns whether Live Preview is currently popped out in a separate desktop window.
+    pub fn is_detached(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.detached.get()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    /// Current simulated artboard dimensions `(width, height)` in logical pixels.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    pub fn viewport_size(&self) -> (f32, f32) {
+        self.viewport_size.get_untracked()
     }
 
     /// Closes all secondary preview OS windows and floating frames.
@@ -754,12 +780,9 @@ impl PreviewState {
             .map(|o| o.screen_idx)
     }
 
-    /// Opens Live Preview starting at `screen_idx` (or the start screen when `None`).
-    ///
-    /// If the chosen screen is an overlay screen, Preview opens on its
-    /// underlying page (`preview_underneath` or start screen) with the overlay
-    /// immediately presented on top so it can be tested in context.
-    pub fn open_at(&self, screen_idx: Option<usize>) {
+    /// Resets preview state to `screen_idx` without toggling `active` (used when
+    /// retargeting an already-detached Live Preview window).
+    pub fn prepare_at(&self, screen_idx: Option<usize>) {
         let proj = self.project.get_untracked();
         let default_start = proj
             .screens
@@ -813,12 +836,21 @@ impl PreviewState {
             self.initial_overlay.set(None);
             self.nav.set_root_with_transition(idx, NavTransition::None);
         }
+    }
+
+    /// Opens Live Preview starting at `screen_idx` (or the start screen when `None`).
+    ///
+    /// If the chosen screen is an overlay screen, Preview opens on its
+    /// underlying page (`preview_underneath` or start screen) with the overlay
+    /// immediately presented on top so it can be tested in context.
+    pub fn open_at(&self, screen_idx: Option<usize>) {
+        self.prepare_at(screen_idx);
         self.active.set(true);
     }
 
-    /// Opens Live Preview at `source_idx` and plays the configured transition
-    /// to `target_idx` on the first frame after mount.
-    pub fn open_edge_preview(
+    /// Prepares an edge transition replay without changing `active` (used when
+    /// retargeting an already-detached Live Preview window).
+    pub fn prepare_edge_preview(
         &self,
         source_idx: usize,
         target_idx: usize,
@@ -827,7 +859,7 @@ impl PreviewState {
     ) {
         let proj = self.project.get_untracked();
         if source_idx >= proj.screens.len() || target_idx >= proj.screens.len() {
-            self.open_at(None);
+            self.prepare_at(None);
             return;
         }
         self.start_screen.set(source_idx);
@@ -850,6 +882,18 @@ impl PreviewState {
         self.viewport_size.set(initial_viewport);
         self.nav
             .set_root_with_transition(source_idx, NavTransition::None);
+    }
+
+    /// Opens Live Preview at `source_idx` and plays the configured transition
+    /// to `target_idx` on the first frame after mount.
+    pub fn open_edge_preview(
+        &self,
+        source_idx: usize,
+        target_idx: usize,
+        mode: NavMode,
+        transition: NavTransitionKind,
+    ) {
+        self.prepare_edge_preview(source_idx, target_idx, mode, transition);
         self.active.set(true);
     }
 
@@ -1261,12 +1305,6 @@ impl PreviewState {
         self.nav.depth()
     }
 
-    /// Current preview viewport size (primarily for tests).
-    #[cfg(test)]
-    pub fn viewport_size(&self) -> (f32, f32) {
-        self.viewport_size.get_untracked()
-    }
-
     fn trigger_nav(
         &self,
         target_name: &str,
@@ -1296,7 +1334,35 @@ impl PreviewState {
     }
 
     /// Builds the full Live Preview view: minimal HUD bar + centered artboard frame.
+    #[cfg(any(test, target_arch = "wasm32"))]
     pub fn build(&self) -> View {
+        self.build_inner(false, None, None)
+    }
+
+    /// Builds docked Live Preview with a desktop **Pop Out** action wired into the HUD.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn build_docked(&self, on_pop_out: impl Fn() + 'static) -> View {
+        self.build_inner(false, Some(Rc::new(on_pop_out)), None)
+    }
+
+    /// Builds Live Preview inside a detached desktop OS window with a compact HUD
+    /// offering **Dock Back** and **Close** controls.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn build_detached(
+        &self,
+        on_dock_back: impl Fn() + 'static,
+        on_close: impl Fn() + 'static,
+    ) -> View {
+        self.build_inner(true, Some(Rc::new(on_dock_back)), Some(Rc::new(on_close)))
+    }
+
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+    fn build_inner(
+        &self,
+        detached_chrome: bool,
+        on_window_toggle: Option<Rc<dyn Fn()>>,
+        on_detached_close: Option<Rc<dyn Fn()>>,
+    ) -> View {
         let studio = ThemeContext::current_theme();
         let stc = studio.colors();
         let proj = self.project.get();
@@ -1326,6 +1392,124 @@ impl PreviewState {
         let active_node_states = self.node_states.get();
         let _ = self.actions.revision().get();
         let hud_items: Vec<View> = with_control_size(ControlSize::Small, || {
+            #[cfg(not(target_arch = "wasm32"))]
+            if detached_chrome {
+                let back_tip = if can_pop {
+                    "Go back to previous screen"
+                } else {
+                    "At the starting screen"
+                };
+                let mut detached_items: Vec<View> = vec![
+                    widgets::icon_button(lumina_ui::WidgetIcons::builtin().arrow_left, "Back")
+                        .tooltip(back_tip)
+                        .disabled(!can_pop)
+                        .size(15.0)
+                        .build()
+                        .key("preview-detached-back-btn")
+                        .no_shrink()
+                        .on_click(clone!([self.nav => nav], move || {
+                            if can_pop {
+                                nav.back();
+                            }
+                        })),
+                    label(if trail.is_empty() {
+                        "Preview".to_string()
+                    } else {
+                        trail.clone()
+                    })
+                    .typography(studio.text_style(TextTier::Body))
+                    .color(stc.text)
+                    .weight(FontWeight::SemiBold)
+                    .truncate()
+                    .build()
+                    .with_style(|s| s.flex_shrink(1.0).min_width(0.0)),
+                    spacer().into(),
+                ];
+
+                if proj.is_adaptive() {
+                    detached_items.push(
+                        Tooltip::new("Switch between Light and Dark mode for this Follow-OS theme")
+                            .key("preview-appearance-pole")
+                            .placement(OverlayAlignment::Bottom)
+                            .trigger(
+                                widgets::segmented_control_controlled(
+                                    &["Light", "Dark"],
+                                    Some(usize::from(dark)),
+                                    clone!([self.dark_mode => dm], move |idx| dm.set(idx == 1)),
+                                )
+                                .key("preview-appearance-pole")
+                                .label("Preview appearance")
+                                .theme(&*studio)
+                                .build(),
+                            )
+                            .build()
+                            .no_shrink(),
+                    );
+                }
+
+                detached_items.push(
+                    widgets::icon_button(
+                        lumina_ui::WidgetIcons::builtin().refresh,
+                        "Restart preview",
+                    )
+                    .tooltip("Restart preview")
+                    .size(15.0)
+                    .build()
+                    .key("preview-detached-restart-btn")
+                    .no_shrink()
+                    .on_click(clone!([self => st], move || st.restart())),
+                );
+                detached_items.push(
+                    View::new().key("preview-detached-sep").style(
+                        Style::new()
+                            .width(1.0)
+                            .height(18.0)
+                            .background(stc.border)
+                            .flex_shrink(0.0),
+                    ),
+                );
+                let dock_cb = on_window_toggle.clone();
+                detached_items.push(
+                    Tooltip::new("Dock Live Preview back into the main window")
+                        .key("preview-dock-back-btn")
+                        .placement(OverlayAlignment::Bottom)
+                        .trigger(
+                            widgets::button("Dock Back")
+                                .icon(crate::icons::DOCK_BACK_ICON)
+                                .variant(UiButtonVariant::Secondary)
+                                .on_click(move || {
+                                    if let Some(ref cb) = dock_cb {
+                                        cb();
+                                    }
+                                })
+                                .build()
+                                .no_shrink(),
+                        )
+                        .build()
+                        .no_shrink(),
+                );
+                let close_cb = on_detached_close.clone();
+                detached_items.push(
+                    widgets::icon_button(
+                        lumina_ui::WidgetIcons::builtin().close,
+                        "Close Live Preview window",
+                    )
+                    .tooltip("Close Live Preview window")
+                    .size(15.0)
+                    .build()
+                    .key("preview-detached-close-btn")
+                    .no_shrink()
+                    .on_click(clone!([self => st], move || {
+                        if let Some(ref cb) = close_cb {
+                            cb();
+                        } else {
+                            st.close();
+                        }
+                    })),
+                );
+                return detached_items;
+            }
+
             let back_tip = if can_pop {
                 "Go back to previous screen (Esc)"
             } else {
@@ -1343,9 +1527,11 @@ impl PreviewState {
                             .on_click(clone!([self.nav => nav], move || {
                                 nav.back();
                             }))
-                            .build(),
+                            .build()
+                            .no_shrink(),
                     )
-                    .build(),
+                    .build()
+                    .no_shrink(),
                 label(if trail.is_empty() {
                     "Preview".to_string()
                 } else {
@@ -1450,10 +1636,10 @@ impl PreviewState {
                         }),
                     ),
                 );
-                hud_items.push(hstack(vp_btns).gap(Space::Px(2.0)).build());
+                hud_items.push(hstack(vp_btns).gap(Space::Px(2.0)).build().no_shrink());
                 // Visual separator between viewport controls and preview session actions.
                 hud_items.push(
-                    View::new().style(
+                    View::new().key("preview-hud-sep").style(
                         Style::new()
                             .width(1.0)
                             .height(18.0)
@@ -1578,10 +1764,29 @@ impl PreviewState {
                         widgets::button("Restart")
                             .variant(UiButtonVariant::Ghost)
                             .on_click(clone!([self => st], move || st.restart()))
-                            .build(),
+                            .build()
+                            .no_shrink(),
                     )
-                    .build(),
+                    .build()
+                    .no_shrink(),
             );
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let pop_cb = on_window_toggle.clone();
+                hud_items.push(
+                    widgets::icon_button(crate::icons::POP_OUT_ICON, "Pop out Live Preview")
+                        .tooltip("Open Live Preview in a separate window")
+                        .size(15.0)
+                        .build()
+                        .key("preview-pop-out-btn")
+                        .no_shrink()
+                        .on_click(move || {
+                            if let Some(ref cb) = pop_cb {
+                                cb();
+                            }
+                        }),
+                );
+            }
             let exit_tip = crate::keybindings::tooltip_with_shortcut(
                 "Return to design workspace",
                 &self.actions,
@@ -1595,9 +1800,11 @@ impl PreviewState {
                         widgets::button("Exit Preview")
                             .variant(UiButtonVariant::Secondary)
                             .on_click(clone!([self => st], move || st.close()))
-                            .build(),
+                            .build()
+                            .no_shrink(),
                     )
-                    .build(),
+                    .build()
+                    .no_shrink(),
             );
             hud_items
         });
@@ -1611,7 +1818,7 @@ impl PreviewState {
                     .height(HUD_H)
                     .flex_shrink(0.0)
                     .align(AlignItems::Center)
-                    .gap(Space::Md)
+                    .gap(Space::Sm)
                     .padding_vh(Space::Px(0.0), Space::Px(12.0))
                     .background(stc.surface),
             )
@@ -6676,5 +6883,167 @@ mod tests {
             preview.floating_windows.get_untracked().is_empty(),
             "closing preview must clear all secondary preview windows"
         );
+    }
+
+    #[test]
+    fn preview_hud_with_pop_out_and_detached_dock_back_lays_out_cleanly() {
+        use crate::description::{AppearanceMode, KeyboardShortcut, ShortcutModifier};
+        use lumina::layout::TextMeasurer;
+
+        struct FixedCharMeasurer;
+        impl TextMeasurer for FixedCharMeasurer {
+            fn measure_text(
+                &mut self,
+                text: &str,
+                font_size: f32,
+                line_height: f32,
+                _max_width: Option<f32>,
+                _font_weight: Option<u16>,
+                _font_family: Option<&str>,
+            ) -> (f32, f32) {
+                (
+                    text.chars().count() as f32 * (font_size * 0.55),
+                    line_height,
+                )
+            }
+        }
+
+        let mut proj = Project::new("HUD Layout");
+        proj.appearance_mode = AppearanceMode::Adaptive;
+        proj.keyboard_shortcuts.push(KeyboardShortcut::new(
+            "k",
+            vec![ShortcutModifier::Cmd],
+            "open_search",
+        ));
+        proj.screens.push(Screen::new("Detail"));
+
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+        preview.fire_action(&EventAction::navigate_to("Detail"));
+
+        // 1. Docked Live Preview HUD in worst-case populated state at 1280x800.
+        {
+            lumina_ui::reset_build_ids();
+            #[cfg(not(target_arch = "wasm32"))]
+            let view = preview.build_docked(|| {});
+            #[cfg(target_arch = "wasm32")]
+            let view = preview.build();
+
+            let mut tree = lumina::ViewTree::new(view).expect("docked preview tree");
+            tree.compute_layout_with_text(1280.0, 800.0, &mut FixedCharMeasurer)
+                .expect("docked preview layout");
+
+            let (hud_id, hud_b) = tree.view_by_key("preview-hud").expect("preview-hud");
+            assert!(
+                hud_b.width >= 1279.0 && hud_b.height >= 40.0,
+                "docked HUD collapsed: {hud_b:?}"
+            );
+            let (_, sep_b) = tree.view_by_key("preview-sep").expect("preview-sep");
+            assert!(
+                sep_b.width >= 1279.0 && sep_b.height >= 1.0,
+                "horizontal HUD separator collapsed: {sep_b:?}"
+            );
+            let (_, vsep_b) = tree
+                .view_by_key("preview-hud-sep")
+                .expect("preview-hud-sep");
+            assert!(
+                vsep_b.width >= 1.0 && vsep_b.height >= 14.0,
+                "vertical HUD separator collapsed: {vsep_b:?}"
+            );
+
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let (_, pop_b) = tree
+                    .view_by_key("preview-pop-out-btn")
+                    .expect("preview-pop-out-btn");
+                assert!(
+                    pop_b.width >= 20.0 && pop_b.height >= 20.0,
+                    "Pop Out button collapsed: {pop_b:?}"
+                );
+            }
+
+            let mut child_ids = Vec::new();
+            tree.for_each_view(|v| {
+                if v.id() == hud_id {
+                    child_ids = v.child_views().iter().map(|c| c.id()).collect();
+                }
+            });
+            assert!(!child_ids.is_empty(), "docked HUD must have child items");
+            let mut prev_right: Option<f32> = None;
+            for cid in child_ids {
+                let cb = tree.get_bounds(cid).expect("hud child bounds");
+                if let Some(pr) = prev_right {
+                    assert!(
+                        cb.x >= pr - 0.5,
+                        "docked HUD child overlap: prev_right={pr}, next={cb:?}"
+                    );
+                }
+                assert!(
+                    cb.x + cb.width <= 1280.5,
+                    "docked HUD child overflowed 1280px: {cb:?}"
+                );
+                prev_right = Some(cb.x + cb.width);
+            }
+        }
+
+        // 2. Detached Live Preview compact HUD at minimum OS window size (360x420) and 480x640.
+        #[cfg(not(target_arch = "wasm32"))]
+        for (w, h) in [(360.0_f32, 420.0_f32), (480.0_f32, 640.0_f32)] {
+            lumina_ui::reset_build_ids();
+            let view = preview.build_detached(|| {}, || {});
+            let mut tree = lumina::ViewTree::new(view).expect("detached preview tree");
+            tree.compute_layout_with_text(w, h, &mut FixedCharMeasurer)
+                .expect("detached preview layout");
+
+            let (hud_id, hud_b) = tree.view_by_key("preview-hud").expect("detached HUD");
+            assert!(
+                hud_b.width >= w - 1.0 && hud_b.height >= 40.0,
+                "{w}x{h}: detached HUD collapsed: {hud_b:?}"
+            );
+            let (_, sep_b) = tree
+                .view_by_key("preview-detached-sep")
+                .expect("preview-detached-sep");
+            assert!(
+                sep_b.width >= 1.0 && sep_b.height >= 14.0,
+                "{w}x{h}: detached vertical separator collapsed: {sep_b:?}"
+            );
+            let (_, dock_b) = tree
+                .view_by_key("preview-dock-back-btn")
+                .expect("preview-dock-back-btn");
+            assert!(
+                dock_b.width >= 50.0 && dock_b.height >= 20.0,
+                "{w}x{h}: Dock Back button collapsed: {dock_b:?}"
+            );
+            let (_, close_b) = tree
+                .view_by_key("preview-detached-close-btn")
+                .expect("preview-detached-close-btn");
+            assert!(
+                close_b.width >= 20.0 && close_b.height >= 20.0,
+                "{w}x{h}: Close button collapsed: {close_b:?}"
+            );
+
+            let mut child_ids = Vec::new();
+            tree.for_each_view(|v| {
+                if v.id() == hud_id {
+                    child_ids = v.child_views().iter().map(|c| c.id()).collect();
+                }
+            });
+            assert!(!child_ids.is_empty(), "detached HUD must have child items");
+            let mut prev_right: Option<f32> = None;
+            for cid in child_ids {
+                let cb = tree.get_bounds(cid).expect("detached child bounds");
+                if let Some(pr) = prev_right {
+                    assert!(
+                        cb.x >= pr - 0.5,
+                        "{w}x{h}: detached HUD child overlap: prev_right={pr}, next={cb:?}"
+                    );
+                }
+                assert!(
+                    cb.x + cb.width <= w + 0.5,
+                    "{w}x{h}: detached HUD child overflowed {w}px: {cb:?}"
+                );
+                prev_right = Some(cb.x + cb.width);
+            }
+        }
     }
 }

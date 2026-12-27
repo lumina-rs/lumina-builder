@@ -63,18 +63,30 @@ fn format_window_option_label(w: &WindowSummary) -> String {
 
 impl LiveConnectState {
     /// Builds the Live Connect workspace body (`Inspect` 3-pane view or `Trace Scope` tab).
+    #[cfg(test)]
     pub fn build_workspace_view(&self) -> View {
+        self.build_workspace_view_with_window_action(None)
+    }
+
+    /// Builds the Live Connect workspace body with an optional Pop Out / Dock Back handler.
+    pub fn build_workspace_view_with_window_action(
+        &self,
+        on_toggle_detach: Option<Rc<dyn Fn()>>,
+    ) -> View {
         let state = self.clone();
         component("live_connect_root", move || {
-            with_control_size(ControlSize::Small, || state.build_workspace_view_inner())
+            with_control_size(ControlSize::Small, || {
+                state.build_workspace_view_inner(on_toggle_detach.clone())
+            })
         })
         .fill_pane()
     }
 
-    fn build_workspace_view_inner(&self) -> View {
+    fn build_workspace_view_inner(&self, on_toggle_detach: Option<Rc<dyn Fn()>>) -> View {
         let active_tab = self.active_tab.get();
         let connected = matches!(self.status.get(), ConnectionStatus::Connected { .. });
         let recording = self.trace_recording.get();
+        let detached = self.detached.get();
         let remote_windows = self.remote_windows.get();
         let selected_window_id = self.selected_window_id.get();
         let theme = ThemeContext::current_theme();
@@ -87,14 +99,16 @@ impl LiveConnectState {
                 .on_click(clone!([self => s], move || {
                     s.active_tab.set(LiveConnectTab::Inspect);
                 }))
-                .build(),
+                .build()
+                .no_shrink(),
             button("Trace Scope")
                 .variant(ButtonVariant::Ghost)
                 .active(active_tab == LiveConnectTab::Trace)
                 .on_click(clone!([self => s], move || {
                     s.active_tab.set(LiveConnectTab::Trace);
                 }))
-                .build(),
+                .build()
+                .no_shrink(),
         ];
 
         // Multi-window switcher: visible only when the connected app has 2+ open windows.
@@ -117,23 +131,26 @@ impl LiveConnectState {
                 })
                 .collect();
             let switcher = Tooltip::new("Switch inspected window")
+                .key("live-connect-window-switcher")
                 .trigger(
                     hstack(vec![
                         icon(crate::icons::WINDOW_ICON)
                             .size(14.0)
                             .color(tc.text_secondary)
-                            .build(),
+                            .build()
+                            .no_shrink(),
                         select_items_with_state(&win_opts, &self.window_select)
                             .in_toolbar()
-                            .build(),
+                            .build()
+                            .with_style(|s| s.flex_shrink(1.0).min_width(96.0).max_width(220.0)),
                     ])
                     .gap(Space::Xs)
                     .align(AlignItems::Center)
                     .build()
-                    .key("live-connect-window-switcher"),
+                    .with_style(|s| s.flex_shrink(1.0).min_width(114.0).max_width(240.0)),
                 )
                 .build()
-                .no_shrink();
+                .with_style(|s| s.flex_shrink(1.0).min_width(114.0).max_width(240.0));
             bar_items.push(
                 View::new().style(
                     Style::new()
@@ -154,20 +171,23 @@ impl LiveConnectState {
                     button("Stop & Pull Trace")
                         .variant(ButtonVariant::Primary)
                         .on_click(clone!([self => s], move || s.stop_trace_capture()))
-                        .build(),
+                        .build()
+                        .no_shrink(),
                 );
             } else {
                 bar_items.push(
                     button("Record Trace")
                         .variant(ButtonVariant::Secondary)
                         .on_click(clone!([self => s], move || s.start_trace_capture()))
-                        .build(),
+                        .build()
+                        .no_shrink(),
                 );
                 bar_items.push(
                     button("Dump Ring")
                         .variant(ButtonVariant::Ghost)
                         .on_click(clone!([self => s], move || s.dump_trace_ring()))
-                        .build(),
+                        .build()
+                        .no_shrink(),
                 );
             }
         }
@@ -176,22 +196,69 @@ impl LiveConnectState {
             button("Open Trace\u{2026}")
                 .variant(ButtonVariant::Ghost)
                 .on_click(clone!([self => s], move || s.open_trace_file_dialog()))
-                .build(),
+                .build()
+                .no_shrink(),
         );
         if active_tab == LiveConnectTab::Trace && self.has_trace_session() {
             bar_items.push(
                 button("Compare Baseline…")
                     .variant(ButtonVariant::Ghost)
                     .on_click(clone!([self => s], move || s.open_baseline_trace_file_dialog()))
-                    .build(),
+                    .build()
+                    .no_shrink(),
             );
         }
 
-        let top_bar = hstack(bar_items).gap(Space::Xs).build().with_style(|s| {
-            s.padding_vh(Space::Xs, Space::Sm)
-                .background(tc.surface_elevated)
-                .flex_shrink(0.0)
-        });
+        // Desktop-only Pop Out / Dock Back window action.
+        bar_items.push(
+            View::new().key("live-connect-window-sep").style(
+                Style::new()
+                    .width(1.0)
+                    .height(16.0)
+                    .background(tc.border)
+                    .flex_shrink(0.0),
+            ),
+        );
+        if detached {
+            bar_items.push(
+                icon_button(crate::icons::DOCK_BACK_ICON, "Dock Live Connect back")
+                    .tooltip("Dock Live Connect back into the main window")
+                    .size(15.0)
+                    .build()
+                    .key("live-connect-dock-back-btn")
+                    .no_shrink()
+                    .on_click(move || {
+                        if let Some(ref cb) = on_toggle_detach {
+                            cb();
+                        }
+                    }),
+            );
+        } else {
+            bar_items.push(
+                icon_button(crate::icons::POP_OUT_ICON, "Pop out Live Connect")
+                    .tooltip("Open Live Connect in a separate window")
+                    .size(15.0)
+                    .build()
+                    .key("live-connect-pop-out-btn")
+                    .no_shrink()
+                    .on_click(move || {
+                        if let Some(ref cb) = on_toggle_detach {
+                            cb();
+                        }
+                    }),
+            );
+        }
+
+        let top_bar = hstack(bar_items)
+            .gap(Space::Xs)
+            .align(AlignItems::Center)
+            .build()
+            .key("live-connect-top-bar")
+            .with_style(|s| {
+                s.padding_vh(Space::Xs, Space::Sm)
+                    .background(tc.surface_elevated)
+                    .flex_shrink(0.0)
+            });
 
         let body = match active_tab {
             LiveConnectTab::Trace => {
