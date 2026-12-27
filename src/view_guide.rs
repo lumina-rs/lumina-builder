@@ -194,10 +194,13 @@ struct ViewGuideContent {
 fn content_for(mode: WorkspaceMode, actions: &lumina_ui::ActionRegistry) -> ViewGuideContent {
     let preview_tip = match actions.shortcut(keybindings::CANVAS_PREVIEW) {
         Some(sc) => format!(
-            "Press {} anytime to test interactions in Live Preview.",
+            "Press {} anytime for Live Preview, or pop it out into its own desktop window.",
             sc.display()
         ),
-        None => "Click Preview anytime to test interactions in Live Preview.".into(),
+        None => {
+            "Click Preview anytime for Live Preview, or pop it out into its own desktop window."
+                .into()
+        }
     };
     let export_tip = match actions.shortcut(keybindings::FILE_EXPORT) {
         Some(sc) => format!(
@@ -225,13 +228,13 @@ fn content_for(mode: WorkspaceMode, actions: &lumina_ui::ActionRegistry) -> View
                 },
                 ZoneItem {
                     area: "Right",
-                    detail: "Inspector for properties, layout, style overrides, materials, and Events.",
+                    detail: "Inspector for properties, layout, style overrides, 3D & Perspective, materials, and Events.",
                 },
             ],
             steps: &[
                 "Drag a container (VStack/HStack) or widget from the Palette onto the artboard.",
-                "Select any widget to edit its copy, spacing, style, or assigned Material in the Inspector.",
-                "Add Events to wire Navigate To transitions or name Rust handlers for app.rs.",
+                "Select any widget to edit its copy, spacing, style, 3D tilt, or assigned Material in the Inspector.",
+                "Add Events to wire Navigate To transitions, open secondary Window screens, or name Rust handlers for app.rs.",
             ],
             tips: vec![
                 "Hold Space (or press H) to pan the canvas; press V to return to Select.".into(),
@@ -264,7 +267,7 @@ fn content_for(mode: WorkspaceMode, actions: &lumina_ui::ActionRegistry) -> View
                 "Use Preview on any screen or edge to watch the exact transition run live.",
             ],
             tips: vec![
-                "Arrows come from Navigate To actions configured on widget Events in Screens."
+                "Arrows come from Navigate To actions in Screens; dashed arrows open secondary desktop windows."
                     .into(),
                 "Red edges highlight broken links whose target screen was renamed or deleted."
                     .into(),

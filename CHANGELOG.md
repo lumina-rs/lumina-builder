@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Multi-window desktop authoring, Live Preview windows, and signal-native codegen (`description`, `inspector`, `tree_panel`, `canvas`, `flow_view`, `preview`, `design_lint`, `export`):**
+  - Added `ScreenPresentation::Window { title, open_on_launch, allow_multiple, resizable, decorations, transparent, min_width, min_height, max_width, max_height }` and `Project::close_policy: ProjectClosePolicy` (`ExitOnPrimaryClose` / `ExitWhenAllClosed`), omitted from `.lumina` JSON when unset for backwards compatibility.
+  - Added plain-language **Window** presentation controls in the Screen Inspector (`Window Title`, `Open on Launch`, `Allow Multiple Copies`, `Resizable`, `Show Titlebar`, `Transparent Background`, `Minimum Size` / `Maximum Size`) and project **Close Behavior**, `Window` badges in the Screens sidebar, Canvas artboard header, and Flow View cards, plus dashed `"Opens window"` edges in Flow View.
+  - Wired Live Preview on desktop to spawn real native OS windows (`lumina_ui::WindowManager`) for secondary `Window` screens — including automatic launch of `open_on_launch: true` windows on enter and restart, single-instance focus deduplication vs. multi-instance spawning, and `NavigateBack` closing the secondary window — with a floating preview-frame fallback on WebAssembly and headless tests.
+  - Added Design Lint rule `UnreachableSecondaryWindow` (with one-click **Enable Open on Launch** fix) and updated standalone Rust codegen to emit `ClosePolicy`, `.with_window(...)` for `open_on_launch` windows, `cx.open_window(...)` / `cx.focus_window(...)` / `cx.close_window(...)` with per-window `Signal<Option<WindowId>>` tracking on `UiState`, and zero multi-window boilerplate when unused.
+- **Live Connect multi-window targeting (`live_connect`):**
+  - Added `ListWindows` / `SelectWindow` protocol handling (`WindowList`, `WindowSelected`, `WindowSelectFailed`) and a toolbar **Window Switcher** (`Select` dropdown showing window title, `Main` tag, and logical dimensions) that appears automatically whenever the connected app has more than one open OS window and resets selection/wireframe state cleanly across window switches.
+- **Pop-Out / Dock Back desktop windows for Live Preview and Live Connect (`workspace`, `preview`, `live_connect`, `icons`):**
+  - Added Lucide-style `pop_out.svg`, `dock_back.svg`, and `overlay_window.svg` icons and one-click **Pop Out** / **Dock Back** desktop window controls on Live Preview and Live Connect so users can edit the Canvas side-by-side with a live detached Preview or Live Connect inspector window, with live toolbar status indicators and clean docking on OS window close.
+- **Scoped `preserve-3d` & Perspective authoring (`description`, `inspector`, `canvas`, `preview`, `design_lint`, `export`, `validation`):**
+  - Added serializable 3D style fields on `NodeStyle` (`perspective`, `perspective_origin`, `transform_style: TransformStyleKind`, `rotation_x_deg`, `rotation_y_deg`, `rotation_z_deg`, `translate_z`, `backface_visibility: BackfaceVisibilityKind`), omitted from `.lumina` JSON when unset.
+  - Added a collapsed-by-default **3D & Perspective** section in the Style Inspector (`Perspective Depth` presets + custom distance, `Perspective Origin` X/Y, `Keep Children in 3D`, `Tilt X` / `Turn Y` / `Spin Z` / `Depth Offset`, `Hide Back Face`, and `Reset 3D`), live WYSIWYG 3D rendering across Canvas (propagating `preserve_3d` through editor selection wrappers) and Live Preview with a compact **`3D`** selection pill badge, signal-native codegen emitting `.perspective(...)`, `.perspective_origin(...)`, `.preserve_3d()`, `.rotation_3d(Rotation3D::euler(...))`, `.translate_z(...)`, and `.backface_hidden()`, and two Design Lint rules (`Transform3dWithoutPerspective`, `Nested3dFlattenedByParent`) with one-click quick-fixes.
+
+### Changed
+- Bumped dependency floors (and exported `Cargo.toml` template floors) to `lumina-engine 0.3.5`, `lumina-devtools 0.3.1`, and `lumina-ui 0.3.4`.
+
 ## [0.3.3] - 2026-12-26
 
 ### Added

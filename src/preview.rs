@@ -836,6 +836,26 @@ impl PreviewState {
             self.initial_overlay.set(None);
             self.nav.set_root_with_transition(idx, NavTransition::None);
         }
+        self.open_launch_windows(&proj, idx);
+    }
+
+    /// Opens secondary `Window` screens configured with `open_on_launch: true`
+    /// when starting or restarting Live Preview (skipping `initial_idx` when
+    /// previewing a window screen directly).
+    fn open_launch_windows(&self, proj: &Project, initial_idx: usize) {
+        for (i, screen) in proj.screens.iter().enumerate() {
+            if i != initial_idx
+                && matches!(
+                    screen.presentation,
+                    ScreenPresentation::Window {
+                        open_on_launch: true,
+                        ..
+                    }
+                )
+            {
+                self.open_secondary_window(i);
+            }
+        }
     }
 
     /// Opens Live Preview starting at `screen_idx` (or the start screen when `None`).
@@ -918,18 +938,19 @@ impl PreviewState {
         self.pending_edge_fire.set(false);
         self.nav
             .set_root_with_transition(self.start_screen.get(), NavTransition::None);
-        if let Some(ov_idx) = self.initial_overlay.get() {
-            let proj = self.project.get_untracked();
-            if let Some(screen) = proj.screens.get(ov_idx)
-                && screen.is_overlay()
-            {
-                self.push_overlay_entry(
-                    ov_idx,
-                    screen.presentation.clone(),
-                    screen.effective_dismiss_on_backdrop(),
-                );
-            }
+        let proj = self.project.get_untracked();
+        let start_idx = self.start_screen.get();
+        if let Some(ov_idx) = self.initial_overlay.get()
+            && let Some(screen) = proj.screens.get(ov_idx)
+            && screen.is_overlay()
+        {
+            self.push_overlay_entry(
+                ov_idx,
+                screen.presentation.clone(),
+                screen.effective_dismiss_on_backdrop(),
+            );
         }
+        self.open_launch_windows(&proj, start_idx);
     }
 
     /// Exits Live Preview back to the prior workspace mode.
@@ -6883,6 +6904,44 @@ mod tests {
             preview.floating_windows.get_untracked().is_empty(),
             "closing preview must clear all secondary preview windows"
         );
+    }
+
+    #[test]
+    fn preview_open_on_launch_windows_auto_open_and_reopen_on_restart() {
+        let mut proj = Project::new("LaunchWindows");
+        let mut tool = Screen::new("Inspector");
+        tool.presentation = ScreenPresentation::Window {
+            title: Some("Layer Inspector".into()),
+            open_on_launch: true,
+            allow_multiple: false,
+            resizable: true,
+            decorations: true,
+            transparent: false,
+            min_width: None,
+            min_height: None,
+            max_width: None,
+            max_height: None,
+        };
+        let mut manual = Screen::new("Manual");
+        manual.presentation = ScreenPresentation::window();
+        proj.screens.extend([tool, manual]);
+
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+        assert_eq!(
+            preview.floating_windows.get_untracked().len(),
+            1,
+            "open_on_launch window must open automatically when entering Live Preview"
+        );
+        assert_eq!(preview.floating_windows.get_untracked()[0].screen_idx, 1);
+
+        // Restarting closes and re-opens launch windows cleanly.
+        preview.restart();
+        assert_eq!(preview.floating_windows.get_untracked().len(), 1);
+        assert_eq!(preview.floating_windows.get_untracked()[0].screen_idx, 1);
+
+        preview.close();
+        assert!(preview.floating_windows.get_untracked().is_empty());
     }
 
     #[test]
