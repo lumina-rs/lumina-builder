@@ -3457,7 +3457,7 @@ fn cargo_toml(
         dep_version.clone()
     };
     let ui_dep_version = if (has_multi_window || uses_preserve_3d) && dep_version == "0.3" {
-        "0.3.4".to_string()
+        "0.3.5".to_string()
     } else {
         dep_version.clone()
     };

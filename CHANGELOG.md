@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-27
+
 ### Added
 - **Multi-window desktop authoring, Live Preview windows, and signal-native codegen (`description`, `inspector`, `tree_panel`, `canvas`, `flow_view`, `preview`, `design_lint`, `export`):**
   - Added `ScreenPresentation::Window { title, open_on_launch, allow_multiple, resizable, decorations, transparent, min_width, min_height, max_width, max_height }` and `Project::close_policy: ProjectClosePolicy` (`ExitOnPrimaryClose` / `ExitWhenAllClosed`), omitted from `.lumina` JSON when unset for backwards compatibility.
@@ -22,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added a collapsed-by-default **3D & Perspective** section in the Style Inspector (`Perspective Depth` presets + custom distance, `Perspective Origin` X/Y, `Keep Children in 3D`, `Tilt X` / `Turn Y` / `Spin Z` / `Depth Offset`, `Hide Back Face`, and `Reset 3D`), live WYSIWYG 3D rendering across Canvas (propagating `preserve_3d` through editor selection wrappers) and Live Preview with a compact **`3D`** selection pill badge, signal-native codegen emitting `.perspective(...)`, `.perspective_origin(...)`, `.preserve_3d()`, `.rotation_3d(Rotation3D::euler(...))`, `.translate_z(...)`, and `.backface_hidden()`, and two Design Lint rules (`Transform3dWithoutPerspective`, `Nested3dFlattenedByParent`) with one-click quick-fixes.
 
 ### Changed
-- Bumped dependency floors (and exported `Cargo.toml` template floors) to `lumina-engine 0.3.5`, `lumina-devtools 0.3.1`, and `lumina-ui 0.3.4`.
+- Bumped dependency floors (and exported `Cargo.toml` template floors) to `lumina-engine 0.3.5`, `lumina-devtools 0.3.1`, and `lumina-ui 0.3.5` (including the macOS multi-window DevTools wake-hook deadlock fix).
 
 ## [0.3.3] - 2026-12-26
 

@@ -6928,10 +6928,10 @@ fn granular_rebuild_isolation_and_scaling() {
 
         let generated = generate(&proj).expect("multi-window export must succeed");
 
-        // Cargo.toml pins lumina-ui >= 0.3.4 for multi-window APIs.
+        // Cargo.toml pins lumina-ui >= 0.3.5 for multi-window APIs.
         assert!(
-            generated.cargo_toml.contains("version = \"0.3.4\""),
-            "multi-window export must require lumina-ui 0.3.4:\n{}",
+            generated.cargo_toml.contains("version = \"0.3.5\""),
+            "multi-window export must require lumina-ui 0.3.5:\n{}",
             generated.cargo_toml
         );
 
@@ -7096,7 +7096,7 @@ fn granular_rebuild_isolation_and_scaling() {
 
         let generated = generate(&proj).expect("3D export must succeed");
 
-        // Cargo.toml bumps lumina-engine to 0.3.5 and lumina-ui to 0.3.4 for preserve-3d APIs.
+        // Cargo.toml bumps lumina-engine to 0.3.5 and lumina-ui to 0.3.5 for preserve-3d APIs.
         assert!(
             generated.cargo_toml.contains(
                 "lumina = { package = \"lumina-engine\", version = \"0.3.5\", default-features = false }"
@@ -7105,8 +7105,8 @@ fn granular_rebuild_isolation_and_scaling() {
             generated.cargo_toml
         );
         assert!(
-            generated.cargo_toml.contains("version = \"0.3.4\""),
-            "preserve-3d export must require lumina-ui 0.3.4:\n{}",
+            generated.cargo_toml.contains("version = \"0.3.5\""),
+            "preserve-3d export must require lumina-ui 0.3.5:\n{}",
             generated.cargo_toml
         );
 
