@@ -13,13 +13,15 @@ use lumina::{
     AlignItems, Color, CursorStyle, EventResult, FontWeight, JustifyContent, Key, KeyEvent,
     Overflow, Position, Role, Style, StyleOverride, View, clone,
 };
-use lumina_devtools::WidgetSnapshot;
+use lumina_devtools::{WidgetSnapshot, WindowSummary};
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
+use lumina_ui::overlay::Tooltip;
 use lumina_ui::theme::{Space, TextTier, ThemeContext};
 use lumina_ui::widgets::{
-    self, ButtonVariant, ControlSize, ScrollAxis, TreeNode, button, icon_button, panel,
-    scroll_view, split_view, text_input, tree_view, with_control_size,
+    self, ButtonVariant, ControlSize, ScrollAxis, SelectOption, TreeNode, button, icon,
+    icon_button, panel, scroll_view, select_items_with_state, select_option, split_view,
+    text_input, tree_view, with_control_size,
 };
 use lumina_ui::{Radius, component};
 
@@ -37,6 +39,28 @@ const MAX_WIREFRAME_BOXES: usize = 500;
 /// Minimum wireframe pane dimensions when computing the auto-fit scale.
 const WIREFRAME_PADDING: f32 = 24.0;
 
+/// Formats a compact plain-language option label for one remote window in the
+/// Live Connect toolbar switcher (title + logical dimensions + Main tag).
+fn format_window_option_label(w: &WindowSummary) -> String {
+    let scale = if w.scale_factor > 0.0 && w.scale_factor.is_finite() {
+        w.scale_factor
+    } else {
+        1.0
+    };
+    let lw = (f64::from(w.width) / scale).round() as u32;
+    let lh = (f64::from(w.height) / scale).round() as u32;
+    let title = if w.title.trim().is_empty() {
+        "Window"
+    } else {
+        w.title.trim()
+    };
+    if w.is_primary {
+        format!("{title} (Main \u{00B7} {lw}\u{00D7}{lh})")
+    } else {
+        format!("{title} ({lw}\u{00D7}{lh})")
+    }
+}
+
 impl LiveConnectState {
     /// Builds the Live Connect workspace body (`Inspect` 3-pane view or `Trace Scope` tab).
     pub fn build_workspace_view(&self) -> View {
@@ -51,6 +75,8 @@ impl LiveConnectState {
         let active_tab = self.active_tab.get();
         let connected = matches!(self.status.get(), ConnectionStatus::Connected { .. });
         let recording = self.trace_recording.get();
+        let remote_windows = self.remote_windows.get();
+        let selected_window_id = self.selected_window_id.get();
         let theme = ThemeContext::current_theme();
         let tc = theme.colors();
 
@@ -69,8 +95,58 @@ impl LiveConnectState {
                     s.active_tab.set(LiveConnectTab::Trace);
                 }))
                 .build(),
-            spacer().into(),
         ];
+
+        // Multi-window switcher: visible only when the connected app has 2+ open windows.
+        if connected && remote_windows.len() > 1 {
+            let active_idx = selected_window_id
+                .as_deref()
+                .and_then(|sel| remote_windows.iter().position(|w| w.id == sel))
+                .or_else(|| remote_windows.iter().position(|w| w.is_primary))
+                .unwrap_or(0);
+            self.window_select.sync(Some(active_idx));
+            let win_opts: Vec<SelectOption> = remote_windows
+                .iter()
+                .map(|w| {
+                    let target_id = w.id.clone();
+                    select_option(format_window_option_label(w))
+                        .icon(crate::icons::WINDOW_ICON)
+                        .on_select(clone!([self => s, target_id], move || {
+                            s.select_window(target_id.clone());
+                        }))
+                })
+                .collect();
+            let switcher = Tooltip::new("Switch inspected window")
+                .trigger(
+                    hstack(vec![
+                        icon(crate::icons::WINDOW_ICON)
+                            .size(14.0)
+                            .color(tc.text_secondary)
+                            .build(),
+                        select_items_with_state(&win_opts, &self.window_select)
+                            .in_toolbar()
+                            .build(),
+                    ])
+                    .gap(Space::Xs)
+                    .align(AlignItems::Center)
+                    .build()
+                    .key("live-connect-window-switcher"),
+                )
+                .build()
+                .no_shrink();
+            bar_items.push(
+                View::new().style(
+                    Style::new()
+                        .width(1.0)
+                        .height(16.0)
+                        .background(tc.border)
+                        .flex_shrink(0.0),
+                ),
+            );
+            bar_items.push(switcher);
+        }
+
+        bar_items.push(spacer().into());
 
         if connected {
             if recording {

@@ -29,10 +29,10 @@ use base64::Engine as _;
 use lumina::{FileDialog, FileDialogConfig, FileFilter, Signal, clone};
 use lumina_devtools::{
     InspectorCommand, LiveProperty, LivePropertyField, LiveStyleSnapshot, ProtocolMessage,
-    WidgetSnapshot,
+    WidgetSnapshot, WindowSummary,
 };
 use lumina_ui::tools::{TraceScopeCallbacks, TraceScopePanel};
-use lumina_ui::widgets::{TextFieldState, ToastHost};
+use lumina_ui::widgets::{SelectState, TextFieldState, ToastHost};
 use lumina_ui::{MainThreadSender, ScrollController, StateStore};
 use tungstenite::{Error as WsError, Message};
 
@@ -179,6 +179,19 @@ enum LiveEvent {
         session: u64,
         reason: String,
     },
+    WindowList {
+        session: u64,
+        windows: Vec<WindowSummary>,
+        selected_window_id: Option<String>,
+    },
+    WindowSelected {
+        session: u64,
+        window_id: String,
+    },
+    WindowSelectFailed {
+        session: u64,
+        reason: String,
+    },
     Disconnected {
         session: u64,
     },
@@ -273,6 +286,12 @@ pub struct LiveConnectState {
     pub active_tab: Signal<LiveConnectTab>,
     /// Whether the connected app's remote trace flight recorder is actively recording.
     pub trace_recording: Signal<bool>,
+    /// Open windows reported by the connected multi-window app via `ListWindows`.
+    pub remote_windows: Signal<Vec<WindowSummary>>,
+    /// Stable ID of the currently targeted remote window, if known.
+    pub selected_window_id: Signal<Option<String>>,
+    /// Toolbar window switcher dropdown state.
+    pub(super) window_select: SelectState,
     /// Embedded reusable 5-lens Trace Scope panel from `lumina-ui`.
     pub(crate) trace_panel: Rc<RefCell<TraceScopePanel>>,
     /// Per-selected-node UI editor state cache (inputs, popovers, disclosures).
@@ -310,6 +329,9 @@ impl LiveConnectState {
             right_width: Signal::new(320.0),
             active_tab: Signal::new(LiveConnectTab::Inspect),
             trace_recording: Signal::new(false),
+            remote_windows: Signal::new(Vec::new()),
+            selected_window_id: Signal::new(None),
+            window_select: SelectState::new(Some(0)),
             trace_panel: Rc::new(RefCell::new(TraceScopePanel::new())),
             editor_cache: StateStore::new(),
             toasts: ToastHost::new(),
@@ -417,6 +439,8 @@ impl LiveConnectState {
         self.node_style.set(None);
         self.node_style_unavailable.set(None);
         self.total_override_count.set(0);
+        self.remote_windows.set(Vec::new());
+        self.selected_window_id.set(None);
         self.editor_cache.clear();
         self.expanded_paths.set(HashSet::new());
         let initial_url = format!("ws://{bind_addr}");
@@ -486,6 +510,8 @@ impl LiveConnectState {
         self.hovered_id.set(None);
         self.node_style.set(None);
         self.total_override_count.set(0);
+        self.remote_windows.set(Vec::new());
+        self.selected_window_id.set(None);
         self.editor_cache.clear();
         self.expanded_paths.set(HashSet::new());
         self.status.set(ConnectionStatus::Connecting {
@@ -530,6 +556,8 @@ impl LiveConnectState {
         self.hovered_id.set(None);
         self.node_style.set(None);
         self.total_override_count.set(0);
+        self.remote_windows.set(Vec::new());
+        self.selected_window_id.set(None);
         self.editor_cache.clear();
         self.view_active.set(false);
     }
@@ -748,12 +776,27 @@ impl LiveConnectState {
     }
 
     /// Requests a fresh widget tree snapshot (and selected node style, if any)
-    /// from the running app.
+    /// from the running app, and refreshes the remote window list.
     pub fn request_snapshot(&self) {
+        self.send_command(InspectorCommand::ListWindows);
         self.send_command(InspectorCommand::RequestSnapshot);
         if let Some(sel) = self.selected_id.get_untracked() {
             self.send_command(InspectorCommand::RequestNodeStyle { id: sel });
         }
+    }
+
+    /// Requests the current open window list from the connected app.
+    pub fn refresh_windows(&self) {
+        self.send_command(InspectorCommand::ListWindows);
+    }
+
+    /// Switches the remote devtools inspection target to `window_id`.
+    pub fn select_window(&self, window_id: impl Into<String>) {
+        let window_id = window_id.into();
+        if self.selected_window_id.get_untracked().as_deref() == Some(window_id.as_str()) {
+            return;
+        }
+        self.send_command(InspectorCommand::SelectWindow { window_id });
     }
 
     /// Starts a fresh binary flight-recorder trace capture on the connected app.
@@ -931,6 +974,8 @@ impl LiveConnectState {
                     self.node_style.set(None);
                     self.node_style_unavailable.set(None);
                     self.total_override_count.set(0);
+                    self.remote_windows.set(Vec::new());
+                    self.selected_window_id.set(None);
                     self.editor_cache.clear();
                 }
                 LiveEvent::Connected { session, address } if session == active_session => {
@@ -984,6 +1029,42 @@ impl LiveConnectState {
                     self.trace_recording.set(false);
                     self.toasts.error(format!("Trace dump failed: {reason}"));
                 }
+                LiveEvent::WindowList {
+                    session,
+                    windows,
+                    selected_window_id,
+                } if session == active_session => {
+                    self.remote_windows.set(windows);
+                    self.selected_window_id.set(selected_window_id);
+                }
+                LiveEvent::WindowSelected { session, window_id } if session == active_session => {
+                    self.selected_window_id.set(Some(window_id));
+                    self.selected_id.set(None);
+                    self.hovered_id.set(None);
+                    self.node_style.set(None);
+                    self.node_style_unavailable.set(None);
+                    self.editor_cache.clear();
+                    self.expanded_paths.set(HashSet::new());
+                    {
+                        let mut rt = self.runtime.borrow_mut();
+                        rt.selected_fingerprint = None;
+                        rt.last_revealed_path = None;
+                        rt.last_sent_hover = None;
+                        rt.auto_expanded_initial = false;
+                    }
+                    self.send_command(InspectorCommand::RequestSnapshot);
+                }
+                LiveEvent::WindowSelectFailed { session, reason } if session == active_session => {
+                    let detail = reason.trim();
+                    if detail.is_empty() {
+                        self.toasts
+                            .warning("The selected window is no longer open.");
+                    } else {
+                        self.toasts
+                            .warning(format!("Could not switch inspected window: {detail}"));
+                    }
+                    self.refresh_windows();
+                }
                 LiveEvent::Disconnected { session } if session == active_session => {
                     self.clear_runtime_handles();
                     self.status.set(ConnectionStatus::Disconnected);
@@ -994,6 +1075,8 @@ impl LiveConnectState {
                     self.node_style.set(None);
                     self.node_style_unavailable.set(None);
                     self.total_override_count.set(0);
+                    self.remote_windows.set(Vec::new());
+                    self.selected_window_id.set(None);
                     self.editor_cache.clear();
                 }
                 LiveEvent::Error {
@@ -1479,8 +1562,10 @@ fn drive_ws_session(
     events: &Arc<Mutex<EventQueue>>,
     main_sender: &Option<MainThreadSender>,
 ) -> SessionEnd {
-    // Ask immediately for an initial frame in case the target app is idle.
+    // Ask immediately for an initial frame (kept first for protocol compatibility)
+    // and the remote window list so multi-window targets populate the switcher.
     let _ = send_ws_command(ws, InspectorCommand::RequestSnapshot);
+    let _ = send_ws_command(ws, InspectorCommand::ListWindows);
 
     loop {
         if stop_flag.load(Ordering::Relaxed) {
@@ -1573,6 +1658,34 @@ fn drive_ws_session(
                                     events,
                                     main_sender,
                                     LiveEvent::TraceDumpFailed { session, reason },
+                                );
+                            }
+                            ProtocolMessage::WindowList {
+                                windows,
+                                selected_window_id,
+                            } => {
+                                push_event(
+                                    events,
+                                    main_sender,
+                                    LiveEvent::WindowList {
+                                        session,
+                                        windows,
+                                        selected_window_id,
+                                    },
+                                );
+                            }
+                            ProtocolMessage::WindowSelected { window_id } => {
+                                push_event(
+                                    events,
+                                    main_sender,
+                                    LiveEvent::WindowSelected { session, window_id },
+                                );
+                            }
+                            ProtocolMessage::WindowSelectFailed { reason, .. } => {
+                                push_event(
+                                    events,
+                                    main_sender,
+                                    LiveEvent::WindowSelectFailed { session, reason },
                                 );
                             }
                             _ => {}

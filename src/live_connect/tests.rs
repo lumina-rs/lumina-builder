@@ -1078,7 +1078,7 @@ fn listen_mode_accepts_browser_client_and_survives_page_reload() {
         "builder should transition to Connected when browser dials in"
     );
 
-    // Builder immediately requests an initial snapshot.
+    // Builder immediately requests an initial snapshot and the window list.
     let first_msg = browser_ws.read().expect("initial RequestSnapshot");
     assert!(
         matches!(
@@ -1090,6 +1090,18 @@ fn listen_mode_accepts_browser_client_and_survives_page_reload() {
                 )
         ),
         "expected RequestSnapshot from builder, got {first_msg:?}"
+    );
+    let second_msg = browser_ws.read().expect("initial ListWindows");
+    assert!(
+        matches!(
+            second_msg,
+            tungstenite::Message::Text(ref t)
+                if matches!(
+                    serde_json::from_str::<ProtocolMessage>(t),
+                    Ok(ProtocolMessage::Command(InspectorCommand::ListWindows))
+                )
+        ),
+        "expected ListWindows from builder, got {second_msg:?}"
     );
 
     // Browser sends a snapshot.
@@ -1331,4 +1343,120 @@ fn live_connect_trace_tab_loads_binary_capture_and_lays_out() {
         bounds.width >= 1200.0 && bounds.height >= 760.0,
         "expected Live Connect Trace workspace to fill host pane, got {bounds:?}"
     );
+}
+
+#[test]
+fn loopback_multi_window_list_select_snapshot_refresh_and_closed_error() {
+    use lumina_devtools::WindowSummary;
+
+    let mut server = DevToolsServer::new(0);
+    server.set_windows(
+        vec![
+            WindowSummary::new("primary", "Main Editor", 2560, 1440, 2.0, true, true),
+            WindowSummary::new("window-2", "Inspector", 800, 1200, 2.0, false, false),
+        ],
+        Some("primary".into()),
+    );
+    server.start().expect("start devtools server");
+    let port = server.port();
+
+    let state = LiveConnectState::new();
+    state.connect(&format!("127.0.0.1:{port}"));
+
+    // Connect triggers ListWindows automatically and populates remote_windows + selected_window_id.
+    assert!(
+        eventually(Duration::from_secs(3), || {
+            let _ = server.take_pending_window_select();
+            state.poll_events();
+            state.is_connected() && state.remote_windows.get_untracked().len() == 2
+        }),
+        "client should receive WindowList on connect"
+    );
+    assert_eq!(
+        state.selected_window_id.get_untracked().as_deref(),
+        Some("primary")
+    );
+
+    // Seed a stale selection + node style to verify switching clears them cleanly.
+    state.apply_snapshot(sample_snapshot(10));
+    state.select_node(Some(12));
+    assert_eq!(state.selected_id.get_untracked(), Some(12));
+    let _ = server.drain_input(None);
+    let _ = server.drain_inspector_commands();
+
+    // Switch to the secondary window -> server receives SelectWindow("window-2").
+    state.select_window("window-2");
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            server.take_pending_window_select().as_deref() == Some("window-2")
+        }),
+        "server should receive SelectWindow(window-2)"
+    );
+
+    // Server acknowledges switch; client updates selected_window_id, clears stale selection,
+    // and requests a fresh Snapshot.
+    server.send_window_selected("window-2");
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            state.poll_events();
+            state.selected_window_id.get_untracked().as_deref() == Some("window-2")
+        }),
+        "client should apply WindowSelected(window-2)"
+    );
+    assert_eq!(
+        state.selected_id.get_untracked(),
+        None,
+        "switching windows must clear stale selected widget ID"
+    );
+    assert!(
+        state.node_style.get_untracked().is_none(),
+        "switching windows must clear stale node style"
+    );
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            let _ = server.drain_input(None);
+            server
+                .drain_inspector_commands()
+                .iter()
+                .any(|c| matches!(c, InspectorCommand::RequestSnapshot))
+        }),
+        "client must request a fresh Snapshot after WindowSelected"
+    );
+
+    // Selecting a closed window triggers WindowSelectFailed -> client refreshes ListWindows.
+    server.set_windows(
+        vec![WindowSummary::new(
+            "primary",
+            "Main Editor",
+            2560,
+            1440,
+            2.0,
+            true,
+            true,
+        )],
+        Some("primary".into()),
+    );
+    state.select_window("window-99");
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            server.take_pending_window_select().as_deref() == Some("window-99")
+        }),
+        "server should receive SelectWindow(window-99)"
+    );
+    server.send_window_select_failed("window-99", "Window is no longer open");
+    assert!(
+        eventually(Duration::from_secs(2), || {
+            let _ = server.take_pending_window_select();
+            state.poll_events();
+            state.remote_windows.get_untracked().len() == 1
+        }),
+        "WindowSelectFailed must trigger a ListWindows refresh"
+    );
+    assert_eq!(
+        state.selected_window_id.get_untracked().as_deref(),
+        Some("primary")
+    );
+
+    state.disconnect();
+    server.stop();
 }
