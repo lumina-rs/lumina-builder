@@ -25,7 +25,8 @@ use crate::description::{
     AccessibleRole, AppearanceMode, BadgeVariant, ButtonVariant, ColorValue, ConfirmationGuard,
     DEVICE_PRESETS, DeviceCategory, Edges, FontWeight, GuardVariant, HighContrastMode, Project,
     RepeaterBinding, ResponsiveSizeClass, Screen, TextTier as DescTextTier, TooltipConfig,
-    TooltipPlacement, ValidationRule, ValidationType, Widget, WidgetNode, resolve_binding_value,
+    TooltipPlacement, TransformStyleKind, ValidationRule, ValidationType, Widget, WidgetNode,
+    resolve_binding_value,
 };
 use crate::focus_overlay::{analyze_screen_focus_with_direction, is_reading_order_backtrack};
 use crate::theme_editor::{ContrastAudit, ThemeDocument, ThemeLayer, ThemePole};
@@ -109,6 +110,8 @@ pub enum LintRuleId {
     OverlappingWidgets,
     ValidationErrorClipped,
     ExpensiveMaterialStack,
+    Transform3dWithoutPerspective,
+    Nested3dFlattenedByParent,
     BodyFontSizeRange,
     LineLengthTooLong,
     CrampedTextPadding,
@@ -148,6 +151,8 @@ impl LintRuleId {
             Self::OverlappingWidgets => "layout.overlapping_widgets",
             Self::ValidationErrorClipped => "layout.validation_error_clipped",
             Self::ExpensiveMaterialStack => "layout.expensive_material_stack",
+            Self::Transform3dWithoutPerspective => "layout.transform_3d_without_perspective",
+            Self::Nested3dFlattenedByParent => "layout.nested_3d_flattened",
             Self::BodyFontSizeRange => "readability.body_font_size",
             Self::LineLengthTooLong => "readability.line_length",
             Self::CrampedTextPadding => "readability.cramped_padding",
@@ -320,6 +325,14 @@ pub enum LintFix {
     EnableOverlayBackdropDismiss { screen_idx: usize },
     /// Enable `open_on_launch = true` on an unreachable secondary window screen.
     EnableWindowOpenOnLaunch { screen_idx: usize },
+    /// Set `perspective = Some(distance)` on the nearest parent container of a 3D node.
+    AddParentPerspective {
+        screen_idx: usize,
+        node_id: String,
+        distance: f32,
+    },
+    /// Enable `TransformStyleKind::Preserve3d` on an ancestor container that flattens nested 3D.
+    EnablePreserve3d { screen_idx: usize, node_id: String },
     /// Add a default destructive confirmation guard for a destructive event.
     AddConfirmationGuard { event: String },
     /// Remove an orphaned toast reaction.
@@ -358,6 +371,8 @@ impl LintFix {
             Self::AddRequiredValidation { .. } => "Add Validation",
             Self::EnableOverlayBackdropDismiss { .. } => "Allow Backdrop Dismiss",
             Self::EnableWindowOpenOnLaunch { .. } => "Enable Open on Launch",
+            Self::AddParentPerspective { .. } => "Add 800 pixel perspective to parent",
+            Self::EnablePreserve3d { .. } => "Enable Keep Children in 3D on parent",
             Self::AddConfirmationGuard { .. } => "Add Guard",
             Self::RemoveOrphanedToast { .. }
             | Self::RemoveOrphanedGuard { .. }
@@ -603,6 +618,37 @@ impl LintFix {
                     && !*open_on_launch
                 {
                     *open_on_launch = true;
+                    return true;
+                }
+                false
+            }
+            Self::AddParentPerspective {
+                screen_idx,
+                node_id,
+                distance,
+            } => {
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                    && node.style.perspective.is_none()
+                {
+                    node.style.perspective = Some(*distance);
+                    return true;
+                }
+                false
+            }
+            Self::EnablePreserve3d {
+                screen_idx,
+                node_id,
+            } => {
+                if let Some(node) = project
+                    .screens
+                    .get_mut(*screen_idx)
+                    .and_then(|s| s.root.find_node_mut(node_id))
+                    && node.style.transform_style != Some(TransformStyleKind::Preserve3d)
+                {
+                    node.style.transform_style = Some(TransformStyleKind::Preserve3d);
                     return true;
                 }
                 false
@@ -1165,6 +1211,7 @@ fn evaluate_project_inner<'a>(
             None,
             None,
             base_direction,
+            Ancestor3dContext::default(),
             &mut ctx,
         );
 
@@ -1542,6 +1589,13 @@ struct ScrollClipAncestor {
     direction: ResolvedDirection,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Ancestor3dContext<'a> {
+    has_perspective: bool,
+    nearest_container_id: Option<&'a str>,
+    flattening_3d_ancestor: Option<(&'a str, &'a str)>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn walk_node(
     node: &WidgetNode,
@@ -1554,6 +1608,7 @@ fn walk_node(
     adjacent_label: Option<&str>,
     scroll_ancestor: Option<&ScrollClipAncestor>,
     parent_direction: ResolvedDirection,
+    anc_3d: Ancestor3dContext<'_>,
     ctx: &mut WalkContext<'_>,
 ) {
     if node.hidden {
@@ -1579,6 +1634,7 @@ fn walk_node(
                 adjacent_label,
                 scroll_ancestor,
                 parent_direction,
+                anc_3d,
                 ctx,
             );
         }
@@ -1643,6 +1699,53 @@ fn walk_node(
     } else {
         blur_depth
     };
+
+    // ── 3D & Perspective hierarchy lints ────────────────────────────────
+    let eff_3d_style = node.effective_style(ctx.size_class);
+    if eff_3d_style.has_foreshortened_3d() && !anc_3d.has_perspective {
+        let fix = anc_3d
+            .nearest_container_id
+            .map(|parent_id| LintFix::AddParentPerspective {
+                screen_idx: ctx.screen_idx,
+                node_id: parent_id.to_string(),
+                distance: 800.0,
+            });
+        push_issue(
+            ctx.project,
+            ctx.issues,
+            LintRuleId::Transform3dWithoutPerspective,
+            LintSeverity::Warning,
+            LintCategory::Layout,
+            node_target(ctx, node, &node_name, state_name),
+            node_key(ctx.screen_idx, &node.id.0, state_name),
+            format!("3D transform on \"{node_name}\" has no perspective camera"),
+            format!(
+                "\"{node_name}\" uses 3D tilt or depth offset without an ancestor perspective distance, so foreshortening will appear flat. Add a perspective depth to its parent container."
+            ),
+            fix,
+        );
+    }
+    if eff_3d_style.has_3d_transform()
+        && let Some((ancestor_id, ancestor_name)) = anc_3d.flattening_3d_ancestor
+    {
+        push_issue(
+            ctx.project,
+            ctx.issues,
+            LintRuleId::Nested3dFlattenedByParent,
+            LintSeverity::Warning,
+            LintCategory::Layout,
+            node_target(ctx, node, &node_name, state_name),
+            node_key(ctx.screen_idx, &node.id.0, state_name),
+            format!("Nested 3D transform on \"{node_name}\" is flattened by \"{ancestor_name}\""),
+            format!(
+                "\"{node_name}\" sits inside \"{ancestor_name}\", which also uses a 3D transform without Keep Children in 3D enabled. Enable Keep Children in 3D on \"{ancestor_name}\" so nested depth composes properly."
+            ),
+            Some(LintFix::EnablePreserve3d {
+                screen_idx: ctx.screen_idx,
+                node_id: ancestor_id.to_string(),
+            }),
+        );
+    }
 
     // ── Text contrast across all active theme poles (§1.8) ──────────────
     if !is_disabled {
@@ -1765,6 +1868,21 @@ fn walk_node(
             next
         })
     };
+    let child_anc_3d = Ancestor3dContext {
+        has_perspective: anc_3d.has_perspective || eff_3d_style.perspective.is_some(),
+        nearest_container_id: if node.widget.is_container() {
+            Some(node.id.0.as_str())
+        } else {
+            anc_3d.nearest_container_id
+        },
+        flattening_3d_ancestor: if eff_3d_style.has_3d_transform()
+            && eff_3d_style.transform_style != Some(TransformStyleKind::Preserve3d)
+        {
+            Some((node.id.0.as_str(), node_name.as_str()))
+        } else {
+            anc_3d.flattening_3d_ancestor
+        },
+    };
     for (child_idx, child) in node.children.iter().enumerate() {
         let adj = infer_adjacent_label(&node.children, child_idx);
         let child_anc = child_scroll_base.as_ref().map(|base| {
@@ -1797,6 +1915,7 @@ fn walk_node(
             adj.as_deref(),
             child_anc.as_ref(),
             node_direction,
+            child_anc_3d,
             ctx,
         );
     }
@@ -1814,6 +1933,7 @@ fn walk_node(
             adjacent_label,
             scroll_ancestor,
             parent_direction,
+            anc_3d,
             ctx,
         );
     }
@@ -4974,6 +5094,136 @@ mod tests {
                 .active_issues()
                 .all(|i| i.rule != LintRuleId::UnreachableSecondaryWindow),
             "incoming NavigateTo trigger must clear UnreachableSecondaryWindow"
+        );
+    }
+
+    #[test]
+    fn transform_3d_without_perspective_warns_and_quick_fix_adds_parent_perspective() {
+        let mut project = Project::new("3D Perspective Lint");
+        let root_id = project.screens[0].root.id.0.clone();
+
+        // Direct child with Y tilt and no ancestor perspective -> warns with fix on screen root.
+        let tilted_card = WidgetNode::new(Widget::Panel { glass: None })
+            .with_name("Hero Card")
+            .with_style(NodeStyle {
+                rotation_y_deg: Some(25.0),
+                ..NodeStyle::default()
+            });
+        let card_id = tilted_card.id.0.clone();
+        project.screens[0].root.children.push(tilted_card);
+
+        // Pure Z spin does NOT require perspective.
+        let flat_spin = WidgetNode::new(Widget::Label {
+            text: "Flat Spin".into(),
+        })
+        .with_style(NodeStyle {
+            rotation_z_deg: Some(15.0),
+            ..NodeStyle::default()
+        });
+        let spin_id = flat_spin.id.0.clone();
+        project.screens[0].root.children.push(flat_spin);
+
+        let report = evaluate_project(&project, None);
+        let issue = report
+            .active_issues()
+            .find(|i| {
+                i.rule == LintRuleId::Transform3dWithoutPerspective
+                    && i.target.node_id() == Some(&card_id)
+            })
+            .expect("tilted card without ancestor perspective must warn");
+        assert_eq!(issue.severity, LintSeverity::Warning);
+        assert_eq!(issue.category, LintCategory::Layout);
+        assert!(
+            report.active_issues().all(|i| {
+                !(i.rule == LintRuleId::Transform3dWithoutPerspective
+                    && i.target.node_id() == Some(&spin_id))
+            }),
+            "pure Z rotation should not trigger Transform3dWithoutPerspective"
+        );
+
+        let fix = issue
+            .fix
+            .clone()
+            .expect("Transform3dWithoutPerspective must offer a parent perspective quick-fix");
+        assert_eq!(fix.label(), "Add 800 pixel perspective to parent");
+        assert!(fix.apply(&mut project));
+        assert_eq!(
+            project.screens[0]
+                .root
+                .find_node(&root_id)
+                .expect("root")
+                .style
+                .perspective,
+            Some(800.0)
+        );
+
+        let after_fix = evaluate_project(&project, None);
+        assert!(
+            after_fix
+                .active_issues()
+                .all(|i| i.rule != LintRuleId::Transform3dWithoutPerspective),
+            "applying parent perspective quick-fix must resolve warning"
+        );
+    }
+
+    #[test]
+    fn nested_3d_flattened_by_parent_warns_and_quick_fix_enables_preserve_3d() {
+        let mut project = Project::new("Nested 3D Lint");
+        project.screens[0].root.style.perspective = Some(800.0);
+
+        let mut card = WidgetNode::new(Widget::Panel { glass: Some(10.0) })
+            .with_name("Tilted Card")
+            .with_style(NodeStyle {
+                rotation_y_deg: Some(20.0),
+                ..NodeStyle::default()
+            });
+        let card_id = card.id.0.clone();
+
+        let floating = WidgetNode::new(Widget::Label {
+            text: "Elevated".into(),
+        })
+        .with_name("Elevated Badge")
+        .with_style(NodeStyle {
+            translate_z: Some(32.0),
+            ..NodeStyle::default()
+        });
+        let floating_id = floating.id.0.clone();
+        card.children.push(floating);
+        project.screens[0].root.children.push(card);
+
+        let report = evaluate_project(&project, None);
+        let issue = report
+            .active_issues()
+            .find(|i| {
+                i.rule == LintRuleId::Nested3dFlattenedByParent
+                    && i.target.node_id() == Some(&floating_id)
+            })
+            .expect("nested 3D child inside flat 3D parent must warn");
+        assert_eq!(issue.severity, LintSeverity::Warning);
+        assert_eq!(issue.category, LintCategory::Layout);
+
+        let fix = issue
+            .fix
+            .clone()
+            .expect("Nested3dFlattenedByParent must offer preserve-3d quick-fix");
+        assert_eq!(fix.label(), "Enable Keep Children in 3D on parent");
+        assert!(fix.apply(&mut project));
+        assert_eq!(
+            project.screens[0]
+                .root
+                .find_node(&card_id)
+                .expect("card")
+                .style
+                .transform_style,
+            Some(TransformStyleKind::Preserve3d)
+        );
+
+        let after_fix = evaluate_project(&project, None);
+        assert!(
+            after_fix
+                .active_issues()
+                .all(|i| i.rule != LintRuleId::Nested3dFlattenedByParent),
+            "enabling preserve-3d on parent must resolve Nested3dFlattenedByParent"
         );
     }
 }

@@ -28,11 +28,11 @@ use crate::assets::IconRegistry;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::assets::{is_svg_bytes, is_svg_source};
 use crate::description::{
-    BadgeVariant, ButtonVariant, ColorValue, ComponentDef, ComponentId, ComponentPropKind,
-    ComponentPropValue, Dimension, Edges, EventAction, FontWeight, ImageFit, ImageLoopMode,
-    MaterialDef, MaterialRef, NodeStyle, ResponsiveSizeClass, TableColumnDef, TextTier,
-    TextureMaskMode, TextureMaskStyle, TooltipPlacement, ValidationRule, ValidationTrigger,
-    ValidationType, Widget, WidgetNode, parse_prop_binding,
+    BackfaceVisibilityKind, BadgeVariant, ButtonVariant, ColorValue, ComponentDef, ComponentId,
+    ComponentPropKind, ComponentPropValue, Dimension, Edges, EventAction, FontWeight, ImageFit,
+    ImageLoopMode, MaterialDef, MaterialRef, NodeStyle, ResponsiveSizeClass, TableColumnDef,
+    TextTier, TextureMaskMode, TextureMaskStyle, TooltipPlacement, TransformStyleKind,
+    ValidationRule, ValidationTrigger, ValidationType, Widget, WidgetNode, parse_prop_binding,
 };
 use crate::materials::emit_material_expr;
 
@@ -1874,13 +1874,13 @@ impl<'a> Lowerer<'a> {
     /// Combines base `NodeStyle` statements with any per-size-class `NodeStyle`
     /// overrides inside a `match width_class()` statement (§1.10).
     fn responsive_style_stmts(&mut self, node: &WidgetNode, ctx: &mut NodeContext) -> Vec<String> {
-        let mut stmts = self.style_stmts(&node.style, node, ctx);
+        let mut stmts = self.style_stmts(&node.style, None, node, ctx);
         let mut class_blocks: Vec<(ResponsiveSizeClass, Vec<String>)> = Vec::new();
         for class in ResponsiveSizeClass::ALL {
             if let Some(ov) = node.responsive_override(class)
                 && !ov.style.is_empty()
             {
-                let ov_stmts = self.style_stmts(&ov.style, node, ctx);
+                let ov_stmts = self.style_stmts(&ov.style, Some(&node.style), node, ctx);
                 if !ov_stmts.is_empty() {
                     class_blocks.push((class, ov_stmts));
                 }
@@ -3690,6 +3690,7 @@ impl<'a> Lowerer<'a> {
     fn style_stmts(
         &mut self,
         style: &NodeStyle,
+        base_style: Option<&NodeStyle>,
         node: &WidgetNode,
         ctx: &mut NodeContext,
     ) -> Vec<String> {
@@ -3901,6 +3902,70 @@ impl<'a> Lowerer<'a> {
         }
         if let Some(dir) = style.direction {
             out.push(format!("s = s.direction({});", dir.rust_expr()));
+        }
+        // 3D & Perspective
+        let is_override = base_style.is_some();
+        if let Some(d) = style.perspective {
+            out.push(format!("s = s.perspective({});", float(d.max(1.0))));
+        }
+        if let Some([ox, oy]) = style.perspective_origin
+            && (is_override || (ox - 0.5).abs() > 1e-4 || (oy - 0.5).abs() > 1e-4)
+        {
+            out.push(format!(
+                "s = s.perspective_origin({}, {});",
+                float(ox),
+                float(oy)
+            ));
+        }
+        match style.transform_style {
+            Some(TransformStyleKind::Preserve3d) => {
+                out.push("s = s.preserve_3d();".to_string());
+            }
+            Some(TransformStyleKind::Flat) if is_override => {
+                out.push("s = s.transform_style(TransformStyle::Flat);".to_string());
+            }
+            _ => {}
+        }
+        if style.rotation_x_deg.is_some()
+            || style.rotation_y_deg.is_some()
+            || style.rotation_z_deg.is_some()
+        {
+            let rx = style
+                .rotation_x_deg
+                .or_else(|| base_style.and_then(|b| b.rotation_x_deg))
+                .unwrap_or(0.0);
+            let ry = style
+                .rotation_y_deg
+                .or_else(|| base_style.and_then(|b| b.rotation_y_deg))
+                .unwrap_or(0.0);
+            let rz = style
+                .rotation_z_deg
+                .or_else(|| base_style.and_then(|b| b.rotation_z_deg))
+                .unwrap_or(0.0);
+            if rx.abs() > 1e-4 || ry.abs() > 1e-4 || rz.abs() > 1e-4 {
+                out.push(format!(
+                    "s = s.rotation_3d(Rotation3D::euler({}, {}, {}));",
+                    float(rx),
+                    float(ry),
+                    float(rz)
+                ));
+            } else if is_override {
+                out.push("s = s.rotation_3d(Rotation3D::None);".to_string());
+            }
+        }
+        if let Some(z) = style.translate_z
+            && (is_override || z.abs() > 1e-4)
+        {
+            out.push(format!("s = s.translate_z({});", float(z)));
+        }
+        match style.backface_visibility {
+            Some(BackfaceVisibilityKind::Hidden) => {
+                out.push("s = s.backface_hidden();".to_string());
+            }
+            Some(BackfaceVisibilityKind::Visible) if is_override => {
+                out.push("s = s.backface_visibility(BackfaceVisibility::Visible);".to_string());
+            }
+            _ => {}
         }
         // A widget that has its own disabled state uses it — the theme draws
         // the control as disabled and stops it responding. Anything else is

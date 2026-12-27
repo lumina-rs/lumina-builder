@@ -12,10 +12,11 @@ use lumina_ui::widgets::{
 };
 
 use crate::description::{
-    AlignItems, BorderColors, ColorValue, ControlSize as DescControlSize, Dimension, Edges,
-    FontWeight as DescFontWeight, ImageFit, JustifyContent, LayoutDirection, MaterialDef,
-    MaterialPreset, MaterialRef, NodeStyle, Project, ShadowToken, TextTier as DescTextTier,
-    TextureMaskFit, TextureMaskMode, TextureMaskStyle, Widget,
+    AlignItems, BackfaceVisibilityKind, BorderColors, ColorValue, ControlSize as DescControlSize,
+    Dimension, Edges, FontWeight as DescFontWeight, ImageFit, JustifyContent, LayoutDirection,
+    MaterialDef, MaterialPreset, MaterialRef, NodeStyle, Project, ShadowToken,
+    TextTier as DescTextTier, TextureMaskFit, TextureMaskMode, TextureMaskStyle,
+    TransformStyleKind, Widget,
 };
 use crate::edit;
 use crate::materials::unique_material_name;
@@ -903,7 +904,7 @@ pub(super) fn widget_uses_text(widget: &Widget) -> bool {
 }
 
 /// Counts active (non-default) overrides in each style subsection.
-pub(super) fn style_override_counts(style: &NodeStyle) -> [(&'static str, usize); 7] {
+pub(super) fn style_override_counts(style: &NodeStyle) -> [(&'static str, usize); 8] {
     let dim_count = [
         style.width.is_some(),
         style.height.is_some(),
@@ -934,6 +935,19 @@ pub(super) fn style_override_counts(style: &NodeStyle) -> [(&'static str, usize)
     .into_iter()
     .filter(|&b| b)
     .count();
+    let three_d_count = [
+        style.perspective.is_some(),
+        style.perspective_origin.is_some(),
+        style.transform_style.is_some(),
+        style.rotation_x_deg.is_some(),
+        style.rotation_y_deg.is_some(),
+        style.rotation_z_deg.is_some(),
+        style.translate_z.is_some(),
+        style.backface_visibility.is_some(),
+    ]
+    .into_iter()
+    .filter(|&b| b)
+    .count();
     let text_count = [
         style.text_tier.is_some(),
         style.font_size.is_some(),
@@ -957,6 +971,7 @@ pub(super) fn style_override_counts(style: &NodeStyle) -> [(&'static str, usize)
         ("Spacing", spacing_count),
         ("Flex", flex_count),
         ("Visual", visual_count),
+        ("3D & Perspective", three_d_count),
         ("Text", text_count),
         ("Alignment", align_count),
         ("Interaction", interaction_count),
@@ -1612,6 +1627,393 @@ pub(super) fn texture_mask_editor(
     vstack(rows).gap(Space::Xs).build().fill_width()
 }
 
+/// Builds the controls inside the collapsed-by-default `"3D & Perspective"`
+/// style section: container camera controls for containers, 3D Euler tilt and
+/// depth offset for all widgets, and a one-click Reset 3D action when active.
+fn build_three_d_section_rows(
+    ctx: NodeEditorCtx<'_>,
+    widget: &Widget,
+    style: &NodeStyle,
+) -> Vec<View> {
+    let theme = ctx.theme;
+    let mut rows: Vec<View> = Vec::new();
+
+    let show_camera = widget.is_container()
+        || style.perspective.is_some()
+        || style.perspective_origin.is_some()
+        || style.transform_style.is_some();
+
+    if show_camera {
+        rows.push(
+            label("Container Camera")
+                .caption()
+                .weight(lumina::FontWeight::SemiBold)
+                .build(),
+        );
+
+        // Perspective Depth preset selector
+        let preset_idx = match style.perspective {
+            None => 0usize,
+            Some(d) if (d - 1200.0).abs() < 0.5 => 1,
+            Some(d) if (d - 800.0).abs() < 0.5 => 2,
+            Some(d) if (d - 500.0).abs() < 0.5 => 3,
+            Some(_) => 4,
+        };
+        let current_depth = style.perspective.unwrap_or(800.0).clamp(100.0, 4000.0);
+        let depth_opts = vec![
+            select_option("Off").on_select({
+                let handle = ctx.handle();
+                move || {
+                    handle.update_style(|s| {
+                        s.perspective = None;
+                        s.perspective_origin = None;
+                    });
+                }
+            }),
+            select_option("Subtle (1200)").on_select({
+                let handle = ctx.handle();
+                move || {
+                    handle.update_style(|s| s.perspective = Some(1200.0));
+                }
+            }),
+            select_option("Medium (800)").on_select({
+                let handle = ctx.handle();
+                move || {
+                    handle.update_style(|s| s.perspective = Some(800.0));
+                }
+            }),
+            select_option("Strong (500)").on_select({
+                let handle = ctx.handle();
+                move || {
+                    handle.update_style(|s| s.perspective = Some(500.0));
+                }
+            }),
+            select_option("Custom").on_select({
+                let handle = ctx.handle();
+                let seed = if matches!(preset_idx, 1..=3) {
+                    (current_depth - 50.0).max(100.0)
+                } else {
+                    current_depth
+                };
+                move || {
+                    handle.update_style(move |s| s.perspective = Some(seed));
+                }
+            }),
+        ];
+        let depth_sel_state = ctx.select_state("__style_3d_perspective_preset__", preset_idx);
+        rows.push(
+            vstack(vec![
+                lumina_ui::overlay::Tooltip::new(
+                    "Camera distance for 3D child layers; smaller distances exaggerate depth",
+                )
+                .trigger(label("Perspective Depth").caption().build())
+                .build(),
+                select_items_with_state(&depth_opts, &depth_sel_state)
+                    .theme(theme)
+                    .build()
+                    .key("style-3d-perspective-preset")
+                    .fill_width(),
+            ])
+            .gap(Space::Xs)
+            .build()
+            .fill_width(),
+        );
+
+        if let Some(depth) = style.perspective {
+            let depth_num = ctx.number_state("__style_3d_perspective_px__", depth);
+            rows.push(
+                hstack(vec![
+                    label("Pixels").caption().build(),
+                    spacer().into(),
+                    widgets::number_input(&depth_num)
+                        .key("style-3d-perspective-px")
+                        .range(100.0, 4000.0)
+                        .step(50.0)
+                        .precision(0)
+                        .on_change({
+                            let handle = ctx.handle();
+                            move |val: f32| {
+                                let clamped = val.clamp(100.0, 4000.0);
+                                handle.update_style(move |s| s.perspective = Some(clamped));
+                            }
+                        })
+                        .build()
+                        .with_style(|s| s.width(96.0).flex_shrink(0.0)),
+                ])
+                .gap(Space::Sm)
+                .build()
+                .with_style(|s| s.align(AlignItems::Center))
+                .fill_width(),
+            );
+
+            // Vanishing Point (Horizontal % / Vertical %)
+            let [ox, oy] = style.perspective_origin.unwrap_or([0.5, 0.5]);
+            let ox_pct = (ox * 100.0).clamp(0.0, 100.0);
+            let oy_pct = (oy * 100.0).clamp(0.0, 100.0);
+            let ox_num = ctx.number_state("__style_3d_origin_x__", ox_pct);
+            let oy_num = ctx.number_state("__style_3d_origin_y__", oy_pct);
+
+            let mut vp_header = vec![label("Vanishing Point").caption().build(), spacer().into()];
+            if style.perspective_origin.is_some() {
+                vp_header.push(
+                    close_icon_btn("Clear Vanishing Point", theme).on_click_event({
+                        let handle = ctx.handle();
+                        move |_| {
+                            handle.update_style(|s| s.perspective_origin = None);
+                            EventResult::Consume
+                        }
+                    }),
+                );
+            }
+            let ox_cell = vstack(vec![
+                label("Horizontal %").caption().build(),
+                widgets::number_input(&ox_num)
+                    .key("style-3d-origin-x")
+                    .range(0.0, 100.0)
+                    .step(5.0)
+                    .precision(0)
+                    .on_change({
+                        let handle = ctx.handle();
+                        move |val: f32| {
+                            let nx = (val.clamp(0.0, 100.0)) / 100.0;
+                            handle.update_style(move |s| {
+                                let cur_y = s.perspective_origin.map_or(0.5, |o| o[1]);
+                                s.perspective_origin =
+                                    if (nx - 0.5).abs() < 1e-4 && (cur_y - 0.5).abs() < 1e-4 {
+                                        None
+                                    } else {
+                                        Some([nx, cur_y])
+                                    };
+                            });
+                        }
+                    })
+                    .build()
+                    .fill_width(),
+            ])
+            .gap(Space::Px(2.0))
+            .build()
+            .flex_fill();
+            let oy_cell = vstack(vec![
+                label("Vertical %").caption().build(),
+                widgets::number_input(&oy_num)
+                    .key("style-3d-origin-y")
+                    .range(0.0, 100.0)
+                    .step(5.0)
+                    .precision(0)
+                    .on_change({
+                        let handle = ctx.handle();
+                        move |val: f32| {
+                            let ny = (val.clamp(0.0, 100.0)) / 100.0;
+                            handle.update_style(move |s| {
+                                let cur_x = s.perspective_origin.map_or(0.5, |o| o[0]);
+                                s.perspective_origin =
+                                    if (cur_x - 0.5).abs() < 1e-4 && (ny - 0.5).abs() < 1e-4 {
+                                        None
+                                    } else {
+                                        Some([cur_x, ny])
+                                    };
+                            });
+                        }
+                    })
+                    .build()
+                    .fill_width(),
+            ])
+            .gap(Space::Px(2.0))
+            .build()
+            .flex_fill();
+
+            rows.push(
+                vstack(vec![
+                    hstack(vp_header).gap(Space::Xs).build().fill_width(),
+                    hstack(vec![ox_cell, oy_cell])
+                        .gap(Space::Sm)
+                        .build()
+                        .fill_width(),
+                ])
+                .gap(Space::Xs)
+                .build()
+                .fill_width(),
+            );
+        }
+
+        let preserve_on = style.transform_style == Some(TransformStyleKind::Preserve3d);
+        let preserve_sig = ctx.cache.synced_bool("__style_3d_preserve__", preserve_on);
+        rows.push(
+            lumina_ui::overlay::Tooltip::new(
+                "Keep child layers in shared 3D depth space instead of flattening them",
+            )
+            .trigger(
+                widgets::toggle(&preserve_sig, "Keep Children in 3D")
+                    .theme(theme)
+                    .on_change({
+                        let handle = ctx.handle();
+                        move |checked: bool| {
+                            handle.update_style(move |s| {
+                                s.transform_style =
+                                    checked.then_some(TransformStyleKind::Preserve3d);
+                            });
+                        }
+                    })
+                    .build()
+                    .key("style-3d-preserve"),
+            )
+            .build(),
+        );
+    }
+
+    // ── 3D Transform (all widgets) ──────────────────────────────────────
+    rows.push(
+        label("3D Transform")
+            .caption()
+            .weight(lumina::FontWeight::SemiBold)
+            .build(),
+    );
+
+    let make_axis_cell = |caption: &'static str,
+                          tip: &'static str,
+                          cache_key: &'static str,
+                          view_key: &'static str,
+                          value: Option<f32>,
+                          range: (f32, f32),
+                          step: f32,
+                          updater: fn(&mut NodeStyle, Option<f32>)|
+     -> View {
+        let num = ctx.number_state(cache_key, value.unwrap_or(0.0));
+        let (lo, hi) = range;
+        vstack(vec![
+            lumina_ui::overlay::Tooltip::new(tip)
+                .trigger(label(caption).caption().build())
+                .build(),
+            widgets::number_input(&num)
+                .key(view_key)
+                .range(lo, hi)
+                .step(step)
+                .precision(1)
+                .on_change({
+                    let handle = ctx.handle();
+                    move |val: f32| {
+                        let clamped = val.clamp(lo, hi);
+                        let next = (clamped.abs() >= 0.001).then_some(clamped);
+                        handle.update_style(move |s| updater(s, next));
+                    }
+                })
+                .build()
+                .fill_width(),
+        ])
+        .gap(Space::Px(2.0))
+        .build()
+        .flex_fill()
+    };
+
+    let rx_cell = make_axis_cell(
+        "Tilt X",
+        "Tilt forward or backward in degrees (-180 to 180)",
+        "__style_3d_rot_x__",
+        "style-3d-rot-x",
+        style.rotation_x_deg,
+        (-180.0, 180.0),
+        1.0,
+        |s, v| s.rotation_x_deg = v,
+    );
+    let ry_cell = make_axis_cell(
+        "Turn Y",
+        "Turn left or right in degrees (-180 to 180)",
+        "__style_3d_rot_y__",
+        "style-3d-rot-y",
+        style.rotation_y_deg,
+        (-180.0, 180.0),
+        1.0,
+        |s, v| s.rotation_y_deg = v,
+    );
+    let rz_cell = make_axis_cell(
+        "Spin Z",
+        "Spin clockwise or counterclockwise in degrees (-180 to 180)",
+        "__style_3d_rot_z__",
+        "style-3d-rot-z",
+        style.rotation_z_deg,
+        (-180.0, 180.0),
+        1.0,
+        |s, v| s.rotation_z_deg = v,
+    );
+    let tz_cell = make_axis_cell(
+        "Depth Offset",
+        "Move closer to or further from the viewer in pixels (-500 to 500)",
+        "__style_3d_translate_z__",
+        "style-3d-translate-z",
+        style.translate_z,
+        (-500.0, 500.0),
+        2.0,
+        |s, v| s.translate_z = v,
+    );
+
+    rows.push(
+        hstack(vec![rx_cell, ry_cell])
+            .gap(Space::Sm)
+            .build()
+            .fill_width(),
+    );
+    rows.push(
+        hstack(vec![rz_cell, tz_cell])
+            .gap(Space::Sm)
+            .build()
+            .fill_width(),
+    );
+
+    let backface_hidden = style.backface_visibility == Some(BackfaceVisibilityKind::Hidden);
+    let backface_sig = ctx
+        .cache
+        .synced_bool("__style_3d_backface__", backface_hidden);
+    rows.push(
+        lumina_ui::overlay::Tooltip::new(
+            "Hide this layer when rotated more than 90 degrees away from the viewer",
+        )
+        .trigger(
+            widgets::toggle(&backface_sig, "Hide Back Face")
+                .theme(theme)
+                .on_change({
+                    let handle = ctx.handle();
+                    move |checked: bool| {
+                        handle.update_style(move |s| {
+                            s.backface_visibility =
+                                checked.then_some(BackfaceVisibilityKind::Hidden);
+                        });
+                    }
+                })
+                .build()
+                .key("style-3d-backface"),
+        )
+        .build(),
+    );
+
+    if style.has_any_3d() {
+        let handle = ctx.handle();
+        rows.push(
+            hstack(vec![
+                spacer().into(),
+                lumina_ui::overlay::Tooltip::new(
+                    "Clear all 3D and perspective overrides on this widget",
+                )
+                .trigger(
+                    widgets::button("Reset 3D")
+                        .key("style-3d-reset")
+                        .variant(UiButtonVariant::Ghost)
+                        .theme(theme)
+                        .on_click(move || {
+                            handle.update_style(NodeStyle::clear_3d);
+                        })
+                        .build(),
+                )
+                .build(),
+            ])
+            .gap(Space::Xs)
+            .build()
+            .fill_width(),
+        );
+    }
+
+    rows
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_style_editors(
     ctx: NodeEditorCtx<'_>,
@@ -1970,6 +2372,16 @@ pub(super) fn build_style_editors(
             visual_rows.push(texture_mask_editor(ctx, style.texture_mask.as_ref()));
             visual_rows
         },
+    ));
+
+    // ── 3D & Perspective (collapsed by default) ─────────────────────────
+    items.push(collapsible_style_section(
+        "3D & Perspective",
+        count_of("3D & Perspective"),
+        expanded.contains("3D & Perspective"),
+        expanded_signal,
+        theme,
+        || build_three_d_section_rows(ctx, widget, style),
     ));
 
     // ── Text (only on text-bearing widgets, or if already overridden) ───

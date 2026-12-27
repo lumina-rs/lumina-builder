@@ -4031,3 +4031,96 @@ fn canvas_rtl_preview_focus_overlay_and_lint_panel_report_zero_backtracks() {
         "LintPanel live evaluation under RTL preview must report 0 FocusOrderBacktrack issues: {backtracks:#?}"
     );
 }
+
+#[test]
+fn apply_node_style_wires_3d_perspective_and_canvas_preserves_3d_through_wrappers() {
+    use crate::description::{BackfaceVisibilityKind, TransformStyleKind};
+
+    let three_d = NodeStyle {
+        perspective: Some(800.0),
+        perspective_origin: Some([0.25, 0.75]),
+        transform_style: Some(TransformStyleKind::Preserve3d),
+        rotation_x_deg: Some(15.0),
+        rotation_y_deg: Some(-20.0),
+        rotation_z_deg: Some(5.0),
+        translate_z: Some(36.0),
+        backface_visibility: Some(BackfaceVisibilityKind::Hidden),
+        ..NodeStyle::default()
+    };
+
+    let tokens = crate::tokens::ResolvedTokens::default();
+    let styled = apply_node_style(View::new().key("node-3d"), &three_d, None, true, &tokens);
+    let tree = ViewTree::new(styled).expect("3d view tree");
+    let vid = tree.find_view_by_key("node-3d").expect("node-3d view");
+    let st = tree.get_style(vid).expect("node-3d style");
+    assert_eq!(st.perspective_val(), Some(800.0));
+    assert_eq!(st.perspective_origin_val(), [0.25, 0.75]);
+    assert_eq!(st.transform_style_val(), lumina::TransformStyle::Preserve3d);
+    assert_eq!(
+        st.rotation_3d_val(),
+        lumina::Rotation3D::euler(15.0, -20.0, 5.0)
+    );
+    assert_eq!(st.translate_z_val(), 36.0);
+    assert_eq!(
+        st.backface_visibility_val(),
+        lumina::BackfaceVisibility::Hidden
+    );
+
+    // Canvas wrapper inside a Preserve3d parent passes preserve-3d through, and
+    // selecting a 3D node displays the "3D" selection badge on its flat frame.
+    let mut project = Project::new("Canvas 3D Test");
+    project.screens[0].root.style.perspective = Some(800.0);
+    let mut card = WidgetNode::new(Widget::Panel { glass: Some(8.0) }).with_style(NodeStyle {
+        transform_style: Some(TransformStyleKind::Preserve3d),
+        rotation_y_deg: Some(25.0),
+        ..NodeStyle::default()
+    });
+    let child = WidgetNode::new(Widget::Label {
+        text: "Depth Layer".into(),
+    })
+    .with_style(NodeStyle {
+        translate_z: Some(24.0),
+        ..NodeStyle::default()
+    });
+    let child_id = child.id.0.clone();
+    card.children.push(child);
+    project.screens[0].root.children.push(card);
+
+    let proj_sig = Signal::new(project.clone());
+    let active_screen = Signal::new(0);
+    let undo = Rc::new(RefCell::new(UndoStack::new()));
+    let toasts = ToastHost::new();
+    let canvas = CanvasState::new(proj_sig, active_screen, undo, toasts);
+    canvas.selection.set(HashSet::from([child_id.clone()]));
+
+    let theme = lumina_ui::theme::ObsidianTheme::new();
+    let view = canvas.build(&project.screens[0].root, 640.0, 480.0, &theme);
+    let mut canvas_tree = ViewTree::new(view).expect("canvas 3d tree");
+    canvas_tree
+        .compute_layout(900.0, 700.0)
+        .expect("canvas 3d layout");
+
+    let child_wrapper_id = canvas_tree
+        .find_view_by_key(&format!("canvas-node-{child_id}"))
+        .expect("child wrapper");
+    assert_eq!(
+        canvas_tree
+            .get_style(child_wrapper_id)
+            .expect("wrapper style")
+            .transform_style_val(),
+        lumina::TransformStyle::Preserve3d,
+        "selection wrapper inside a Preserve3d container must preserve 3D"
+    );
+
+    canvas.sync_selection_overlay(&mut canvas_tree);
+    let overlay = canvas_tree
+        .overlay(SELECTION_OVERLAY_KEY)
+        .expect("selection overlay");
+    assert!(
+        overlay
+            .tree
+            .find_view_by_key("selection-badge-3d")
+            .is_some(),
+        "selected 3D widget must render the 3D badge on its selection frame"
+    );
+}

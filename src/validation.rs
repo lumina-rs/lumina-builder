@@ -158,6 +158,15 @@ pub const FRESNEL_INTENSITY: Bounds = Bounds::new(0.0, 2.0);
 /// Texture mask Gaussian blur radius in logical pixels (matches `lumina::MAX_MASK_BLUR_RADIUS`).
 pub const MASK_BLUR_RADIUS: Bounds = Bounds::new(0.0, lumina::MAX_MASK_BLUR_RADIUS);
 
+/// Perspective camera distance in logical pixels (`>= 1.0`).
+pub const PERSPECTIVE: Bounds = Bounds::new(1.0, MAX_MAGNITUDE);
+
+/// 3D Euler rotation angle in degrees.
+pub const ROTATION_DEG: Bounds = Bounds::new(-3600.0, 3600.0);
+
+/// 3D Z-axis depth translation in logical pixels.
+pub const TRANSLATE_Z: Bounds = Bounds::new(-MAX_MAGNITUDE, MAX_MAGNITUDE);
+
 /// Theme spring bounce within `lumina`'s `(-1.0, 1.0]` spring domain at 2-decimal precision.
 pub const SPRING_BOUNCE: Bounds = Bounds::new(-0.99, 1.0);
 
@@ -944,6 +953,15 @@ impl Checker<'_> {
         }
         self.optional("font_size", style.font_size, FONT_SIZE);
         self.color("text_color", style.text_color.as_ref());
+        self.optional("perspective", style.perspective, PERSPECTIVE);
+        if let Some([ox, oy]) = style.perspective_origin {
+            self.number("perspective_origin.x", ox, UNIT);
+            self.number("perspective_origin.y", oy, UNIT);
+        }
+        self.optional("rotation_x_deg", style.rotation_x_deg, ROTATION_DEG);
+        self.optional("rotation_y_deg", style.rotation_y_deg, ROTATION_DEG);
+        self.optional("rotation_z_deg", style.rotation_z_deg, ROTATION_DEG);
+        self.optional("translate_z", style.translate_z, TRANSLATE_Z);
     }
 
     fn linear_color(&mut self, field: &str, color: Color) {

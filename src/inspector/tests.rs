@@ -2231,3 +2231,131 @@ fn screen_inspector_window_presentation_and_close_behavior_layout_cleanly() {
         }
     }
 }
+
+#[test]
+fn style_inspector_3d_perspective_section_collapsed_by_default_and_layouts_cleanly() {
+    use crate::description::{BackfaceVisibilityKind, Dimension, NodeStyle, TransformStyleKind};
+
+    // 1. Unused 3D fields keep the section collapsed by default with 0 override count.
+    let empty_counts = super::style::style_override_counts(&NodeStyle::default());
+    assert_eq!(
+        empty_counts
+            .iter()
+            .find(|(n, _)| *n == "3D & Perspective")
+            .map(|&(_, c)| c),
+        Some(0)
+    );
+    assert!(
+        !super::style::initial_expanded_style_sections(&NodeStyle::default())
+            .contains("3D & Perspective")
+    );
+
+    // 2. Populated container widget with all 3D controls + sibling Dimensions/Visual overrides
+    //    lays out cleanly with zero collapsed controls or horizontal overflow at 260px and 300px.
+    for inspector_width in [260.0_f32, 300.0_f32] {
+        lumina_ui::reset_build_ids();
+        let mut proj = Project::new("3D Inspector Test");
+        let mut card = WidgetNode::new(Widget::Panel { glass: Some(10.0) }).with_style(NodeStyle {
+            width: Some(Dimension::Px(320.0)),
+            corner_radius: Some(12.0),
+            perspective: Some(800.0),
+            perspective_origin: Some([0.35, 0.65]),
+            transform_style: Some(TransformStyleKind::Preserve3d),
+            rotation_x_deg: Some(12.0),
+            rotation_y_deg: Some(-18.0),
+            rotation_z_deg: Some(4.0),
+            translate_z: Some(24.0),
+            backface_visibility: Some(BackfaceVisibilityKind::Hidden),
+            ..NodeStyle::default()
+        });
+        card.children.push(WidgetNode::new(Widget::Label {
+            text: "Front".into(),
+        }));
+        let card_id = card.id.0.clone();
+        proj.screens[0].root.children.push(card);
+
+        let project = Signal::new(proj);
+        let active_screen = Signal::new(0);
+        let selection = Signal::new(HashSet::from([card_id]));
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+        let inspector = InspectorState::new(project, active_screen, selection, undo, toasts);
+
+        let root = View::new()
+            .style(Style::new().width(inspector_width).height(4000.0))
+            .child(inspector.build());
+        let mut tree = ViewTree::new(root).expect("3d style inspector view");
+        tree.compute_layout_with_text(inspector_width, 4000.0, &mut FlatMeasurer)
+            .expect("3d style inspector layout");
+
+        let mut labels = Vec::new();
+        tree.for_each_view(|v| {
+            if let Some(t) = v.text_content() {
+                labels.push(t.text.clone());
+            }
+        });
+        for expected in [
+            "3D & Perspective",
+            "Container Camera",
+            "Perspective Depth",
+            "Pixels",
+            "Vanishing Point",
+            "Horizontal %",
+            "Vertical %",
+            "Keep Children in 3D",
+            "3D Transform",
+            "Tilt X",
+            "Turn Y",
+            "Spin Z",
+            "Depth Offset",
+            "Hide Back Face",
+            "Reset 3D",
+        ] {
+            assert!(
+                labels.iter().any(|t| t == expected),
+                "width={inspector_width}: missing expected 3D label '{expected}' in {labels:?}"
+            );
+        }
+
+        // Check every keyed 3D control for non-collapse and bounds containment,
+        // and verify paired side-by-side inputs do not overlap horizontally.
+        for key in [
+            "style-3d-perspective-preset",
+            "style-3d-perspective-px",
+            "style-3d-origin-x",
+            "style-3d-origin-y",
+            "style-3d-preserve",
+            "style-3d-rot-x",
+            "style-3d-rot-y",
+            "style-3d-rot-z",
+            "style-3d-translate-z",
+            "style-3d-backface",
+            "style-3d-reset",
+        ] {
+            let (_, b) = tree
+                .view_by_key(key)
+                .unwrap_or_else(|| panic!("width={inspector_width}: missing key '{key}'"));
+            assert!(
+                b.width > 16.0 && b.height >= 16.0,
+                "width={inspector_width}: control '{key}' collapsed: {b:?}"
+            );
+            assert!(
+                b.x >= -0.5 && b.x + b.width <= inspector_width + 1.0,
+                "width={inspector_width}: control '{key}' overflowed inspector width: {b:?}"
+            );
+        }
+
+        for (left_key, right_key) in [
+            ("style-3d-origin-x", "style-3d-origin-y"),
+            ("style-3d-rot-x", "style-3d-rot-y"),
+            ("style-3d-rot-z", "style-3d-translate-z"),
+        ] {
+            let (_, lb) = tree.view_by_key(left_key).expect(left_key);
+            let (_, rb) = tree.view_by_key(right_key).expect(right_key);
+            assert!(
+                lb.x + lb.width <= rb.x + 0.5,
+                "width={inspector_width}: '{left_key}' ({lb:?}) overlapped '{right_key}' ({rb:?})"
+            );
+        }
+    }
+}

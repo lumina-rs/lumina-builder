@@ -126,6 +126,11 @@ pub(super) fn render(
     let has_multi_window = !resolved.windows.is_empty() || !project.close_policy.is_default();
     let view_uses_cx = resolved.view_uses_cx();
     let ui_rs_src = ui_rs(&resolved);
+    let uses_preserve_3d = ui_rs_src.contains(".preserve_3d()")
+        || ui_rs_src.contains(".translate_z(")
+        || ui_rs_src.contains(".backface_hidden()")
+        || ui_rs_src.contains(".transform_style(")
+        || ui_rs_src.contains(".backface_visibility(");
     let assets: Vec<(String, Vec<u8>)> = resolved
         .assets
         .iter()
@@ -150,6 +155,7 @@ pub(super) fn render(
             &crate_name,
             &required_ui_features,
             has_multi_window,
+            uses_preserve_3d,
         ),
         index_html: index_html(project, &crate_name),
         gitignore: gitignore(),
@@ -1141,10 +1147,11 @@ const UI_HEADER_PLACEHOLDERS: &str = "\
 /// re-export, paired with the module they come from. The import list is built
 /// by looking for them in the emitted source, so it can never name something
 /// the bodies stopped using.
-const EXTRA_IMPORTS: [(&str, &str); 28] = [
+const EXTRA_IMPORTS: [(&str, &str); 31] = [
     ("lumina", "AdaptiveVibrancyConfig"),
     ("lumina", "AlignItems"),
     ("lumina", "BackdropConfig"),
+    ("lumina", "BackfaceVisibility"),
     ("lumina", "BlendSpace"),
     ("lumina", "BlurAlgorithm"),
     ("lumina", "BlurRamp"),
@@ -1163,10 +1170,12 @@ const EXTRA_IMPORTS: [(&str, &str); 28] = [
     ("lumina", "Modifier"),
     ("lumina", "RichText"),
     ("lumina", "Role"),
+    ("lumina", "Rotation3D"),
     ("lumina", "Shadow"),
     ("lumina", "ShadowMode"),
     ("lumina", "Shortcut"),
     ("lumina", "SurfaceEffect"),
+    ("lumina", "TransformStyle"),
     ("lumina", "VibrancyBlendMode"),
     ("lumina_ui::theme", "ShadowLevel"),
     ("lumina_ui::theme", "TextTier"),
@@ -3438,10 +3447,16 @@ fn cargo_toml(
     crate_name: &str,
     ui_features: &[&str],
     has_multi_window: bool,
+    uses_preserve_3d: bool,
 ) -> String {
     let version = sanitize_semver(&project.metadata.app_version);
     let dep_version = lumina_dep_version_req();
-    let ui_dep_version = if has_multi_window && dep_version == "0.3" {
+    let engine_dep_version = if uses_preserve_3d && dep_version == "0.3" {
+        "0.3.5".to_string()
+    } else {
+        dep_version.clone()
+    };
+    let ui_dep_version = if (has_multi_window || uses_preserve_3d) && dep_version == "0.3" {
         "0.3.4".to_string()
     } else {
         dep_version.clone()
@@ -3478,7 +3493,7 @@ fn cargo_toml(
     out.push_str("[dependencies]\n");
     let _ = writeln!(
         out,
-        "lumina = {{ package = \"lumina-engine\", version = \"{dep_version}\", default-features = false }}"
+        "lumina = {{ package = \"lumina-engine\", version = \"{engine_dep_version}\", default-features = false }}"
     );
     let feat_list = ui_features
         .iter()
@@ -4079,6 +4094,7 @@ mod tests {
             &project,
             "order-history",
             &["a11y", "app-runner", "clipboard", "default-fonts"],
+            false,
             false,
         );
         assert!(toml.contains("name = \"order-history\""));

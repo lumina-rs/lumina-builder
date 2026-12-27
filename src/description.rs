@@ -777,6 +777,65 @@ impl TextureMaskStyle {
 }
 
 // =============================================================================
+// 3D & Perspective (NodeStyle)
+// =============================================================================
+
+/// Controls whether a container's children share its 3D rendering space or
+/// flatten onto its 2D plane, mirroring `lumina::TransformStyle`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformStyleKind {
+    /// Flatten children onto this view's 2D plane (default).
+    #[default]
+    Flat,
+    /// Keep children in shared 3D depth space so nested transforms compose
+    /// and depth-sort back-to-front.
+    Preserve3d,
+}
+
+impl TransformStyleKind {
+    /// Returns `true` when `self` is the default transform style (`Flat`).
+    pub fn is_default(&self) -> bool {
+        matches!(self, Self::Flat)
+    }
+
+    /// Converts to `lumina::TransformStyle`.
+    pub fn to_lumina(self) -> lumina::TransformStyle {
+        match self {
+            Self::Flat => lumina::TransformStyle::Flat,
+            Self::Preserve3d => lumina::TransformStyle::Preserve3d,
+        }
+    }
+}
+
+/// Controls whether a layer's back face stays visible when rotated more than
+/// 90 degrees away from the viewer, mirroring `lumina::BackfaceVisibility`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackfaceVisibilityKind {
+    /// Keep the back face visible when turned away (default).
+    #[default]
+    Visible,
+    /// Hide the layer when rotated more than 90 degrees away from the viewer.
+    Hidden,
+}
+
+impl BackfaceVisibilityKind {
+    /// Returns `true` when `self` is the default visibility (`Visible`).
+    pub fn is_default(&self) -> bool {
+        matches!(self, Self::Visible)
+    }
+
+    /// Converts to `lumina::BackfaceVisibility`.
+    pub fn to_lumina(self) -> lumina::BackfaceVisibility {
+        match self {
+            Self::Visible => lumina::BackfaceVisibility::Visible,
+            Self::Hidden => lumina::BackfaceVisibility::Hidden,
+        }
+    }
+}
+
+// =============================================================================
 // Node Style (common overrides)
 // =============================================================================
 
@@ -878,6 +937,32 @@ pub struct NodeStyle {
     /// `None` inherits from the nearest ancestor (or project default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<LayoutDirection>,
+
+    // ── 3D & Perspective ────────────────────────────────────────────────
+    /// Perspective camera distance in logical pixels (`>= 1.0`) for descendants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perspective: Option<f32>,
+    /// Normalized vanishing point `[x, y]` in `0.0..=1.0` (default `[0.5, 0.5]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perspective_origin: Option<[f32; 2]>,
+    /// Whether child layers share this container's 3D depth space or flatten to 2D.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transform_style: Option<TransformStyleKind>,
+    /// 3D pitch rotation around the X axis in degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_x_deg: Option<f32>,
+    /// 3D yaw rotation around the Y axis in degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_y_deg: Option<f32>,
+    /// 3D roll rotation around the Z axis in degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_z_deg: Option<f32>,
+    /// Z-axis depth translation in logical pixels (positive moves toward viewer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translate_z: Option<f32>,
+    /// Whether the back face is hidden when rotated away from the viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backface_visibility: Option<BackfaceVisibilityKind>,
 }
 
 impl NodeStyle {
@@ -946,7 +1031,78 @@ impl NodeStyle {
             disabled: override_style.disabled.or(self.disabled),
             control_size: override_style.control_size.or(self.control_size),
             direction: override_style.direction.or(self.direction),
+            perspective: override_style.perspective.or(self.perspective),
+            perspective_origin: override_style
+                .perspective_origin
+                .or(self.perspective_origin),
+            transform_style: override_style.transform_style.or(self.transform_style),
+            rotation_x_deg: override_style.rotation_x_deg.or(self.rotation_x_deg),
+            rotation_y_deg: override_style.rotation_y_deg.or(self.rotation_y_deg),
+            rotation_z_deg: override_style.rotation_z_deg.or(self.rotation_z_deg),
+            translate_z: override_style.translate_z.or(self.translate_z),
+            backface_visibility: override_style
+                .backface_visibility
+                .or(self.backface_visibility),
         }
+    }
+
+    /// Returns `true` when any 3D Euler rotation angle is non-zero.
+    pub fn has_3d_rotation(&self) -> bool {
+        [
+            self.rotation_x_deg,
+            self.rotation_y_deg,
+            self.rotation_z_deg,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|deg| deg.abs() > 1e-4)
+    }
+
+    /// Returns `true` when this style applies a non-zero 3D rotation or Z depth offset.
+    pub fn has_3d_transform(&self) -> bool {
+        self.has_3d_rotation() || self.translate_z.is_some_and(|z| z.abs() > 1e-4)
+    }
+
+    /// Returns `true` when this style applies out-of-plane 3D rotation (X/Y) or
+    /// Z depth offset that requires an ancestor perspective camera to foreshorten.
+    pub fn has_foreshortened_3d(&self) -> bool {
+        [self.rotation_x_deg, self.rotation_y_deg, self.translate_z]
+            .into_iter()
+            .flatten()
+            .any(|v| v.abs() > 1e-4)
+    }
+
+    /// Returns `true` when any 3D or perspective field is explicitly set.
+    pub fn has_any_3d(&self) -> bool {
+        self.perspective.is_some()
+            || self.perspective_origin.is_some()
+            || self.transform_style.is_some()
+            || self.rotation_x_deg.is_some()
+            || self.rotation_y_deg.is_some()
+            || self.rotation_z_deg.is_some()
+            || self.translate_z.is_some()
+            || self.backface_visibility.is_some()
+    }
+
+    /// Returns `true` when this node carries an active 3D tilt, depth, perspective,
+    /// or `preserve-3d` setting worth indicating on the canvas selection badge.
+    pub fn has_active_3d_badge(&self) -> bool {
+        self.has_3d_transform()
+            || self.perspective.is_some()
+            || self.transform_style == Some(TransformStyleKind::Preserve3d)
+            || self.backface_visibility == Some(BackfaceVisibilityKind::Hidden)
+    }
+
+    /// Clears all 3D and perspective overrides back to `None`.
+    pub fn clear_3d(&mut self) {
+        self.perspective = None;
+        self.perspective_origin = None;
+        self.transform_style = None;
+        self.rotation_x_deg = None;
+        self.rotation_y_deg = None;
+        self.rotation_z_deg = None;
+        self.translate_z = None;
+        self.backface_visibility = None;
     }
 
     // Dimension setters — used by the inspector's dimension editor loop.

@@ -5,7 +5,9 @@
 use proptest::prelude::*;
 
 use crate::description::{
-    ButtonVariant, Project, ProjectClosePolicy, Screen, ScreenPresentation, Widget, WidgetNode,
+    BackfaceVisibilityKind, ButtonVariant, NodeStyle, Project, ProjectClosePolicy,
+    ResponsiveOverride, ResponsiveSizeClass, Screen, ScreenPresentation, TransformStyleKind,
+    Widget, WidgetNode,
 };
 use crate::export;
 use crate::undo::UndoStack;
@@ -47,6 +49,17 @@ enum ProjectOp {
         open_on_launch: bool,
         allow_multiple: bool,
     },
+    Add3dCard {
+        perspective: Option<f32>,
+        origin_x: f32,
+        origin_y: f32,
+        preserve_3d: bool,
+        rx: f32,
+        ry: f32,
+        rz: f32,
+        tz: f32,
+        backface_hidden: bool,
+    },
     ToggleClosePolicy,
     RenameProject(String),
     RemoveLastWidget,
@@ -86,6 +99,32 @@ fn project_op_strategy() -> impl Strategy<Value = ProjectOp> {
                     allow_multiple,
                 }
             }),
+        2 => (
+            prop::option::of(prop_oneof![Just(500.0f32), Just(800.0f32), Just(1200.0f32)]),
+            0u8..=10,
+            0u8..=10,
+            any::<bool>(),
+            -90i16..=90,
+            -180i16..=180,
+            -90i16..=90,
+            -120i16..=120,
+            any::<bool>(),
+        )
+            .prop_map(
+                |(perspective, ox, oy, preserve_3d, rx, ry, rz, tz, backface_hidden)| {
+                    ProjectOp::Add3dCard {
+                        perspective,
+                        origin_x: f32::from(ox) / 10.0,
+                        origin_y: f32::from(oy) / 10.0,
+                        preserve_3d,
+                        rx: f32::from(rx),
+                        ry: f32::from(ry),
+                        rz: f32::from(rz),
+                        tz: f32::from(tz),
+                        backface_hidden,
+                    }
+                },
+            ),
         1 => Just(ProjectOp::ToggleClosePolicy),
         2 => "[A-Za-z][A-Za-z0-9 _-]{1,16}".prop_map(ProjectOp::RenameProject),
         3 => Just(ProjectOp::RemoveLastWidget),
@@ -183,6 +222,52 @@ proptest! {
                             max_height: None,
                         };
                         project.screens.push(screen);
+                    }
+                }
+                ProjectOp::Add3dCard {
+                    perspective,
+                    origin_x,
+                    origin_y,
+                    preserve_3d,
+                    rx,
+                    ry,
+                    rz,
+                    tz,
+                    backface_hidden,
+                } => {
+                    undo.push(project.clone());
+                    let mut card = WidgetNode::new(Widget::Panel { glass: Some(12.0) });
+                    card.style = NodeStyle {
+                        perspective,
+                        perspective_origin: perspective.map(|_| [origin_x, origin_y]),
+                        transform_style: preserve_3d.then_some(TransformStyleKind::Preserve3d),
+                        rotation_y_deg: (ry != 0.0).then_some(ry),
+                        ..NodeStyle::default()
+                    };
+                    let mut badge = WidgetNode::new(Widget::Label {
+                        text: "3D Layer".into(),
+                    });
+                    badge.style = NodeStyle {
+                        rotation_x_deg: (rx != 0.0).then_some(rx),
+                        rotation_z_deg: (rz != 0.0).then_some(rz),
+                        translate_z: (tz != 0.0).then_some(tz),
+                        backface_visibility: backface_hidden
+                            .then_some(BackfaceVisibilityKind::Hidden),
+                        ..NodeStyle::default()
+                    };
+                    badge = badge.with_responsive(
+                        ResponsiveSizeClass::Compact,
+                        ResponsiveOverride {
+                            style: NodeStyle {
+                                translate_z: Some(0.0),
+                                ..NodeStyle::default()
+                            },
+                            ..ResponsiveOverride::default()
+                        },
+                    );
+                    card.children.push(badge);
+                    if let Some(screen) = project.screens.first_mut() {
+                        screen.root.children.push(card);
                     }
                 }
                 ProjectOp::ToggleClosePolicy => {

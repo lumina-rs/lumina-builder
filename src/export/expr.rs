@@ -207,9 +207,12 @@ impl Expr {
             // always hang off the line that opens it.
             Expr::Closure { .. } => true,
             Expr::Call { args, .. } => args.last().is_some_and(Expr::overflows),
-            Expr::Chain { links, .. } => links
-                .last()
-                .is_some_and(|l| l.args.last().is_some_and(Expr::overflows)),
+            Expr::Chain { head, links } => {
+                head.flat().is_some()
+                    && links
+                        .last()
+                        .is_some_and(|l| l.args.last().is_some_and(Expr::overflows))
+            }
             Expr::Atom(_) => false,
         }
     }

@@ -478,6 +478,7 @@ struct SelectionFrameItem {
     has_states: bool,
     is_component_instance: bool,
     repeater_count: Option<usize>,
+    has_3d: bool,
 }
 
 #[derive(Clone, PartialEq)]

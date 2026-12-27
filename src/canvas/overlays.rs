@@ -217,6 +217,7 @@ impl CanvasState {
             return;
         }
 
+        let size_class = self.active_size_class();
         let mut items = Vec::with_capacity(ids.len());
         self.project.with_untracked(|proj| {
             let active_root = self.active_root(proj);
@@ -235,6 +236,8 @@ impl CanvasState {
                             crate::description::Widget::ComponentInstance { .. }
                         )
                     });
+                    let has_3d =
+                        node.is_some_and(|n| n.effective_style(size_class).has_active_3d_badge());
                     items.push(SelectionFrameItem {
                         rect: bounds,
                         has_tooltip: node.is_some_and(WidgetNode::has_tooltip),
@@ -244,6 +247,7 @@ impl CanvasState {
                         repeater_count: node
                             .and_then(|n| n.repeater.as_ref())
                             .map(RepeaterBinding::preview_len),
+                        has_3d,
                     });
                 }
             }
@@ -695,6 +699,7 @@ pub(super) fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameIte
             || item.has_states
             || item.is_component_instance
             || item.repeater_count.is_some()
+            || item.has_3d
         {
             children.push(build_selection_badges(
                 i,
@@ -706,6 +711,7 @@ pub(super) fn build_selection_overlay(viewport: Rect, items: &[SelectionFrameIte
                 item.has_states,
                 item.is_component_instance,
                 item.repeater_count,
+                item.has_3d,
             ));
         }
     }
@@ -898,6 +904,7 @@ pub(super) fn build_selection_badges(
     has_states: bool,
     is_component_instance: bool,
     repeater_count: Option<usize>,
+    has_3d: bool,
 ) -> View {
     const BADGE_SIZE: f32 = 18.0;
     const BADGE_GAP: f32 = 3.0;
@@ -906,7 +913,7 @@ pub(super) fn build_selection_badges(
         + usize::from(has_states)
         + usize::from(has_tooltip)
         + usize::from(has_validation);
-    let total_pills = icon_count + usize::from(repeater_count.is_some());
+    let total_pills = icon_count + usize::from(repeater_count.is_some()) + usize::from(has_3d);
     let strip_left = x - outset;
     let strip_w = (width + outset * 2.0).max(BADGE_SIZE);
     let top = (y - outset - BADGE_SIZE - 4.0).max(2.0);
@@ -995,6 +1002,36 @@ pub(super) fn build_selection_badges(
             format!("selection-badge-validation-{frame_idx}")
         };
         pills.push(pill(key, crate::icons::VALIDATION_BADGE_ICON));
+    }
+    if has_3d {
+        let key = if frame_idx == 0 {
+            "selection-badge-3d".to_string()
+        } else {
+            format!("selection-badge-3d-{frame_idx}")
+        };
+        let label_key = format!("{key}-label");
+        pills.push(
+            View::new()
+                .key(key)
+                .style(
+                    Style::new()
+                        .height(BADGE_SIZE)
+                        .min_width(BADGE_SIZE)
+                        .padding_vh(Space::Px(0.0), Space::Px(5.0))
+                        .background(SELECTION_COLOR)
+                        .corner_radius(Radius::Px(4.0))
+                        .center()
+                        .pointer_events_none(),
+                )
+                .child(
+                    label("3D")
+                        .font_size(10.0)
+                        .weight(FontWeight::SemiBold)
+                        .color(Color::WHITE)
+                        .build()
+                        .key(label_key),
+                ),
+        );
     }
 
     View::new()

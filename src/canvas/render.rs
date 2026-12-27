@@ -17,8 +17,8 @@ use lumina_ui::widgets::drop_zone;
 
 use crate::description::{
     ComponentDef, ComponentPropValue, KeyboardShortcut, MAX_COMPONENT_NESTING_DEPTH, MaterialDef,
-    NodeStyle, Project, ResponsiveSizeClass, Widget, WidgetNode, apply_prop_bindings,
-    resolve_instance_props,
+    NodeStyle, Project, ResponsiveSizeClass, TransformStyleKind, Widget, WidgetNode,
+    apply_prop_bindings, resolve_instance_props,
 };
 use crate::edit;
 
@@ -139,6 +139,8 @@ impl CanvasState {
             repeater_ctx: Option<RepeaterSampleCtx<'a>>,
             control_size: lumina_ui::ControlSize,
             direction: lumina::ResolvedDirection,
+            parent_preserve_3d: bool,
+            self_preserve_3d: bool,
         }
 
         if root.is_hidden_at(size_class) {
@@ -165,6 +167,8 @@ impl CanvasState {
             .direction
             .map_or(base_dir, |d| d.resolve_with(base_dir));
         let root_explicit_dir = root_eff_style.direction;
+        let root_preserve_3d =
+            root_eff_style.transform_style == Some(TransformStyleKind::Preserve3d);
         let mut current = Frame {
             node: effective_root,
             is_root: root_is_root,
@@ -173,6 +177,8 @@ impl CanvasState {
             repeater_ctx: None,
             control_size: root_control_size,
             direction: root_direction,
+            parent_preserve_3d: false,
+            self_preserve_3d: root_preserve_3d,
         };
         let mut parents: Vec<Frame<'_>> = Vec::new();
 
@@ -216,6 +222,8 @@ impl CanvasState {
                 let child_direction = child_eff_style
                     .direction
                     .map_or(current.direction, |d| d.resolve_with(current.direction));
+                let child_preserve_3d =
+                    child_eff_style.transform_style == Some(TransformStyleKind::Preserve3d);
                 let next = Frame {
                     node: child,
                     is_root: false,
@@ -224,6 +232,8 @@ impl CanvasState {
                     repeater_ctx: child_repeater_ctx,
                     control_size: child_control_size,
                     direction: child_direction,
+                    parent_preserve_3d: current.self_preserve_3d,
+                    self_preserve_3d: child_preserve_3d,
                 };
                 parents.push(std::mem::replace(&mut current, next));
                 continue;
@@ -258,6 +268,7 @@ impl CanvasState {
                             is_active_artboard,
                             is_token_highlighted,
                             current.repeater_ctx,
+                            current.parent_preserve_3d,
                         )
                     })
                 })
@@ -369,6 +380,7 @@ impl CanvasState {
         is_active_artboard: bool,
         is_token_highlighted: bool,
         repeater_ctx: Option<RepeaterSampleCtx<'_>>,
+        parent_preserve_3d: bool,
     ) -> View {
         let mut widget_view = build_node_widget(node, child_views, ctx, is_root, repeater_ctx);
         if widget_view.get_key().is_none() {
@@ -394,6 +406,7 @@ impl CanvasState {
             artboard_idx,
             is_active_artboard,
             is_token_highlighted,
+            parent_preserve_3d,
         )
     }
 
@@ -410,6 +423,7 @@ impl CanvasState {
         artboard_idx: usize,
         is_active_artboard: bool,
         is_token_highlighted: bool,
+        parent_preserve_3d: bool,
     ) -> View {
         let id = node.id.0.clone();
         let eff_widget = node.effective_widget(size_class);
@@ -421,6 +435,11 @@ impl CanvasState {
         };
 
         let mut wrapper_style = wrapper_layout_style(&eff_widget, &eff_style, is_root, tokens);
+        // Editor selection wrappers sit between a Preserve3d parent and its child
+        // widget; pass preserve-3d through so the wrapper never flattens nested 3D.
+        if parent_preserve_3d {
+            wrapper_style = wrapper_style.preserve_3d();
+        }
         if is_token_highlighted {
             wrapper_style = wrapper_style
                 .outline(2.0, lumina::Color::hex(0xF59E0B))

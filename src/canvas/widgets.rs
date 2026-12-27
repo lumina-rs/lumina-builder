@@ -11,7 +11,9 @@ use lumina_ui::layout::{hstack, label, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, Theme};
 use lumina_ui::widgets::{self, NumberInputState, TextFieldState};
 
-use crate::description::{NodeStyle, ResponsiveSizeClass, Widget, WidgetNode};
+use crate::description::{
+    BackfaceVisibilityKind, NodeStyle, ResponsiveSizeClass, TransformStyleKind, Widget, WidgetNode,
+};
 use crate::widget_render::{self, SharedWidgetCtx, WidgetRenderMode};
 
 use super::render::{RenderContext, RepeaterSampleCtx, build_node_widget};
@@ -1012,6 +1014,22 @@ pub(crate) fn apply_node_style(
     let justify_content = style.justify_content;
     let direction = style.direction.map(|d| d.to_lumina());
 
+    // 3D & Perspective
+    let perspective = style.perspective;
+    let perspective_origin = style.perspective_origin;
+    let transform_style = style.transform_style.map(TransformStyleKind::to_lumina);
+    let rotation_3d = style.has_3d_rotation().then(|| {
+        lumina::Rotation3D::euler(
+            style.rotation_x_deg.unwrap_or(0.0),
+            style.rotation_y_deg.unwrap_or(0.0),
+            style.rotation_z_deg.unwrap_or(0.0),
+        )
+    });
+    let translate_z = style.translate_z.filter(|z| z.abs() > 1e-4);
+    let backface_visibility = style
+        .backface_visibility
+        .map(BackfaceVisibilityKind::to_lumina);
+
     let disabled = matches!(style.disabled, Some(true));
 
     view.with_style(move |mut s| {
@@ -1113,6 +1131,25 @@ pub(crate) fn apply_node_style(
         }
         if let Some(dir) = direction {
             s = s.direction(dir);
+        }
+        // 3D & Perspective
+        if let Some(d) = perspective {
+            s = s.perspective(d);
+        }
+        if let Some([ox, oy]) = perspective_origin {
+            s = s.perspective_origin(ox, oy);
+        }
+        if let Some(ts) = transform_style {
+            s = s.transform_style(ts);
+        }
+        if let Some(rot) = rotation_3d {
+            s = s.rotation_3d(rot);
+        }
+        if let Some(z) = translate_z {
+            s = s.translate_z(z);
+        }
+        if let Some(bv) = backface_visibility {
+            s = s.backface_visibility(bv);
         }
         // Disabled
         if disabled {

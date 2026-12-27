@@ -7037,4 +7037,136 @@ fn granular_rebuild_isolation_and_scaling() {
             assert_eq!(src, &formatted, "multi-window {name} is not rustfmt-clean");
         }
     }
+
+    #[test]
+    fn preserve_3d_perspective_and_backface_codegen_is_clean_and_bumps_floors() {
+        use crate::description::{
+            BackfaceVisibilityKind, NodeStyle, ResponsiveOverride, ResponsiveSizeClass,
+            TransformStyleKind,
+        };
+
+        let mut proj = Project::new("Card Studio 3D");
+
+        // Outer perspective stage + preserve-3d glass card with tilted child + backface-hidden flip back
+        let mut stage = WidgetNode::new(Widget::VStack { gap: Some(16.0) }).with_style(NodeStyle {
+            perspective: Some(800.0),
+            perspective_origin: Some([0.3, 0.7]),
+            ..NodeStyle::default()
+        });
+
+        let mut card = WidgetNode::new(Widget::Panel { glass: Some(12.0) }).with_style(NodeStyle {
+            transform_style: Some(TransformStyleKind::Preserve3d),
+            rotation_y_deg: Some(25.0),
+            ..NodeStyle::default()
+        });
+
+        let tilted_badge = WidgetNode::new(Widget::Label {
+            text: "Floating Badge".into(),
+        })
+        .with_style(NodeStyle {
+            rotation_x_deg: Some(-12.0),
+            rotation_z_deg: Some(4.0),
+            translate_z: Some(40.0),
+            ..NodeStyle::default()
+        })
+        .with_responsive(
+            ResponsiveSizeClass::Compact,
+            ResponsiveOverride {
+                style: NodeStyle {
+                    translate_z: Some(0.0),
+                    ..NodeStyle::default()
+                },
+                ..ResponsiveOverride::default()
+            },
+        );
+
+        let flip_back = WidgetNode::new(Widget::Panel { glass: None })
+            .with_style(NodeStyle {
+                rotation_y_deg: Some(180.0),
+                backface_visibility: Some(BackfaceVisibilityKind::Hidden),
+                ..NodeStyle::default()
+            })
+            .with_children(vec![WidgetNode::new(Widget::Label {
+                text: "Back Face".into(),
+            })]);
+
+        card.children.extend([tilted_badge, flip_back]);
+        stage.children.push(card);
+        proj.screens[0].root.children.push(stage);
+
+        let generated = generate(&proj).expect("3D export must succeed");
+
+        // Cargo.toml bumps lumina-engine to 0.3.5 and lumina-ui to 0.3.4 for preserve-3d APIs.
+        assert!(
+            generated.cargo_toml.contains(
+                "lumina = { package = \"lumina-engine\", version = \"0.3.5\", default-features = false }"
+            ),
+            "preserve-3d export must require lumina-engine 0.3.5:\n{}",
+            generated.cargo_toml
+        );
+        assert!(
+            generated.cargo_toml.contains("version = \"0.3.4\""),
+            "preserve-3d export must require lumina-ui 0.3.4:\n{}",
+            generated.cargo_toml
+        );
+
+        // ui.rs imports Rotation3D from lumina and emits clean builder calls.
+        assert!(
+            generated.ui_rs.contains("use lumina::") && generated.ui_rs.contains("Rotation3D"),
+            "ui.rs must import Rotation3D:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("s = s.perspective(800.0);"),
+            "ui.rs missing .perspective(800.0):\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("s = s.perspective_origin(0.3, 0.7);"),
+            "ui.rs missing .perspective_origin(0.3, 0.7):\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("s = s.preserve_3d();"),
+            "ui.rs missing .preserve_3d():\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("s = s.rotation_3d(Rotation3D::euler(0.0, 25.0, 0.0));"),
+            "ui.rs missing card yaw rotation_3d:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("s = s.rotation_3d(Rotation3D::euler(-12.0, 0.0, 4.0));"),
+            "ui.rs missing tilted child rotation_3d:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("s = s.translate_z(40.0);"),
+            "ui.rs missing .translate_z(40.0):\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("s = s.backface_hidden();"),
+            "ui.rs missing .backface_hidden():\n{}",
+            generated.ui_rs
+        );
+
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            let Some(formatted) = rustfmt(src) else {
+                return;
+            };
+            assert_eq!(src, &formatted, "3D {name} is not rustfmt-clean");
+        }
+    }
 }
