@@ -6,6 +6,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use lumina::{
@@ -64,6 +66,12 @@ struct ActivePreviewGuard {
     guard: ConfirmationGuard,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FloatingPreviewWindow {
+    id: u64,
+    screen_idx: usize,
+}
+
 /// Reactive state for the builder's interactive Live Preview.
 #[derive(Clone)]
 pub struct PreviewState {
@@ -120,6 +128,19 @@ pub struct PreviewState {
     prior_motion_override: Rc<Cell<Option<Option<lumina::MotionPreference>>>>,
     /// Whether unbound named events display fallback `"Event fired: …"` toasts.
     fallback_toasts: Signal<bool>,
+    /// Desktop OS window manager captured in `on_setup` (None on wasm32/headless).
+    #[cfg(not(target_arch = "wasm32"))]
+    window_manager: Rc<RefCell<Option<lumina_ui::WindowManager>>>,
+    /// Tracks single-instance secondary preview OS windows by screen index.
+    #[cfg(not(target_arch = "wasm32"))]
+    secondary_windows: Rc<RefCell<HashMap<usize, lumina_ui::WindowId>>>,
+    /// Tracks all spawned secondary preview OS windows so `close()` / `restart()` can close them.
+    #[cfg(not(target_arch = "wasm32"))]
+    all_secondary_windows: Rc<RefCell<Vec<lumina_ui::WindowId>>>,
+    /// Floating preview frames for secondary `Window` screens on `wasm32` (and headless tests).
+    floating_windows: Signal<Vec<FloatingPreviewWindow>>,
+    /// Scoped close callback set while building a secondary preview window's subtree.
+    current_window_close: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 /// Active repeater item context while rendering an interactive preview subtree (§1.13).
@@ -168,7 +189,356 @@ impl PreviewState {
             sr_log_open: Signal::new(false),
             prior_motion_override: Rc::new(Cell::new(None)),
             fallback_toasts: Signal::new(true),
+            #[cfg(not(target_arch = "wasm32"))]
+            window_manager: Rc::new(RefCell::new(None)),
+            #[cfg(not(target_arch = "wasm32"))]
+            secondary_windows: Rc::new(RefCell::new(HashMap::new())),
+            #[cfg(not(target_arch = "wasm32"))]
+            all_secondary_windows: Rc::new(RefCell::new(Vec::new())),
+            floating_windows: Signal::new(Vec::new()),
+            current_window_close: Rc::new(RefCell::new(None)),
         }
+    }
+
+    /// Installs the desktop [`lumina_ui::WindowManager`] so secondary `Window`
+    /// screens open as real OS windows during Live Preview.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_window_manager(&self, wm: lumina_ui::WindowManager) {
+        *self.window_manager.borrow_mut() = Some(wm);
+    }
+
+    /// Closes all secondary preview OS windows and floating frames.
+    pub fn close_secondary_windows(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let ids: Vec<lumina_ui::WindowId> =
+                self.all_secondary_windows.borrow_mut().drain(..).collect();
+            self.secondary_windows.borrow_mut().clear();
+            if let Some(wm) = self.window_manager.borrow().as_ref() {
+                for id in ids {
+                    wm.close_window(id);
+                }
+            }
+        }
+        if !self.floating_windows.get_untracked().is_empty() {
+            self.floating_windows.set(Vec::new());
+        }
+    }
+
+    /// Opens (or focuses, when `!allow_multiple`) a secondary preview window
+    /// for `target_idx`.
+    fn open_secondary_window(&self, target_idx: usize) {
+        let proj = self.project.get_untracked();
+        let Some(screen) = proj.screens.get(target_idx) else {
+            return;
+        };
+        let (allow_multiple, resizable, decorations, transparent, min_w, min_h, max_w, max_h) =
+            match &screen.presentation {
+                ScreenPresentation::Window {
+                    allow_multiple,
+                    resizable,
+                    decorations,
+                    transparent,
+                    min_width,
+                    min_height,
+                    max_width,
+                    max_height,
+                    ..
+                } => (
+                    *allow_multiple,
+                    *resizable,
+                    *decorations,
+                    *transparent,
+                    *min_width,
+                    *min_height,
+                    *max_width,
+                    *max_height,
+                ),
+                _ => return,
+            };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(wm) = self.window_manager.borrow().clone() {
+            if !allow_multiple
+                && let Some(&existing_id) = self.secondary_windows.borrow().get(&target_idx)
+                && wm.is_window_open(existing_id)
+            {
+                wm.focus_window(existing_id);
+                return;
+            }
+
+            let w = screen.width.max(200.0).round() as u32;
+            let h = screen.height.max(160.0).round() as u32;
+            let mut spec = lumina_ui::WindowSpec::new(screen.effective_window_title())
+                .size(w, h)
+                .resizable(resizable)
+                .decorations(decorations)
+                .transparent(transparent);
+            if min_w.is_some() || min_h.is_some() {
+                let mw = min_w.unwrap_or(160.0).max(1.0).round() as u32;
+                let mh = min_h.unwrap_or(120.0).max(1.0).round() as u32;
+                spec = spec.min_size(mw, mh);
+            }
+            if max_w.is_some() || max_h.is_some() {
+                let xw = max_w.unwrap_or(16384.0).max(1.0).round() as u32;
+                let xh = max_h.unwrap_or(16384.0).max(1.0).round() as u32;
+                spec = spec.max_size(xw, xh);
+            }
+
+            let id_slot: Rc<Cell<Option<lumina_ui::WindowId>>> = Rc::new(Cell::new(None));
+            let sec_map = self.secondary_windows.clone();
+            let all_list = self.all_secondary_windows.clone();
+            let id_for_close = id_slot.clone();
+            spec = spec.on_close(move || {
+                if let Some(closed_id) = id_for_close.get() {
+                    all_list.borrow_mut().retain(|&id| id != closed_id);
+                    let mut map = sec_map.borrow_mut();
+                    if map.get(&target_idx) == Some(&closed_id) {
+                        map.remove(&target_idx);
+                    }
+                }
+                true
+            });
+
+            let st = self.clone();
+            let win_id = wm.open_window(spec, move |cx| {
+                st.build_secondary_window_view(target_idx, cx.window_id())
+            });
+            id_slot.set(Some(win_id));
+            self.all_secondary_windows.borrow_mut().push(win_id);
+            if !allow_multiple {
+                self.secondary_windows
+                    .borrow_mut()
+                    .insert(target_idx, win_id);
+            }
+            return;
+        }
+
+        // Web (`wasm32`) or headless fallback: floating preview frame inside the stage.
+        let _ = (
+            resizable,
+            decorations,
+            transparent,
+            min_w,
+            min_h,
+            max_w,
+            max_h,
+        );
+        if !allow_multiple
+            && self
+                .floating_windows
+                .with_untracked(|list| list.iter().any(|w| w.screen_idx == target_idx))
+        {
+            return;
+        }
+        let id = self.next_overlay_id.get();
+        self.next_overlay_id.set(id.wrapping_add(1));
+        self.floating_windows.update(|list| {
+            list.push(FloatingPreviewWindow {
+                id,
+                screen_idx: target_idx,
+            });
+        });
+    }
+
+    fn close_floating_window(&self, id: u64) {
+        self.floating_windows
+            .update(|list| list.retain(|w| w.id != id));
+    }
+
+    /// Renders a secondary desktop preview window sharing this `PreviewState`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn build_secondary_window_view(&self, screen_idx: usize, win_id: lumina_ui::WindowId) -> View {
+        let proj = self.project.get();
+        let dark = self.dark_mode.get();
+        let sim = self.simulation.get();
+        let app_theme = resolve_simulated_theme(&proj, dark, &sim);
+        let app_scheme = proj.color_scheme_for_preview(dark);
+        let Some(screen) = proj.screens.get(screen_idx) else {
+            return View::new();
+        };
+        let is_transparent = proj.transparent_window || screen.presentation.is_transparent_window();
+        let screen_bg = if is_transparent {
+            Color::TRANSPARENT
+        } else {
+            app_theme.colors().background
+        };
+
+        let wm_opt = self.window_manager.borrow().clone();
+        let close_fn: Rc<dyn Fn()> = Rc::new(move || {
+            if let Some(ref wm) = wm_opt {
+                wm.close_window(win_id);
+            }
+        });
+        let prev = self.current_window_close.borrow_mut().replace(close_fn);
+        let body = self.render_interactive_node(&screen.root, true, &proj, &*app_theme, app_scheme);
+        *self.current_window_close.borrow_mut() = prev;
+
+        View::new()
+            .key(format!("preview-secondary-window-{screen_idx}"))
+            .style(
+                Style::new()
+                    .column()
+                    .fill()
+                    .background(screen_bg)
+                    .overflow(Overflow::Hidden),
+            )
+            .child(body)
+            .toasts(&self.toasts)
+    }
+
+    /// Renders floating secondary preview frames (used on `wasm32` and headless tests).
+    fn build_floating_windows_layer(
+        &self,
+        proj: &Project,
+        app_theme: &dyn Theme,
+        app_scheme: ColorScheme,
+        studio: &dyn Theme,
+    ) -> Option<View> {
+        let windows = self.floating_windows.get();
+        if windows.is_empty() {
+            return None;
+        }
+        let stc = studio.colors();
+        let mut cards = Vec::with_capacity(windows.len());
+        for (offset_idx, fw) in windows.iter().enumerate() {
+            let Some(screen) = proj.screens.get(fw.screen_idx) else {
+                continue;
+            };
+            let fw_id = fw.id;
+            let close_fn: Rc<dyn Fn()> = Rc::new(clone!([self => st], move || {
+                st.close_floating_window(fw_id);
+            }));
+            let prev = self
+                .current_window_close
+                .borrow_mut()
+                .replace(close_fn.clone());
+            let body =
+                self.render_interactive_node(&screen.root, true, proj, app_theme, app_scheme);
+            *self.current_window_close.borrow_mut() = prev;
+
+            let is_transparent =
+                proj.transparent_window || screen.presentation.is_transparent_window();
+            let card_w = screen.width.clamp(240.0, 560.0);
+            let card_h = screen.height.clamp(180.0, 440.0);
+            let step = (offset_idx as f32) * 20.0;
+
+            let titlebar = hstack(vec![
+                widgets::icon(crate::icons::WINDOW_ICON)
+                    .size(13.0)
+                    .color(stc.text_secondary)
+                    .build(),
+                label(screen.effective_window_title())
+                    .typography(studio.text_style(TextTier::Caption))
+                    .color(stc.text)
+                    .weight(FontWeight::SemiBold)
+                    .truncate()
+                    .build()
+                    .flex_fill(),
+                widgets::icon_button(
+                    lumina_ui::WidgetIcons::builtin().close,
+                    "Close preview window",
+                )
+                .size(13.0)
+                .color(stc.text_secondary)
+                .on_click(move || close_fn())
+                .build(),
+            ])
+            .gap(Space::Xs)
+            .align(AlignItems::Center)
+            .build()
+            .with_style(|s| {
+                s.width_percent(100.0)
+                    .padding_vh(Space::Xs, Space::Sm)
+                    .background(stc.surface_elevated)
+                    .flex_shrink(0.0)
+            });
+
+            let mut content_children = Vec::new();
+            if is_transparent {
+                content_children.push(crate::canvas::build_transparent_checkerboard(
+                    card_w,
+                    card_h,
+                    app_scheme == ColorScheme::Dark,
+                ));
+            }
+            content_children.push(body);
+            let content_box = View::new()
+                .style(
+                    Style::new()
+                        .column()
+                        .width_percent(100.0)
+                        .flex_grow(1.0)
+                        .min_height(0.0)
+                        .background(if is_transparent {
+                            Color::TRANSPARENT
+                        } else {
+                            app_theme.colors().background
+                        })
+                        .overflow(Overflow::Hidden),
+                )
+                .children(content_children);
+
+            #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
+            let mut frame_rows = vec![titlebar, divider().build().no_shrink(), content_box];
+            #[cfg(target_arch = "wasm32")]
+            {
+                frame_rows.push(divider().build().no_shrink());
+                frame_rows.push(
+                    View::new()
+                        .style(
+                            Style::new()
+                                .width_percent(100.0)
+                                .padding_vh(Space::Px(4.0), Space::Sm)
+                                .background(stc.surface)
+                                .flex_shrink(0.0),
+                        )
+                        .child(
+                            label("Secondary windows open as separate native windows on desktop builds.")
+                                .typography(studio.text_style(TextTier::Caption))
+                                .color(stc.text_secondary)
+                                .wrap()
+                                .build(),
+                        ),
+                );
+            }
+
+            cards.push(
+                View::new()
+                    .key(format!("preview-floating-window-{fw_id}"))
+                    .style(
+                        Style::new()
+                            .absolute()
+                            .right(24.0 + step)
+                            .bottom(24.0 + step)
+                            .width(card_w)
+                            .height(card_h)
+                            .column()
+                            .corner_radius(Radius::Px(10.0))
+                            .border(1.0, stc.border)
+                            .background(stc.surface)
+                            .overflow(Overflow::Hidden)
+                            .z_index(40.0 + offset_idx as f32),
+                    )
+                    .children(frame_rows),
+            );
+        }
+
+        Some(
+            View::new()
+                .key("preview-floating-windows-layer")
+                .style(
+                    Style::new()
+                        .absolute()
+                        .left(0.0)
+                        .top(0.0)
+                        .width_percent(100.0)
+                        .height_percent(100.0)
+                        .z_index(40.0)
+                        .pointer_events_none(),
+                )
+                .children(cards),
+        )
     }
 
     /// Connects Live Preview to the user's preference for showing fallback
@@ -245,6 +615,7 @@ impl PreviewState {
         self.active_guard.set(None);
         self.shortcut_overlay_visible.set(false);
         self.node_states.set(BTreeMap::new());
+        self.close_secondary_windows();
     }
 
     /// Sets the active preview state for a stateful node (`None` = Default) (§1.16).
@@ -393,7 +764,12 @@ impl PreviewState {
         let default_start = proj
             .screens
             .iter()
-            .position(|s| s.is_start && !s.is_shell)
+            .position(|s| s.is_start && !s.is_shell && !s.is_window())
+            .or_else(|| {
+                proj.screens
+                    .iter()
+                    .position(|s| !s.is_shell && !s.is_window())
+            })
             .or_else(|| proj.screens.iter().position(|s| !s.is_shell))
             .unwrap_or(0);
         let requested = screen_idx
@@ -903,6 +1279,14 @@ impl PreviewState {
                 .warning(format!("Missing target screen: {target_name}"));
             return;
         };
+        if proj
+            .screens
+            .get(target_idx)
+            .is_some_and(crate::description::Screen::is_window)
+        {
+            self.open_secondary_window(target_idx);
+            return;
+        }
         let effective_transition = if self.simulation.get_untracked().reduced_motion {
             Some(NavTransitionKind::None)
         } else {
@@ -1260,6 +1644,11 @@ impl PreviewState {
                     let Some(screen) = live_proj.screens.get(route_idx) else {
                         return View::new().style(Style::new().fill().background(screen_bg));
                     };
+                    let screen_bg = if screen.presentation.is_transparent_window() {
+                        Color::TRANSPARENT
+                    } else {
+                        screen_bg
+                    };
                     let body = preview_state.render_interactive_node(
                         &screen.root,
                         true,
@@ -1301,13 +1690,18 @@ impl PreviewState {
             }));
         }
 
+        let current_is_transparent = proj.transparent_window
+            || proj
+                .screens
+                .get(current_idx)
+                .is_some_and(|s| s.presentation.is_transparent_window());
         let mut frame_style = Style::new()
             .width(artboard_w)
             .height(artboard_h)
             .corner_radius(Radius::Px(10.0))
             .border(1.0, stc.border)
             .overflow(Overflow::Hidden)
-            .background(if proj.transparent_window {
+            .background(if current_is_transparent {
                 Color::TRANSPARENT
             } else {
                 app_theme.colors().background
@@ -1351,8 +1745,8 @@ impl PreviewState {
             nav_stack
         };
 
-        let mut frame_children = Vec::with_capacity(if proj.transparent_window { 3 } else { 2 });
-        if proj.transparent_window {
+        let mut frame_children = Vec::with_capacity(if current_is_transparent { 3 } else { 2 });
+        if current_is_transparent {
             frame_children.push(crate::canvas::build_transparent_checkerboard(
                 artboard_w,
                 artboard_h,
@@ -1439,6 +1833,11 @@ impl PreviewState {
                     )
                     .child(bar),
             );
+        }
+        if let Some(floating_layer) =
+            self.build_floating_windows_layer(&proj, &*app_theme, app_scheme, &*studio)
+        {
+            stage_children.push(floating_layer);
         }
 
         let stage_top_pad = if project_has_states {
@@ -1558,6 +1957,14 @@ impl PreviewState {
     // =========================================================================
 
     fn fire_action(&self, action: &EventAction) {
+        self.fire_action_with_window_close(action, None);
+    }
+
+    fn fire_action_with_window_close(
+        &self,
+        action: &EventAction,
+        close_window: Option<&Rc<dyn Fn()>>,
+    ) {
         match action {
             EventAction::NavigateTo {
                 screen,
@@ -1567,7 +1974,11 @@ impl PreviewState {
                 self.trigger_nav(screen, *mode, *transition);
             }
             EventAction::NavigateBack => {
-                self.nav.back();
+                if let Some(close_fn) = close_window {
+                    close_fn();
+                } else {
+                    self.nav.back();
+                }
             }
             EventAction::PresentOverlay {
                 screen,
@@ -1576,7 +1987,11 @@ impl PreviewState {
                 self.present_overlay(screen, presentation.as_ref());
             }
             EventAction::DismissOverlay => {
-                self.dismiss_top_overlay();
+                if let Some(close_fn) = close_window {
+                    close_fn();
+                } else {
+                    self.dismiss_top_overlay();
+                }
             }
             EventAction::Handler { name, .. } => {
                 self.fire_named_event(name);
@@ -2453,7 +2868,9 @@ impl PreviewState {
                     )
                 }
 
-                ScreenPresentation::Fullscreen | ScreenPresentation::Replace => (
+                ScreenPresentation::Fullscreen
+                | ScreenPresentation::Replace
+                | ScreenPresentation::Window { .. } => (
                     Style::new()
                         .absolute()
                         .left(0.0)
@@ -2794,7 +3211,10 @@ impl PreviewState {
                 st.fire_named_event_with_detail(&name, Some(&detail));
             })));
         }
-        Some(clone!([self => st, action], Rc::new(move || st.fire_action(&action))))
+        let close_cb = self.current_window_close.borrow().clone();
+        Some(clone!([self => st, action, close_cb], Rc::new(move || {
+            st.fire_action_with_window_close(&action, close_cb.as_ref());
+        })))
     }
 
     #[inline(never)]
@@ -6180,6 +6600,81 @@ mod tests {
             preview.current_screen(),
             Some(1),
             "clicking exposed ComponentEvent button on inst1 should navigate to Detail"
+        );
+    }
+
+    #[test]
+    fn preview_secondary_window_respects_single_and_multi_instance_and_closes_on_back() {
+        let mut proj = Project::new("MultiWinPreview");
+        let mut inspector = Screen::new("Inspector");
+        inspector.presentation = ScreenPresentation::window();
+        let close_btn = WidgetNode::new(Widget::Button {
+            text: "Done".into(),
+            variant: ButtonVariant::Secondary,
+            icon: None,
+        })
+        .with_style(NodeStyle::default());
+        let mut close_btn = close_btn;
+        close_btn
+            .events
+            .insert("on_click".into(), EventAction::navigate_back());
+        inspector.root.children.push(close_btn);
+
+        let mut notes = Screen::new("Notes");
+        notes.presentation = ScreenPresentation::Window {
+            title: Some("Scratchpad".into()),
+            open_on_launch: false,
+            allow_multiple: true,
+            resizable: true,
+            decorations: true,
+            transparent: false,
+            min_width: None,
+            min_height: None,
+            max_width: None,
+            max_height: None,
+        };
+        proj.screens.extend([inspector, notes]);
+
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+
+        // Single-instance window opens once and deduplicates repeat triggers.
+        preview.fire_action(&EventAction::navigate_to("Inspector"));
+        assert_eq!(preview.floating_windows.get_untracked().len(), 1);
+        assert_eq!(preview.current_screen(), Some(0));
+        preview.fire_action(&EventAction::navigate_to("Inspector"));
+        assert_eq!(
+            preview.floating_windows.get_untracked().len(),
+            1,
+            "single-instance window must not open duplicates"
+        );
+
+        // Multi-instance window opens a new frame on each trigger.
+        preview.fire_action(&EventAction::navigate_to("Notes"));
+        preview.fire_action(&EventAction::navigate_to("Notes"));
+        assert_eq!(preview.floating_windows.get_untracked().len(), 3);
+
+        // Building the preview tree wires NavigateBack inside the Inspector window to close it.
+        let mut tree = lumina::ViewTree::new(preview.build()).expect("preview tree");
+        tree.compute_layout(1200.0, 800.0).expect("preview layout");
+        let mut done_btn_id = None;
+        tree.for_each_view(|v| {
+            if v.a11y().role == Role::Button && v.a11y().label.as_deref() == Some("Done") {
+                done_btn_id = Some(v.id());
+            }
+        });
+        let btn_id = done_btn_id.expect("Done button inside secondary preview window must render");
+        assert!(tree.dispatch_click(btn_id));
+        assert_eq!(
+            preview.floating_windows.get_untracked().len(),
+            2,
+            "NavigateBack inside secondary preview window must close that window"
+        );
+
+        preview.close();
+        assert!(
+            preview.floating_windows.get_untracked().is_empty(),
+            "closing preview must clear all secondary preview windows"
         );
     }
 }

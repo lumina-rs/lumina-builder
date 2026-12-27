@@ -153,17 +153,20 @@ impl CanvasState {
         #[cfg(feature = "profiler")]
         let tree_start = Instant::now();
 
-        let wrap_shell: Option<(usize, &Screen)> =
-            if !screen.is_shell && !screen.is_overlay() && screen.use_shell {
-                proj.shell_screen_index().and_then(|si| {
-                    proj.screens
-                        .get(si)
-                        .filter(|sh| sh.has_route_outlet())
-                        .map(|sh| (si, sh))
-                })
-            } else {
-                None
-            };
+        let wrap_shell: Option<(usize, &Screen)> = if !screen.is_shell
+            && !screen.is_overlay()
+            && !screen.is_window()
+            && screen.use_shell
+        {
+            proj.shell_screen_index().and_then(|si| {
+                proj.screens
+                    .get(si)
+                    .filter(|sh| sh.has_route_outlet())
+                    .map(|sh| (si, sh))
+            })
+        } else {
+            None
+        };
         #[cfg(not(target_arch = "wasm32"))]
         let proj_dir = self.project_dir();
 
@@ -217,11 +220,12 @@ impl CanvasState {
                 py,
                 content,
                 artboard_bg,
-                proj.transparent_window,
+                proj.transparent_window || screen.presentation.is_transparent_window(),
                 scheme == lumina::ColorScheme::Dark,
                 pasteboard,
                 theme_transition,
                 wrap_shell.map(|(si, s)| (si, s.name.as_str())),
+                screen.is_window(),
             ));
         }
 
@@ -253,6 +257,7 @@ impl CanvasState {
         pasteboard: Color,
         theme_transition: lumina::Transition,
         shell_target: Option<(usize, &str)>,
+        is_window_screen: bool,
     ) -> View {
         let studio = ThemeContext::current_theme();
         let stc = studio.colors();
@@ -318,6 +323,31 @@ impl CanvasState {
                 .build(),
             size_badge,
         ];
+        if is_window_screen {
+            let (win_bg, win_fg) = crate::theme::accent_pill(stc.secondary, pasteboard, 0.16);
+            header_children.push(
+                Tooltip::new("Secondary desktop window screen")
+                    .key(format!("artboard-window-badge-{ab_idx}"))
+                    .trigger(
+                        View::new()
+                            .style(
+                                Style::new()
+                                    .padding_vh(Space::Px(1.0), Space::Px(5.0))
+                                    .corner_radius(Radius::Px(3.0))
+                                    .background(win_bg),
+                            )
+                            .child(
+                                label("Window")
+                                    .font_size((small.size - 1.0).max(9.0))
+                                    .color(win_fg)
+                                    .weight(FontWeight::SemiBold)
+                                    .build(),
+                            ),
+                    )
+                    .build()
+                    .no_shrink(),
+            );
+        }
         if let Some((shell_idx, sh_name)) = shell_target {
             let (shell_bg, shell_fg) = crate::theme::accent_pill(stc.secondary, pasteboard, 0.16);
             let (shell_hover_bg, _) = crate::theme::accent_pill(stc.secondary, pasteboard, 0.28);
@@ -1028,7 +1058,9 @@ impl CanvasState {
                     .children(vec![overlay_content, handle])
             }
 
-            ScreenPresentation::Fullscreen | ScreenPresentation::Replace => View::new()
+            ScreenPresentation::Fullscreen
+            | ScreenPresentation::Replace
+            | ScreenPresentation::Window { .. } => View::new()
                 .key("overlay-chrome")
                 .style(
                     Style::new()

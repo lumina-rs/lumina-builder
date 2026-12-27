@@ -123,6 +123,8 @@ pub(super) fn render(
             (None, None)
         };
     let has_ui_state = !resolved.ui_fields.is_empty();
+    let has_multi_window = !resolved.windows.is_empty() || !project.close_policy.is_default();
+    let view_uses_cx = resolved.view_uses_cx();
     let ui_rs_src = ui_rs(&resolved);
     let assets: Vec<(String, Vec<u8>)> = resolved
         .assets
@@ -143,7 +145,12 @@ pub(super) fn render(
     let has_slots = !idents.slots().is_empty();
     let slots_rs_src = has_slots.then(|| slots_rs(idents));
     Ok(RenderedFiles {
-        cargo_toml: cargo_toml(project, &crate_name, &required_ui_features),
+        cargo_toml: cargo_toml(
+            project,
+            &crate_name,
+            &required_ui_features,
+            has_multi_window,
+        ),
         index_html: index_html(project, &crate_name),
         gitignore: gitignore(),
         crate_name,
@@ -156,7 +163,14 @@ pub(super) fn render(
             .collect(),
         repeater_scaffolds: idents.repeater_scaffolds().to_vec(),
         slots_rs: slots_rs_src,
-        main_rs: main_rs(project, &resolved.shortcuts, has_slots, &locale_files),
+        main_rs: main_rs(
+            project,
+            &resolved.shortcuts,
+            &resolved.windows,
+            view_uses_cx,
+            has_slots,
+            &locale_files,
+        ),
         theme_file,
         dark_theme_file,
         hc_theme_file,
@@ -186,6 +200,44 @@ pub(super) struct LoweredEvent {
     /// When true, wrap the closure body in `{ ... }` even if `pre_stmts` is empty
     /// (needed for `nav.back();` whose return type is `Option<Screen>`, not `()`).
     pub(super) block_body: bool,
+}
+
+/// One secondary desktop OS window screen resolved to its builder, opener,
+/// spec helper, and optional single-instance tracking signal.
+#[derive(Debug, Clone)]
+pub(super) struct ResolvedWindow {
+    pub(super) screen_name: String,
+    pub(super) view_fn: String,
+    pub(super) open_fn: String,
+    pub(super) spec_fn: String,
+    pub(super) id_field: Option<String>,
+    pub(super) title: String,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) open_on_launch: bool,
+    pub(super) allow_multiple: bool,
+    pub(super) resizable: bool,
+    pub(super) decorations: bool,
+    pub(super) transparent: bool,
+    pub(super) min_size: Option<(u32, u32)>,
+    pub(super) max_size: Option<(u32, u32)>,
+}
+
+/// Secondary window plan for the whole project.
+#[derive(Debug, Default)]
+pub(super) struct WindowPlan {
+    pub(super) windows: Vec<ResolvedWindow>,
+    by_screen: BTreeMap<String, usize>,
+}
+
+impl WindowPlan {
+    pub(super) fn get(&self, screen_name: &str) -> Option<&ResolvedWindow> {
+        self.by_screen.get(screen_name).map(|&i| &self.windows[i])
+    }
+
+    pub(super) fn is_window(&self, screen_name: &str) -> bool {
+        self.by_screen.contains_key(screen_name)
+    }
 }
 
 /// One overlay-presentable screen resolved to its `UiState` signal(s) and presentation (§1.14).
@@ -264,6 +316,8 @@ struct ResolvedScreen {
     is_route: bool,
     /// Whether this screen is the project's shared layout shell (§1.1).
     is_shell: bool,
+    /// Whether this screen is presented as a secondary desktop OS window.
+    is_window: bool,
     /// Whether this route screen wraps itself in the project's shared shell (§1.1).
     use_shell: bool,
     /// The lowered widget tree and what its function must bind.
@@ -432,6 +486,7 @@ struct ResolvedProject {
     components: Vec<LoweredComponent>,
     referenced_components: HashSet<crate::description::ComponentId>,
     overlays: Vec<ResolvedOverlay>,
+    windows: Vec<ResolvedWindow>,
     node_states: Vec<NodeStateIdent>,
     node_state_fields: std::collections::HashMap<String, String>,
     ui_fields: Vec<UiField>,
@@ -446,6 +501,12 @@ struct ResolvedProject {
     assets: Vec<ExportAssetEntry>,
     needs_tint_helper: bool,
     token_consts: BTreeMap<String, (String, String)>,
+}
+
+impl ResolvedProject {
+    fn view_uses_cx(&self) -> bool {
+        self.screens.iter().any(|s| !s.is_window && s.body.uses_cx)
+    }
 }
 
 /// Lowers every screen's widget tree, in project order. Fails on the first
@@ -533,6 +594,80 @@ fn resolve_screens(
         });
     }
 
+    let mut window_plan = WindowPlan::default();
+    for (screen, ident) in project.screens.iter().zip(idents.screens()) {
+        let ScreenPresentation::Window {
+            open_on_launch,
+            allow_multiple,
+            resizable,
+            decorations,
+            transparent,
+            min_width,
+            min_height,
+            max_width,
+            max_height,
+            ..
+        } = &screen.presentation
+        else {
+            continue;
+        };
+        let open_fn = ident
+            .open_fn
+            .clone()
+            .unwrap_or_else(|| format!("open_{}_window", ident.view_fn));
+        let spec_fn = ident
+            .spec_fn
+            .clone()
+            .unwrap_or_else(|| format!("{}_window_spec", ident.view_fn));
+        let base = ident
+            .view_fn
+            .strip_prefix("build_")
+            .unwrap_or(&ident.view_fn);
+        let id_field = (!*allow_multiple).then(|| {
+            lowerer.claim_reaction_field(
+                &format!("{base}_window_id"),
+                "Signal<Option<WindowId>>",
+                "Signal::new(None)",
+            )
+        });
+        let min_size = if min_width.is_some() || min_height.is_some() {
+            Some((
+                min_width.unwrap_or(160.0).max(1.0).round() as u32,
+                min_height.unwrap_or(120.0).max(1.0).round() as u32,
+            ))
+        } else {
+            None
+        };
+        let max_size = if max_width.is_some() || max_height.is_some() {
+            Some((
+                max_width.unwrap_or(16384.0).max(1.0).round() as u32,
+                max_height.unwrap_or(16384.0).max(1.0).round() as u32,
+            ))
+        } else {
+            None
+        };
+        let idx = window_plan.windows.len();
+        window_plan.by_screen.insert(screen.name.clone(), idx);
+        window_plan.windows.push(ResolvedWindow {
+            screen_name: screen.name.clone(),
+            view_fn: ident.view_fn.clone(),
+            open_fn,
+            spec_fn,
+            id_field,
+            title: screen.effective_window_title().to_string(),
+            width: screen.width.max(200.0).round() as u32,
+            height: screen.height.max(160.0).round() as u32,
+            open_on_launch: *open_on_launch,
+            allow_multiple: *allow_multiple,
+            resizable: *resizable,
+            decorations: *decorations,
+            transparent: *transparent,
+            min_size,
+            max_size,
+        });
+    }
+    lowerer.set_windows(window_plan);
+
     // Lower reusable components in topological order (leaves first) so nested
     // instances and screens can read each callee's finalized signature.
     for comp in topo_sort_components(&project.components) {
@@ -547,6 +682,7 @@ fn resolve_screens(
             view_fn: ident.view_fn.clone(),
             is_route: ident.is_route,
             is_shell: screen.is_shell,
+            is_window: ident.is_window,
             use_shell: screen.use_shell,
             body: lowerer.screen(screen_idx, screen, &overlay_plan)?,
         });
@@ -699,12 +835,14 @@ fn resolve_screens(
     let assets = lowerer.assets().to_vec();
     let needs_tint_helper = lowerer.needs_tint_helper();
     let token_consts = lowerer.token_consts().clone();
+    let windows = lowerer.into_windows();
 
     Ok(ResolvedProject {
         screens,
         components,
         referenced_components,
         overlays: overlay_plan.overlays,
+        windows,
         node_states: idents.node_states().to_vec(),
         node_state_fields,
         ui_fields,
@@ -739,6 +877,7 @@ fn event_call_in_ui(idents: &IdentMap, event_name: &str) -> Option<String> {
 /// named event lowers to a call to its user-owned handler in `app.rs`;
 /// `ToggleColorScheme` lowers to `toggle_color_scheme()` in Adaptive mode (or a
 /// safe no-op in Single mode so locked preferences are never flipped).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_event(
     action: &EventAction,
     source_screen: &str,
@@ -747,6 +886,7 @@ pub(super) fn lower_event(
     is_adaptive: bool,
     transitions: &TransitionPlan,
     overlays: &OverlayPlan,
+    windows: &WindowPlan,
 ) -> Result<LoweredEvent, ExportError> {
     match action {
         EventAction::NavigateTo {
@@ -754,6 +894,17 @@ pub(super) fn lower_event(
             mode,
             transition,
         } => {
+            if let Some(win) = windows.get(screen) {
+                return Ok(LoweredEvent {
+                    bindings: vec![
+                        "let cx = cx.clone();".to_string(),
+                        "let state = state.clone();".to_string(),
+                    ],
+                    pre_stmts: Vec::new(),
+                    call: format!("{}(&cx, &state)", win.open_fn),
+                    block_body: false,
+                });
+            }
             let target = idents
                 .route_variant(screen)
                 .ok_or_else(|| ExportError::BrokenNavRef {
@@ -784,12 +935,23 @@ pub(super) fn lower_event(
                 block_body: false,
             })
         }
-        EventAction::NavigateBack => Ok(LoweredEvent {
-            bindings: vec!["let nav = state.nav.clone();".to_string()],
-            pre_stmts: Vec::new(),
-            call: "nav.back();".to_string(),
-            block_body: true,
-        }),
+        EventAction::NavigateBack => {
+            if windows.is_window(source_screen) {
+                Ok(LoweredEvent {
+                    bindings: vec!["let cx = cx.clone();".to_string()],
+                    pre_stmts: Vec::new(),
+                    call: "cx.close_window(cx.window_id())".to_string(),
+                    block_body: false,
+                })
+            } else {
+                Ok(LoweredEvent {
+                    bindings: vec!["let nav = state.nav.clone();".to_string()],
+                    pre_stmts: Vec::new(),
+                    call: "nav.back();".to_string(),
+                    block_body: true,
+                })
+            }
+        }
         EventAction::PresentOverlay {
             screen,
             presentation,
@@ -825,7 +987,14 @@ pub(super) fn lower_event(
             }
         }
         EventAction::DismissOverlay => {
-            if let Some(ov) = overlays.get(source_screen) {
+            if windows.is_window(source_screen) {
+                Ok(LoweredEvent {
+                    bindings: vec!["let cx = cx.clone();".to_string()],
+                    pre_stmts: Vec::new(),
+                    call: "cx.close_window(cx.window_id())".to_string(),
+                    block_body: false,
+                })
+            } else if let Some(ov) = overlays.get(source_screen) {
                 Ok(LoweredEvent {
                     bindings: vec![format!("let vis = state.ui.{}.clone();", ov.vis_field)],
                     pre_stmts: Vec::new(),
@@ -1085,6 +1254,7 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
         bodies.push_str(TINT_MATRIX_FN);
     }
     bodies.push_str(&component_views(resolved));
+    bodies.push_str(&window_helper_fns(resolved));
     bodies.push_str(&screen_views(resolved));
     bodies.push_str(&validation_fns(resolved));
 
@@ -1143,20 +1313,37 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
     let has_overlays = !resolved.overlays.is_empty();
     let has_guards = resolved.reactions.iter().any(|r| r.guard.is_some());
     let has_attachments = has_overlays || has_guards || resolved.toast_host_field.is_some();
+    let view_uses_cx = resolved.view_uses_cx();
+    let any_route_uses_cx = route_screens.iter().any(|s| s.body.uses_cx);
 
     out.push_str("/// The app's root view: the navigation stack over the screens.\n");
-    out.push_str("pub fn view(state: &AppState) -> View {\n");
+    if view_uses_cx {
+        out.push_str("pub fn view(cx: &AppContext, state: &AppState) -> View {\n");
+    } else {
+        out.push_str("pub fn view(state: &AppState) -> View {\n");
+    }
     if let Some(shell) = active_shell {
         out.push_str("    let nav = NavigationStack::new(&state.nav)\n");
         out.push_str("        .destination({\n");
+        if any_route_uses_cx {
+            out.push_str("            let cx = cx.clone();\n");
+        }
         out.push_str("            let state = state.clone();\n");
         out.push_str("            move |route, _scope| match route {\n");
         for screen in &route_screens {
-            let _ = writeln!(
-                out,
-                "                Screen::{} => {}(&state),",
-                screen.variant, screen.view_fn
-            );
+            if screen.body.uses_cx {
+                let _ = writeln!(
+                    out,
+                    "                Screen::{} => {}(&cx, &state),",
+                    screen.variant, screen.view_fn
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "                Screen::{} => {}(&state),",
+                    screen.variant, screen.view_fn
+                );
+            }
         }
         out.push_str("            }\n");
         out.push_str("        })\n");
@@ -1188,13 +1375,18 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
         out.push_str("        .clip_to_bounds(true)\n");
         out.push_str("        .build();\n");
 
+        let shell_call = if shell.body.uses_cx {
+            format!("{}(cx, state, nav)", shell.view_fn)
+        } else {
+            format!("{}(state, nav)", shell.view_fn)
+        };
         let opt_out_variants: Vec<&str> = route_screens
             .iter()
             .filter(|r| !r.use_shell)
             .map(|r| r.variant.as_str())
             .collect();
         if opt_out_variants.is_empty() {
-            let _ = writeln!(out, "    {}(state, nav)", shell.view_fn);
+            let _ = writeln!(out, "    {shell_call}");
         } else {
             let pat = opt_out_variants
                 .iter()
@@ -1204,27 +1396,38 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
             if has_attachments {
                 out.push_str("    let root = match state.nav.top() {\n");
                 let _ = writeln!(out, "        Some({pat}) => nav,");
-                let _ = writeln!(out, "        _ => {}(state, nav),", shell.view_fn);
+                let _ = writeln!(out, "        _ => {shell_call},");
                 out.push_str("    };\n");
                 out.push_str("    root\n");
             } else {
                 out.push_str("    match state.nav.top() {\n");
                 let _ = writeln!(out, "        Some({pat}) => nav,");
-                let _ = writeln!(out, "        _ => {}(state, nav),", shell.view_fn);
+                let _ = writeln!(out, "        _ => {shell_call},");
                 out.push_str("    }\n");
             }
         }
     } else {
         out.push_str("    NavigationStack::new(&state.nav)\n");
         out.push_str("        .destination({\n");
+        if any_route_uses_cx {
+            out.push_str("            let cx = cx.clone();\n");
+        }
         out.push_str("            let state = state.clone();\n");
         out.push_str("            move |route, _scope| match route {\n");
         for screen in &route_screens {
-            let _ = writeln!(
-                out,
-                "                Screen::{} => {}(&state),",
-                screen.variant, screen.view_fn
-            );
+            if screen.body.uses_cx {
+                let _ = writeln!(
+                    out,
+                    "                Screen::{} => {}(&cx, &state),",
+                    screen.variant, screen.view_fn
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "                Screen::{} => {}(&state),",
+                    screen.variant, screen.view_fn
+                );
+            }
         }
         out.push_str("            }\n");
         out.push_str("        })\n");
@@ -1255,7 +1458,12 @@ fn ui_rs(resolved: &ResolvedProject) -> String {
     }
     if has_attachments {
         for ov in &resolved.overlays {
-            emit_overlay_presentation(&mut out, ov);
+            let ov_uses_cx = resolved
+                .screens
+                .iter()
+                .find(|s| s.name == ov.screen_name)
+                .is_some_and(|s| s.body.uses_cx);
+            emit_overlay_presentation(&mut out, ov, ov_uses_cx);
         }
         for reaction in &resolved.reactions {
             if let Some(ref guard) = reaction.guard {
@@ -1474,6 +1682,7 @@ fn presentation_expr_indented(pres: &ScreenPresentation, indent: usize) -> Strin
     let pad_inner = " ".repeat(indent + 4);
     match pres {
         ScreenPresentation::Replace
+        | ScreenPresentation::Window { .. }
         | ScreenPresentation::Modal {
             max_width: None,
             max_height: None,
@@ -1522,12 +1731,20 @@ fn presentation_expr_indented(pres: &ScreenPresentation, indent: usize) -> Strin
 /// for custom presentation properties or dynamic override signals, and to
 /// `.child(Presented::new(...).dismiss_on_backdrop(...).build())` when
 /// `dismiss_on_backdrop` diverges from the style default.
-fn emit_overlay_presentation(out: &mut String, ov: &ResolvedOverlay) {
+fn emit_overlay_presentation(out: &mut String, ov: &ResolvedOverlay, ov_uses_cx: bool) {
+    let mut stmts = Vec::new();
+    let mut args = Vec::new();
+    if ov_uses_cx {
+        stmts.push("let cx = cx.clone();".to_string());
+        args.push(Expr::atom("&cx"));
+    }
+    stmts.push("let state = state.clone();".to_string());
+    args.push(Expr::atom("&state"));
     let view_block = Expr::Block {
-        stmts: vec!["let state = state.clone();".to_string()],
+        stmts,
         tail: Box::new(Expr::Closure {
             params: "move ||".to_string(),
-            body: Box::new(Expr::call(ov.view_fn.clone(), vec![Expr::atom("&state")])),
+            body: Box::new(Expr::call(ov.view_fn.clone(), args)),
         }),
     };
     let vis_ref = format!("&state.ui.{}", ov.vis_field);
@@ -1571,7 +1788,9 @@ fn emit_overlay_presentation(out: &mut String, ov: &ResolvedOverlay) {
     // Sugar modifiers when the screen uses lumina-ui's per-style defaults.
     if ov.default_presentation.uses_sugar_defaults() {
         let (method, args_opening, head) = match &ov.default_presentation {
-            ScreenPresentation::Modal { .. } | ScreenPresentation::Replace => (
+            ScreenPresentation::Modal { .. }
+            | ScreenPresentation::Replace
+            | ScreenPresentation::Window { .. } => (
                 "modal",
                 format!("{vis_ref}, {{"),
                 format!("        .modal({vis_ref}, "),
@@ -1922,6 +2141,9 @@ fn emit_component_fn(out: &mut String, comp: &LoweredComponent, is_used: bool) {
     }
 
     let mut params: Vec<String> = Vec::new();
+    if comp.uses_cx {
+        params.push("cx: &AppContext".to_string());
+    }
     if comp.uses_state {
         params.push("state: &AppState".to_string());
     }
@@ -2038,6 +2260,90 @@ fn collect_visible_component_refs(
     }
 }
 
+/// Emits `WindowSpec` constructors and typed `open_<screen>_window` helpers
+/// for every secondary desktop window screen.
+fn window_helper_fns(resolved: &ResolvedProject) -> String {
+    if resolved.windows.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    for win in &resolved.windows {
+        out.push('\n');
+        let _ = writeln!(
+            out,
+            "/// Window specification for the `{}` secondary window.",
+            escape_str(&win.screen_name)
+        );
+        out.push_str("#[allow(dead_code)]\n");
+        let _ = writeln!(out, "pub fn {}() -> WindowSpec {{", win.spec_fn);
+        let _ = writeln!(out, "    WindowSpec::new(\"{}\")", escape_str(&win.title));
+        let _ = writeln!(out, "        .size({}, {})", win.width, win.height);
+        if let Some((mw, mh)) = win.min_size {
+            let _ = writeln!(out, "        .min_size({mw}, {mh})");
+        }
+        if let Some((xw, xh)) = win.max_size {
+            let _ = writeln!(out, "        .max_size({xw}, {xh})");
+        }
+        if !win.resizable {
+            out.push_str("        .resizable(false)\n");
+        }
+        if !win.decorations {
+            out.push_str("        .decorations(false)\n");
+        }
+        if win.transparent {
+            out.push_str("        .transparent(true)\n");
+        }
+        out.push_str("}\n");
+
+        out.push('\n');
+        let _ = writeln!(
+            out,
+            "/// Opens (or focuses) the `{}` secondary window.",
+            escape_str(&win.screen_name)
+        );
+        out.push_str("#[allow(dead_code)]\n");
+        let _ = writeln!(
+            out,
+            "pub fn {}(cx: &AppContext, state: &AppState) {{",
+            win.open_fn
+        );
+        if let Some(ref id_field) = win.id_field {
+            let _ = writeln!(
+                out,
+                "    if let Some(id) = state.ui.{id_field}.get_untracked()"
+            );
+            out.push_str("        && cx.is_window_open(id)\n");
+            out.push_str("    {\n");
+            out.push_str("        cx.focus_window(id);\n");
+            out.push_str("        return;\n");
+            out.push_str("    }\n");
+        }
+        let _ = writeln!(out, "    let spec = {}();", win.spec_fn);
+        out.push_str("    let state_for_window = state.clone();\n");
+        let open_stmt_prefix = if win.id_field.is_some() {
+            "    let id = "
+        } else {
+            "    "
+        };
+        let single_open = format!(
+            "{open_stmt_prefix}cx.open_window(spec, move |cx| {}(cx, &state_for_window));",
+            win.view_fn
+        );
+        if single_open.len() <= 100 {
+            let _ = writeln!(out, "{single_open}");
+        } else {
+            let _ = writeln!(out, "{open_stmt_prefix}cx.open_window(spec, move |cx| {{");
+            let _ = writeln!(out, "        {}(cx, &state_for_window)", win.view_fn);
+            out.push_str("    });\n");
+        }
+        if let Some(ref id_field) = win.id_field {
+            let _ = writeln!(out, "    state.ui.{id_field}.set(Some(id));");
+        }
+        out.push_str("}\n");
+    }
+    out
+}
+
 /// Emits every `{name}_view` function, separated by a blank line and preceded
 /// by one, in the order the screens are declared.
 fn screen_views(resolved: &ResolvedProject) -> String {
@@ -2050,15 +2356,23 @@ fn screen_views(resolved: &ResolvedProject) -> String {
     out
 }
 
-/// Emits one `{name}_view` function: the screen's widget tree, preceded by the
-/// bindings its body reaches for.
+/// Emits one `{name}_view` (or `pub fn build_{name}` for secondary windows)
+/// function: the screen's widget tree, preceded by the bindings its body reaches for.
 fn emit_screen_view(out: &mut String, screen: &ResolvedScreen, any_route_uses_shell: bool) {
     let state_param = if screen.body.uses_state {
         "state"
     } else {
         "_state"
     };
-    if screen.is_shell {
+    if screen.is_window {
+        let cx_param = if screen.body.uses_cx { "cx" } else { "_cx" };
+        out.push_str("#[allow(dead_code)]\n");
+        let _ = writeln!(
+            out,
+            "pub fn {}({cx_param}: &AppContext, {state_param}: &AppState) -> View {{",
+            screen.view_fn
+        );
+    } else if screen.is_shell {
         if !any_route_uses_shell {
             out.push_str("#[allow(dead_code)]\n");
         }
@@ -2067,9 +2381,23 @@ fn emit_screen_view(out: &mut String, screen: &ResolvedScreen, any_route_uses_sh
         } else {
             "_outlet"
         };
+        if screen.body.uses_cx {
+            let _ = writeln!(
+                out,
+                "fn {}(cx: &AppContext, {state_param}: &AppState, {outlet_param}: View) -> View {{",
+                screen.view_fn
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "fn {}({state_param}: &AppState, {outlet_param}: View) -> View {{",
+                screen.view_fn
+            );
+        }
+    } else if screen.body.uses_cx {
         let _ = writeln!(
             out,
-            "fn {}({state_param}: &AppState, {outlet_param}: View) -> View {{",
+            "fn {}(cx: &AppContext, {state_param}: &AppState) -> View {{",
             screen.view_fn
         );
     } else {
@@ -2553,6 +2881,8 @@ fn build_locale_files(project: &Project, uses_fluent: bool) -> Vec<(String, Stri
 fn main_rs(
     project: &Project,
     shortcuts: &[ResolvedShortcut],
+    windows: &[ResolvedWindow],
+    view_uses_cx: bool,
     has_slots: bool,
     locale_files: &[(String, String)],
 ) -> String {
@@ -2753,6 +3083,43 @@ fn main_rs(
     if project.transparent_window {
         out.push_str("        .transparent(true)\n");
     }
+    if !project.close_policy.is_default() {
+        let _ = writeln!(
+            out,
+            "        .close_policy({})",
+            project.close_policy.rust_expr()
+        );
+    }
+    for win in windows.iter().filter(|w| w.open_on_launch) {
+        if let Some(ref id_field) = win.id_field {
+            out.push_str("        .with_window(\n");
+            let _ = writeln!(out, "            crate::ui::{}().on_setup({{", win.spec_fn);
+            let _ = writeln!(
+                out,
+                "                let id_sig = state.ui.{id_field}.clone();"
+            );
+            out.push_str("                move |setup| id_sig.set(Some(setup.window_id()))\n");
+            out.push_str("            }),\n");
+            out.push_str("            {\n");
+            out.push_str("                let state = state.clone();\n");
+            let _ = writeln!(
+                out,
+                "                move |cx| crate::ui::{}(cx, &state)",
+                win.view_fn
+            );
+            out.push_str("            },\n");
+            out.push_str("        )\n");
+        } else {
+            let _ = writeln!(out, "        .with_window(crate::ui::{}(), {{", win.spec_fn);
+            out.push_str("            let state = state.clone();\n");
+            let _ = writeln!(
+                out,
+                "            move |cx| crate::ui::{}(cx, &state)",
+                win.view_fn
+            );
+            out.push_str("        })\n");
+        }
+    }
     out.push_str("        .global_shortcut(Shortcut::key_only(Key::Escape), \"Back\", {\n");
     out.push_str("            let nav = state.nav.clone();\n");
     out.push_str("            move || {\n");
@@ -2790,7 +3157,11 @@ fn main_rs(
     out.push_str("        })\n");
     out.push_str("        .build({\n");
     out.push_str("            let state = state.clone();\n");
-    out.push_str("            move |_cx| view(&state)\n");
+    if view_uses_cx {
+        out.push_str("            move |cx| view(cx, &state)\n");
+    } else {
+        out.push_str("            move |_cx| view(&state)\n");
+    }
     out.push_str("        })\n");
     out.push_str("        .run()?;\n");
     out.push_str("    Ok(())\n");
@@ -3062,9 +3433,19 @@ fn lumina_dep_version_req_for(major: &str, minor: &str) -> String {
 /// direct dependencies because `ui.rs` imports core types not re-exported by
 /// `lumina_ui::prelude`, with `default-features = false` and only the exact
 /// `lumina-ui` capabilities this project uses.
-fn cargo_toml(project: &Project, crate_name: &str, ui_features: &[&str]) -> String {
+fn cargo_toml(
+    project: &Project,
+    crate_name: &str,
+    ui_features: &[&str],
+    has_multi_window: bool,
+) -> String {
     let version = sanitize_semver(&project.metadata.app_version);
     let dep_version = lumina_dep_version_req();
+    let ui_dep_version = if has_multi_window && dep_version == "0.3" {
+        "0.3.4".to_string()
+    } else {
+        dep_version.clone()
+    };
     let mut out = String::new();
     out.push_str("[package]\n");
     let _ = writeln!(out, "name = \"{crate_name}\"");
@@ -3106,7 +3487,7 @@ fn cargo_toml(project: &Project, crate_name: &str, ui_features: &[&str]) -> Stri
         .join(", ");
     let _ = writeln!(
         out,
-        "lumina-ui = {{ version = \"{dep_version}\", default-features = false, features = [{feat_list}] }}"
+        "lumina-ui = {{ version = \"{ui_dep_version}\", default-features = false, features = [{feat_list}] }}"
     );
 
     out.push('\n');
@@ -3329,6 +3710,7 @@ mod tests {
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
         let overlays = OverlayPlan::default();
+        let windows = WindowPlan::default();
 
         let push = lower_event(
             &EventAction::navigate_to("Next"),
@@ -3338,6 +3720,7 @@ mod tests {
             true,
             &transitions,
             &overlays,
+            &windows,
         )
         .unwrap();
         assert_eq!(push.call, "nav.push(Screen::Next)");
@@ -3351,6 +3734,7 @@ mod tests {
             true,
             &transitions,
             &overlays,
+            &windows,
         )
         .unwrap();
         assert_eq!(replace.call, "nav.replace_top(Screen::Next)");
@@ -3363,6 +3747,7 @@ mod tests {
             true,
             &transitions,
             &overlays,
+            &windows,
         )
         .unwrap();
         assert_eq!(reset.call, "nav.set_root(Screen::Next)");
@@ -3379,6 +3764,7 @@ mod tests {
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
         let overlays = OverlayPlan::default();
+        let windows = WindowPlan::default();
 
         let handled = lower_event(
             &EventAction::handler("Saved"),
@@ -3388,6 +3774,7 @@ mod tests {
             true,
             &transitions,
             &overlays,
+            &windows,
         )
         .unwrap();
         assert_eq!(handled.bindings, vec!["let state = state.clone();"]);
@@ -3400,6 +3787,7 @@ mod tests {
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
         let overlays = OverlayPlan::default();
+        let windows = WindowPlan::default();
         let adaptive = lower_event(
             &EventAction::toggle_color_scheme(),
             "Main",
@@ -3408,6 +3796,7 @@ mod tests {
             true,
             &transitions,
             &overlays,
+            &windows,
         )
         .unwrap();
         assert!(adaptive.bindings.is_empty());
@@ -3421,6 +3810,7 @@ mod tests {
             false,
             &transitions,
             &overlays,
+            &windows,
         )
         .unwrap();
         assert!(single.bindings.is_empty());
@@ -3434,6 +3824,7 @@ mod tests {
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
         let overlays = OverlayPlan::default();
+        let windows = WindowPlan::default();
         let err = lower_event(
             &EventAction::navigate_to("Ghost"),
             "Home",
@@ -3442,6 +3833,7 @@ mod tests {
             true,
             &transitions,
             &overlays,
+            &windows,
         )
         .unwrap_err();
         assert!(
@@ -3460,6 +3852,7 @@ mod tests {
         let idents = IdentMap::build(&project);
         let transitions = TransitionPlan::build(&project, &idents);
         let overlays = OverlayPlan::default();
+        let windows = WindowPlan::default();
         let err = lower_event(
             &EventAction::handler("Saved"),
             "Home",
@@ -3468,6 +3861,7 @@ mod tests {
             true,
             &transitions,
             &overlays,
+            &windows,
         )
         .unwrap_err();
         assert!(matches!(err, ExportError::UnresolvedHandler { .. }));
@@ -3685,6 +4079,7 @@ mod tests {
             &project,
             "order-history",
             &["a11y", "app-runner", "clipboard", "default-fonts"],
+            false,
         );
         assert!(toml.contains("name = \"order-history\""));
         assert!(toml.contains("version = \"1.4.2\""));
@@ -3727,7 +4122,7 @@ mod tests {
             let mut project = Project::new("ThemeTest");
             project.appearance_mode = crate::description::AppearanceMode::Single;
             project.app_theme = theme.clone();
-            let main = main_rs(&project, &[], false, &[]);
+            let main = main_rs(&project, &[], &[], false, false, &[]);
             assert!(
                 main.contains(
                     "#![cfg_attr(not(debug_assertions), windows_subsystem = \"windows\")]"

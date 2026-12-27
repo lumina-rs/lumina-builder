@@ -697,6 +697,7 @@ fn screen_start_screen_falls_back_to_first() {
         direction: None,
         i18n: ProjectI18n::default(),
         transparent_window: false,
+        close_policy: ProjectClosePolicy::default(),
         export: ExportSettings::default(),
         ship: ShipSettings::default(),
         materials: BTreeMap::new(),

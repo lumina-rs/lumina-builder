@@ -15,7 +15,8 @@ use lumina_ui::{Radius, StateStore};
 use crate::canvas::resolve_project_theme;
 use crate::description::{
     Artboard, CustomPreset, DEVICE_PRESETS, DeviceCategory, LayoutDirection, NavTransitionKind,
-    NodeStyle, Project, QUICK_SCREEN_PRESETS, ResponsiveSizeClass, Screen, Widget, WidgetNode,
+    NodeStyle, Project, ProjectClosePolicy, QUICK_SCREEN_PRESETS, ResponsiveSizeClass, Screen,
+    Widget, WidgetNode,
 };
 use crate::validation::SCREEN_SIZE;
 
@@ -872,13 +873,16 @@ pub(super) fn build_screen_inspector(
         );
     }
 
-    // Start screen toggle (screen-level identity property; disabled for overlays and shells)
+    // Start screen toggle (screen-level identity property; disabled for overlays, shells, and windows)
     let is_start = screen.is_start;
     let is_shell = screen.is_shell;
     let is_overlay = screen.is_overlay();
+    let is_window = screen.is_window();
     let start_sig = cache.synced_bool("__screen_is_start__", is_start);
     let start_tip = if is_overlay {
         "Overlay screens cannot be the starting screen"
+    } else if is_window {
+        "Secondary window screens cannot be the starting screen"
     } else if is_shell {
         "Shared layout shells cannot be the starting screen"
     } else if is_start {
@@ -890,9 +894,9 @@ pub(super) fn build_screen_inspector(
         .trigger(
             widgets::toggle(&start_sig, "Start screen")
                 .theme(theme)
-                .disabled(is_overlay || is_shell)
+                .disabled(is_overlay || is_window || is_shell)
                 .on_change(clone!([doc, start_sig => sig], move |checked: bool| {
-                    if checked && !is_start && !is_overlay && !is_shell {
+                    if checked && !is_start && !is_overlay && !is_window && !is_shell {
                         doc.update_project(move |proj| {
                             for (i, s) in proj.screens.iter_mut().enumerate() {
                                 s.is_start = i == screen_idx;
@@ -960,7 +964,7 @@ pub(super) fn build_screen_inspector(
                     })),
             );
         }
-    } else if !is_overlay {
+    } else if !is_overlay && !is_window {
         if let Some(shell_idx) = proj.shell_screen_index()
             && let Some(shell) = proj.screens.get(shell_idx)
         {
@@ -1112,6 +1116,38 @@ pub(super) fn build_screen_inspector(
     let guard_items = build_project_guard_list(doc, cache, proj, theme, &*app_theme);
     let shortcut_items = build_project_shortcut_list(inspector, doc, cache, proj, theme);
 
+    let close_policy_state =
+        cache.select_index("__project_close_policy__", proj.close_policy.index());
+    let close_policy_options: Vec<SelectOption> = ProjectClosePolicy::ALL
+        .iter()
+        .copied()
+        .map(|policy| {
+            select_option(policy.label()).on_select(clone!([doc], move || {
+                doc.update_project(move |p| {
+                    p.close_policy = policy;
+                });
+            }))
+        })
+        .collect();
+    let close_policy_row = lumina_ui::overlay::Tooltip::new(
+        "Controls whether closing the main window quits the app or waits until all windows close",
+    )
+    .trigger(
+        vstack(vec![
+            label("Close Behavior").caption().build(),
+            select_items_with_state(&close_policy_options, &close_policy_state)
+                .theme(theme)
+                .build()
+                .key("inspector-project-close-policy")
+                .fill_width(),
+        ])
+        .gap(Space::Xs)
+        .build()
+        .fill_width(),
+    )
+    .build()
+    .fill_width();
+
     let project_heading = label("PROJECT")
         .caption()
         .tertiary()
@@ -1127,6 +1163,7 @@ pub(super) fn build_screen_inspector(
         section_disclosure("Presentation", sec_presentation, presentation_items, theme),
         divider().build(),
         project_heading,
+        close_policy_row,
         section_disclosure(&artboards_title, sec_artboards, artboards_items, theme),
         section_disclosure(
             &breakpoints_title,

@@ -6846,4 +6846,195 @@ fn granular_rebuild_isolation_and_scaling() {
             let _ = std::fs::remove_dir_all(&stage);
         }
     }
+
+    #[test]
+    fn multi_window_export_generates_signal_native_rustfmt_clean_code() {
+        let mut proj = Project::new("Studio App");
+        proj.close_policy = crate::description::ProjectClosePolicy::ExitWhenAllClosed;
+
+        // Primary screen with buttons opening both secondary windows.
+        let open_insp = WidgetNode::new(Widget::Button {
+            text: "Inspector".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        })
+        .with_navigation("on_click", "Inspector");
+        let open_notes = WidgetNode::new(Widget::Button {
+            text: "New Note".into(),
+            variant: ButtonVariant::Secondary,
+            icon: None,
+        })
+        .with_navigation("on_click", "Quick Note");
+        proj.screens[0]
+            .root
+            .children
+            .extend([open_insp, open_notes]);
+
+        // Single-instance window opened at launch with min/max size and close button.
+        let mut inspector = Screen::new("Inspector");
+        inspector.width = 400.0;
+        inspector.height = 600.0;
+        inspector.use_shell = false;
+        inspector.presentation = crate::description::ScreenPresentation::Window {
+            title: Some("Properties Inspector".into()),
+            open_on_launch: true,
+            allow_multiple: false,
+            resizable: true,
+            decorations: true,
+            transparent: false,
+            min_width: Some(320.0),
+            min_height: Some(400.0),
+            max_width: Some(640.0),
+            max_height: Some(900.0),
+        };
+        let mut close_btn = WidgetNode::new(Widget::Button {
+            text: "Close".into(),
+            variant: ButtonVariant::Ghost,
+            icon: None,
+        });
+        close_btn
+            .events
+            .insert("on_click".into(), EventAction::navigate_back());
+        inspector.root.children.push(close_btn);
+
+        // Multi-instance borderless transparent floating window.
+        let mut note = Screen::new("Quick Note");
+        note.width = 320.0;
+        note.height = 240.0;
+        note.use_shell = false;
+        note.presentation = crate::description::ScreenPresentation::Window {
+            title: None,
+            open_on_launch: false,
+            allow_multiple: true,
+            resizable: false,
+            decorations: false,
+            transparent: true,
+            min_width: None,
+            min_height: None,
+            max_width: None,
+            max_height: None,
+        };
+        let mut dismiss_btn = WidgetNode::new(Widget::Button {
+            text: "Dismiss".into(),
+            variant: ButtonVariant::Ghost,
+            icon: None,
+        });
+        dismiss_btn
+            .events
+            .insert("on_click".into(), EventAction::dismiss_overlay());
+        note.root.children.push(dismiss_btn);
+
+        proj.screens.extend([inspector, note]);
+
+        let generated = generate(&proj).expect("multi-window export must succeed");
+
+        // Cargo.toml pins lumina-ui >= 0.3.4 for multi-window APIs.
+        assert!(
+            generated.cargo_toml.contains("version = \"0.3.4\""),
+            "multi-window export must require lumina-ui 0.3.4:\n{}",
+            generated.cargo_toml
+        );
+
+        // main.rs sets close_policy, .with_window for open_on_launch, and passes cx to view().
+        assert!(
+            generated
+                .main_rs
+                .contains(".close_policy(ClosePolicy::ExitWhenAllClosed)"),
+            "main.rs missing close_policy:\n{}",
+            generated.main_rs
+        );
+        assert!(
+            generated.main_rs.contains(".with_window("),
+            "main.rs missing .with_window for open_on_launch:\n{}",
+            generated.main_rs
+        );
+        assert!(
+            generated
+                .main_rs
+                .contains("crate::ui::inspector_window_spec()"),
+            "main.rs missing inspector_window_spec:\n{}",
+            generated.main_rs
+        );
+        assert!(
+            generated
+                .main_rs
+                .contains("move |cx| crate::ui::build_inspector(cx, &state)"),
+            "main.rs missing build_inspector window callback:\n{}",
+            generated.main_rs
+        );
+        assert!(
+            !generated.main_rs.contains("quick_note_window_spec"),
+            "main.rs must not emit .with_window for open_on_launch=false:\n{}",
+            generated.main_rs
+        );
+        assert!(
+            generated.main_rs.contains("move |cx| view(cx, &state)"),
+            "main.rs must pass cx to view(cx, &state):\n{}",
+            generated.main_rs
+        );
+
+        // ui.rs has Screen without Window variants, single-instance WindowId tracking,
+        // typed openers, WindowSpec properties, and cx.close_window(cx.window_id()).
+        assert!(
+            !generated.ui_rs.contains("Screen::Inspector"),
+            "Window screens must not emit Screen enum route variants:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub inspector_window_id: Signal<Option<WindowId>>"),
+            "single-instance window must track WindowId on UiState:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            !generated.ui_rs.contains("quick_note_window_id"),
+            "allow_multiple window must not track a single WindowId:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub fn open_inspector_window(cx: &AppContext, state: &AppState)"),
+            "ui.rs missing open_inspector_window:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("pub fn open_quick_note_window(cx: &AppContext, state: &AppState)"),
+            "ui.rs missing open_quick_note_window:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains(".min_size(320, 400)")
+                && generated.ui_rs.contains(".max_size(640, 900)"),
+            "ui.rs missing min/max window size:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains(".resizable(false)")
+                && generated.ui_rs.contains(".decorations(false)")
+                && generated.ui_rs.contains(".transparent(true)"),
+            "ui.rs missing resizable/decorations/transparent window spec calls:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains("cx.close_window(cx.window_id())"),
+            "ui.rs must lower NavigateBack/DismissOverlay in Window screens to cx.close_window:\n{}",
+            generated.ui_rs
+        );
+
+        // Generated code must be 100% rustfmt-clean!
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            let Some(formatted) = rustfmt(src) else {
+                return;
+            };
+            assert_eq!(src, &formatted, "multi-window {name} is not rustfmt-clean");
+        }
+    }
 }

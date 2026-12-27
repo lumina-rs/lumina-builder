@@ -1145,9 +1145,26 @@ impl Screen {
         }
     }
 
-    /// Whether this screen is presented as an overlay (non-`Replace`).
+    /// Whether this screen is presented as an overlay (Modal / Sheet / Drawer / Fullscreen).
     pub fn is_overlay(&self) -> bool {
         self.presentation.is_overlay()
+    }
+
+    /// Whether this screen is presented as a secondary desktop OS window.
+    pub fn is_window(&self) -> bool {
+        self.presentation.is_window()
+    }
+
+    /// Resolved title for a secondary window screen: the explicit window title
+    /// when non-blank, otherwise the screen name.
+    pub fn effective_window_title(&self) -> &str {
+        if let ScreenPresentation::Window { title: Some(t), .. } = &self.presentation {
+            let trimmed = t.trim();
+            if !trimmed.is_empty() {
+                return trimmed;
+            }
+        }
+        &self.name
     }
 
     /// Effective backdrop-tap dismiss policy: explicit override if set,

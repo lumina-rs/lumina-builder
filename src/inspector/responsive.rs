@@ -713,21 +713,31 @@ pub(super) fn build_presentation_section(
 ) -> Vec<View> {
     let mut items: Vec<View> = Vec::new();
 
-    // Style selector: Page (Replace) / Modal / Sheet / Drawer / Fullscreen
+    // Style selector: Page (Replace) / Modal / Sheet / Drawer / Fullscreen / Window
     let style_state = cache.select_index(
         "__screen_presentation_style__",
         screen.presentation.style_index(),
     );
 
     let make_style_opt = |opt_label: &str, next: ScreenPresentation| -> SelectOption {
+        let is_window_next = next.is_window();
         select_option(opt_label).on_select(clone!([doc], move || {
             doc.update_project(clone!([next], move |p| {
                 if let Some(s) = p.screens.get_mut(screen_idx) {
                     s.presentation = next;
                     s.dismiss_on_backdrop = None;
+                    if is_window_next {
+                        s.use_shell = false;
+                    }
                 }
             }));
         }))
+    };
+    let can_be_window = !screen.is_start && !screen.is_shell;
+    let window_opt = if can_be_window {
+        make_style_opt("Window", ScreenPresentation::window())
+    } else {
+        select_option("Window").disabled(true)
     };
     let style_options = vec![
         make_style_opt("Page (Replace)", ScreenPresentation::Replace),
@@ -738,6 +748,7 @@ pub(super) fn build_presentation_section(
             ScreenPresentation::drawer(DrawerEdgeKind::Leading, DEFAULT_DRAWER_SIZE),
         ),
         make_style_opt("Fullscreen", ScreenPresentation::Fullscreen),
+        window_opt,
     ];
 
     items.push(
@@ -1042,6 +1053,358 @@ pub(super) fn build_presentation_section(
                 .caption()
                 .build(),
             );
+        }
+        ScreenPresentation::Window {
+            title,
+            open_on_launch,
+            allow_multiple,
+            resizable,
+            decorations,
+            transparent,
+            min_width,
+            min_height,
+            max_width,
+            max_height,
+        } => {
+            let cur_title = title.as_deref().unwrap_or("");
+            let title_state = cache.text("__screen_window_title__", cur_title);
+            let commit_title = clone!([doc, title_state => state], move || {
+                let trimmed = state.get_untracked().trim().to_string();
+                let next_title = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed)
+                };
+                doc.update_project(move |p| {
+                    if let Some(s) = p.screens.get_mut(screen_idx)
+                        && let ScreenPresentation::Window { title, .. } = &mut s.presentation
+                        && *title != next_title
+                    {
+                        *title = next_title;
+                    }
+                });
+            });
+            items.push(
+                vstack(vec![
+                    label("Window Title").caption().build(),
+                    widgets::text_input(&title_state)
+                        .placeholder(&screen.name)
+                        .on_submit(clone!([commit_title => commit], move |_: &str| commit()))
+                        .on_blur(commit_title)
+                        .build()
+                        .key("inspector-window-title")
+                        .fill_width(),
+                ])
+                .gap(Space::Xs)
+                .build()
+                .fill_width(),
+            );
+
+            let launch_sig = cache.synced_bool("__screen_window_open_on_launch__", *open_on_launch);
+            items.push(
+                lumina_ui::overlay::Tooltip::new(
+                    "Open this window automatically alongside the main window at startup",
+                )
+                .trigger(
+                    widgets::toggle(&launch_sig, "Open on Launch")
+                        .theme(theme)
+                        .on_change(clone!([doc], move |checked: bool| {
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Window { open_on_launch, .. } =
+                                        &mut s.presentation
+                                {
+                                    *open_on_launch = checked;
+                                }
+                            });
+                        }))
+                        .build()
+                        .key("inspector-window-open-on-launch"),
+                )
+                .build(),
+            );
+
+            let multi_sig = cache.synced_bool("__screen_window_allow_multiple__", *allow_multiple);
+            items.push(
+                lumina_ui::overlay::Tooltip::new(
+                    "Open a new window each time instead of focusing the existing one",
+                )
+                .trigger(
+                    widgets::toggle(&multi_sig, "Allow Multiple Copies")
+                        .theme(theme)
+                        .on_change(clone!([doc], move |checked: bool| {
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Window { allow_multiple, .. } =
+                                        &mut s.presentation
+                                {
+                                    *allow_multiple = checked;
+                                }
+                            });
+                        }))
+                        .build()
+                        .key("inspector-window-allow-multiple"),
+                )
+                .build(),
+            );
+
+            let resizable_sig = cache.synced_bool("__screen_window_resizable__", *resizable);
+            items.push(
+                widgets::toggle(&resizable_sig, "Resizable")
+                    .theme(theme)
+                    .on_change(clone!([doc], move |checked: bool| {
+                        doc.update_project(move |p| {
+                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                && let ScreenPresentation::Window { resizable, .. } =
+                                    &mut s.presentation
+                            {
+                                *resizable = checked;
+                            }
+                        });
+                    }))
+                    .build()
+                    .key("inspector-window-resizable"),
+            );
+
+            let decor_sig = cache.synced_bool("__screen_window_decorations__", *decorations);
+            items.push(
+                widgets::toggle(&decor_sig, "Show Titlebar")
+                    .theme(theme)
+                    .on_change(clone!([doc], move |checked: bool| {
+                        doc.update_project(move |p| {
+                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                && let ScreenPresentation::Window { decorations, .. } =
+                                    &mut s.presentation
+                            {
+                                *decorations = checked;
+                            }
+                        });
+                    }))
+                    .build()
+                    .key("inspector-window-decorations"),
+            );
+
+            let trans_sig = cache.synced_bool("__screen_window_transparent__", *transparent);
+            items.push(
+                lumina_ui::overlay::Tooltip::new(
+                    "Clears the window background for floating panels and translucent glass",
+                )
+                .trigger(
+                    widgets::toggle(&trans_sig, "Transparent Background")
+                        .theme(theme)
+                        .on_change(clone!([doc], move |checked: bool| {
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Window { transparent, .. } =
+                                        &mut s.presentation
+                                {
+                                    *transparent = checked;
+                                }
+                            });
+                        }))
+                        .build()
+                        .key("inspector-window-transparent"),
+                )
+                .build(),
+            );
+
+            // Minimum Size (optional width × height)
+            let has_min = min_width.is_some() || min_height.is_some();
+            let cur_min_w = min_width.unwrap_or_else(|| screen.width.min(320.0).max(160.0));
+            let cur_min_h = min_height.unwrap_or_else(|| screen.height.min(240.0).max(160.0));
+            let cur_max_w_opt = *max_width;
+            let cur_max_h_opt = *max_height;
+            items.push(
+                widgets::checkbox(has_min, "Minimum Size")
+                    .build()
+                    .key("inspector-window-min-size-toggle")
+                    .on_click_event(clone!([doc], move |_| {
+                        doc.update_project(move |p| {
+                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                && let ScreenPresentation::Window {
+                                    min_width,
+                                    min_height,
+                                    max_width,
+                                    max_height,
+                                    ..
+                                } = &mut s.presentation
+                            {
+                                if min_width.is_some() || min_height.is_some() {
+                                    *min_width = None;
+                                    *min_height = None;
+                                } else {
+                                    let w = max_width.map_or(cur_min_w, |hi| cur_min_w.min(hi));
+                                    let h = max_height.map_or(cur_min_h, |hi| cur_min_h.min(hi));
+                                    *min_width = Some(w);
+                                    *min_height = Some(h);
+                                }
+                            }
+                        });
+                        EventResult::Consume
+                    })),
+            );
+            if has_min {
+                let min_w_num = cache.number("__screen_window_min_w__", cur_min_w);
+                let min_h_num = cache.number("__screen_window_min_h__", cur_min_h);
+                let max_w_limit = cur_max_w_opt.unwrap_or(SCREEN_SIZE.max);
+                let max_h_limit = cur_max_h_opt.unwrap_or(SCREEN_SIZE.max);
+                let min_w_col = vstack(vec![
+                    label("Min W").caption().build(),
+                    widgets::number_input(&min_w_num)
+                        .range(SCREEN_SIZE.min, max_w_limit)
+                        .step(10.0)
+                        .on_change(clone!([doc], move |val: f32| {
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Window {
+                                        min_width,
+                                        max_width,
+                                        ..
+                                    } = &mut s.presentation
+                                {
+                                    let clamped = max_width.map_or(val, |hi| val.min(hi));
+                                    *min_width = Some(clamped);
+                                }
+                            });
+                        }))
+                        .build()
+                        .fill_width(),
+                ])
+                .gap(Space::Xs)
+                .build()
+                .flex_fill();
+                let min_h_col = vstack(vec![
+                    label("Min H").caption().build(),
+                    widgets::number_input(&min_h_num)
+                        .range(SCREEN_SIZE.min, max_h_limit)
+                        .step(10.0)
+                        .on_change(clone!([doc], move |val: f32| {
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Window {
+                                        min_height,
+                                        max_height,
+                                        ..
+                                    } = &mut s.presentation
+                                {
+                                    let clamped = max_height.map_or(val, |hi| val.min(hi));
+                                    *min_height = Some(clamped);
+                                }
+                            });
+                        }))
+                        .build()
+                        .fill_width(),
+                ])
+                .gap(Space::Xs)
+                .build()
+                .flex_fill();
+                items.push(
+                    hstack(vec![min_w_col, min_h_col])
+                        .gap(Space::Sm)
+                        .build()
+                        .fill_width(),
+                );
+            }
+
+            // Maximum Size (optional width × height)
+            let has_max = max_width.is_some() || max_height.is_some();
+            let cur_max_w = max_width.unwrap_or_else(|| (screen.width * 1.5).max(800.0));
+            let cur_max_h = max_height.unwrap_or_else(|| (screen.height * 1.5).max(600.0));
+            let cur_min_w_opt = *min_width;
+            let cur_min_h_opt = *min_height;
+            items.push(
+                widgets::checkbox(has_max, "Maximum Size")
+                    .build()
+                    .key("inspector-window-max-size-toggle")
+                    .on_click_event(clone!([doc], move |_| {
+                        doc.update_project(move |p| {
+                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                && let ScreenPresentation::Window {
+                                    min_width,
+                                    min_height,
+                                    max_width,
+                                    max_height,
+                                    ..
+                                } = &mut s.presentation
+                            {
+                                if max_width.is_some() || max_height.is_some() {
+                                    *max_width = None;
+                                    *max_height = None;
+                                } else {
+                                    let w = min_width.map_or(cur_max_w, |lo| cur_max_w.max(lo));
+                                    let h = min_height.map_or(cur_max_h, |lo| cur_max_h.max(lo));
+                                    *max_width = Some(w);
+                                    *max_height = Some(h);
+                                }
+                            }
+                        });
+                        EventResult::Consume
+                    })),
+            );
+            if has_max {
+                let max_w_num = cache.number("__screen_window_max_w__", cur_max_w);
+                let max_h_num = cache.number("__screen_window_max_h__", cur_max_h);
+                let min_w_limit = cur_min_w_opt.unwrap_or(SCREEN_SIZE.min);
+                let min_h_limit = cur_min_h_opt.unwrap_or(SCREEN_SIZE.min);
+                let max_w_col = vstack(vec![
+                    label("Max W").caption().build(),
+                    widgets::number_input(&max_w_num)
+                        .range(min_w_limit, SCREEN_SIZE.max)
+                        .step(10.0)
+                        .on_change(clone!([doc], move |val: f32| {
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Window {
+                                        min_width,
+                                        max_width,
+                                        ..
+                                    } = &mut s.presentation
+                                {
+                                    let clamped = min_width.map_or(val, |lo| val.max(lo));
+                                    *max_width = Some(clamped);
+                                }
+                            });
+                        }))
+                        .build()
+                        .fill_width(),
+                ])
+                .gap(Space::Xs)
+                .build()
+                .flex_fill();
+                let max_h_col = vstack(vec![
+                    label("Max H").caption().build(),
+                    widgets::number_input(&max_h_num)
+                        .range(min_h_limit, SCREEN_SIZE.max)
+                        .step(10.0)
+                        .on_change(clone!([doc], move |val: f32| {
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Window {
+                                        min_height,
+                                        max_height,
+                                        ..
+                                    } = &mut s.presentation
+                                {
+                                    let clamped = min_height.map_or(val, |lo| val.max(lo));
+                                    *max_height = Some(clamped);
+                                }
+                            });
+                        }))
+                        .build()
+                        .fill_width(),
+                ])
+                .gap(Space::Xs)
+                .build()
+                .flex_fill();
+                items.push(
+                    hstack(vec![max_w_col, max_h_col])
+                        .gap(Space::Sm)
+                        .build()
+                        .fill_width(),
+                );
+            }
+
+            return items;
         }
     }
 

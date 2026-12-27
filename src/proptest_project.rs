@@ -4,7 +4,9 @@
 
 use proptest::prelude::*;
 
-use crate::description::{ButtonVariant, Project, Screen, Widget, WidgetNode};
+use crate::description::{
+    ButtonVariant, Project, ProjectClosePolicy, Screen, ScreenPresentation, Widget, WidgetNode,
+};
 use crate::export;
 use crate::undo::UndoStack;
 use crate::validation::validate;
@@ -23,11 +25,29 @@ fn proptest_config(default_cases: u32) -> ProptestConfig {
 
 #[derive(Debug, Clone)]
 enum ProjectOp {
-    AddButton { text: String, variant_idx: u8 },
-    AddLabel { text: String },
-    AddToggle { label: String, on: bool },
-    AddNestedPanel { title: String },
-    AddScreen { name: String },
+    AddButton {
+        text: String,
+        variant_idx: u8,
+    },
+    AddLabel {
+        text: String,
+    },
+    AddToggle {
+        label: String,
+        on: bool,
+    },
+    AddNestedPanel {
+        title: String,
+    },
+    AddScreen {
+        name: String,
+    },
+    AddWindowScreen {
+        name: String,
+        open_on_launch: bool,
+        allow_multiple: bool,
+    },
+    ToggleClosePolicy,
     RenameProject(String),
     RemoveLastWidget,
     Undo,
@@ -54,6 +74,19 @@ fn project_op_strategy() -> impl Strategy<Value = ProjectOp> {
         3 => (safe_text(), any::<bool>()).prop_map(|(label, on)| ProjectOp::AddToggle { label, on }),
         3 => safe_text().prop_map(|title| ProjectOp::AddNestedPanel { title }),
         2 => "[A-Z][a-zA-Z0-9]{1,12}".prop_map(|name| ProjectOp::AddScreen { name }),
+        2 => (
+            "[A-Z][a-zA-Z0-9]{1,10}",
+            any::<bool>(),
+            any::<bool>(),
+        )
+            .prop_map(|(name, open_on_launch, allow_multiple)| {
+                ProjectOp::AddWindowScreen {
+                    name,
+                    open_on_launch,
+                    allow_multiple,
+                }
+            }),
+        1 => Just(ProjectOp::ToggleClosePolicy),
         2 => "[A-Za-z][A-Za-z0-9 _-]{1,16}".prop_map(ProjectOp::RenameProject),
         3 => Just(ProjectOp::RemoveLastWidget),
         3 => Just(ProjectOp::Undo),
@@ -125,6 +158,43 @@ proptest! {
                         undo.push(project.clone());
                         project.screens.push(Screen::new(&name));
                     }
+                }
+                ProjectOp::AddWindowScreen {
+                    name,
+                    open_on_launch,
+                    allow_multiple,
+                } => {
+                    if project.screens.len() < 6
+                        && !project.screens.iter().any(|s| s.name == name)
+                    {
+                        undo.push(project.clone());
+                        let mut screen = Screen::new(&name);
+                        screen.use_shell = false;
+                        screen.presentation = ScreenPresentation::Window {
+                            title: Some(format!("{name} Window")),
+                            open_on_launch,
+                            allow_multiple,
+                            resizable: true,
+                            decorations: true,
+                            transparent: false,
+                            min_width: Some(320.0),
+                            min_height: Some(240.0),
+                            max_width: None,
+                            max_height: None,
+                        };
+                        project.screens.push(screen);
+                    }
+                }
+                ProjectOp::ToggleClosePolicy => {
+                    undo.push(project.clone());
+                    project.close_policy = match project.close_policy {
+                        ProjectClosePolicy::ExitOnPrimaryClose => {
+                            ProjectClosePolicy::ExitWhenAllClosed
+                        }
+                        ProjectClosePolicy::ExitWhenAllClosed => {
+                            ProjectClosePolicy::ExitOnPrimaryClose
+                        }
+                    };
                 }
                 ProjectOp::RenameProject(name) => {
                     undo.push(project.clone());

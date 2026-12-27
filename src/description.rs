@@ -51,8 +51,8 @@ pub use node::{Screen, WidgetNode, state_variant_name, validate_state_name};
 #[allow(unused_imports)]
 pub use project::{
     AppTheme, AppearanceMode, BrokenNavRef, ExportSettings, HighContrastMode, NavEdge, OverlayRef,
-    Project, ProjectCustomTheme, ProjectI18n, ProjectMetadata, SCHEMA_VERSION, SearchHit,
-    ShipSettings, ThemeFileFormat,
+    Project, ProjectClosePolicy, ProjectCustomTheme, ProjectI18n, ProjectMetadata, SCHEMA_VERSION,
+    SearchHit, ShipSettings, ThemeFileFormat,
 };
 #[allow(unused_imports)]
 pub use reactions::{

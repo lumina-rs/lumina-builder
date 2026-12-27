@@ -119,6 +119,7 @@ pub enum LintRuleId {
     IconButtonMissingTooltip,
     UnvalidatedRequiredInput,
     OverlayNoDismissPath,
+    UnreachableSecondaryWindow,
     InactiveColorSchemeToggle,
     DuplicateShortcut,
     PlatformShortcutConflict,
@@ -157,6 +158,7 @@ impl LintRuleId {
             Self::IconButtonMissingTooltip => "a11y.icon_button_tooltip",
             Self::UnvalidatedRequiredInput => "a11y.unvalidated_required_input",
             Self::OverlayNoDismissPath => "behavior.overlay_no_dismiss",
+            Self::UnreachableSecondaryWindow => "behavior.unreachable_secondary_window",
             Self::InactiveColorSchemeToggle => "behavior.inactive_scheme_toggle",
             Self::DuplicateShortcut => "behavior.duplicate_shortcut",
             Self::PlatformShortcutConflict => "behavior.platform_shortcut_conflict",
@@ -316,6 +318,8 @@ pub enum LintFix {
     },
     /// Enable `dismiss_on_backdrop = true` on an undismissable overlay screen.
     EnableOverlayBackdropDismiss { screen_idx: usize },
+    /// Enable `open_on_launch = true` on an unreachable secondary window screen.
+    EnableWindowOpenOnLaunch { screen_idx: usize },
     /// Add a default destructive confirmation guard for a destructive event.
     AddConfirmationGuard { event: String },
     /// Remove an orphaned toast reaction.
@@ -353,6 +357,7 @@ impl LintFix {
             Self::MakeKeyboardFocusable { .. } => "Make Focusable",
             Self::AddRequiredValidation { .. } => "Add Validation",
             Self::EnableOverlayBackdropDismiss { .. } => "Allow Backdrop Dismiss",
+            Self::EnableWindowOpenOnLaunch { .. } => "Enable Open on Launch",
             Self::AddConfirmationGuard { .. } => "Add Guard",
             Self::RemoveOrphanedToast { .. }
             | Self::RemoveOrphanedGuard { .. }
@@ -587,6 +592,17 @@ impl LintFix {
             Self::EnableOverlayBackdropDismiss { screen_idx } => {
                 if let Some(screen) = project.screens.get_mut(*screen_idx) {
                     screen.dismiss_on_backdrop = Some(true);
+                    return true;
+                }
+                false
+            }
+            Self::EnableWindowOpenOnLaunch { screen_idx } => {
+                if let Some(screen) = project.screens.get_mut(*screen_idx)
+                    && let crate::description::ScreenPresentation::Window { open_on_launch, .. } =
+                        &mut screen.presentation
+                    && !*open_on_launch
+                {
+                    *open_on_launch = true;
                     return true;
                 }
                 false
@@ -1192,7 +1208,8 @@ fn evaluate_project_inner<'a>(
         evaluate_validation_error_contrast(project, &poles, &mut issues);
     }
 
-    // 5. Overlay screen dismiss paths (§1.14)
+    // 5. Overlay screen dismiss paths (§1.14) and unreachable secondary windows
+    let nav_edges = project.nav_edges();
     for (screen_idx, screen) in project.screens.iter().enumerate() {
         if screen.is_overlay()
             && !screen.effective_dismiss_on_backdrop()
@@ -1213,6 +1230,35 @@ fn evaluate_project_inner<'a>(
                 "Backdrop dismiss is disabled and no visible widget triggers Dismiss Overlay — users could become trapped.".to_string(),
                 Some(LintFix::EnableOverlayBackdropDismiss { screen_idx }),
             );
+        } else if let crate::description::ScreenPresentation::Window {
+            open_on_launch: false,
+            ..
+        } = &screen.presentation
+        {
+            let has_incoming = nav_edges
+                .iter()
+                .any(|e| e.target_screen_idx == Some(screen_idx))
+                || project
+                    .components
+                    .iter()
+                    .any(|c| subtree_navigates_to(&c.root, &screen.name));
+            if !has_incoming {
+                push_issue(
+                    project,
+                    &mut issues,
+                    LintRuleId::UnreachableSecondaryWindow,
+                    LintSeverity::Warning,
+                    LintCategory::Behavior,
+                    LintTarget::Screen {
+                        screen_idx,
+                        screen_name: screen.name.clone(),
+                    },
+                    format!("window::{screen_idx}"),
+                    format!("Window \"{}\" is never opened", screen.name),
+                    "Open on Launch is off and no widget navigates to this secondary window — users cannot reach it.".to_string(),
+                    Some(LintFix::EnableWindowOpenOnLaunch { screen_idx }),
+                );
+            }
         }
     }
 
@@ -3678,6 +3724,27 @@ fn node_has_backdrop_blur(node: &WidgetNode, project: &Project) -> bool {
     false
 }
 
+fn subtree_navigates_to(node: &WidgetNode, target_name: &str) -> bool {
+    if node.hidden {
+        return false;
+    }
+    if node.events.values().any(|a| {
+        matches!(
+            a,
+            crate::description::EventAction::NavigateTo { screen, .. } if screen == target_name
+        )
+    }) {
+        return true;
+    }
+    node.children
+        .iter()
+        .any(|c| subtree_navigates_to(c, target_name))
+        || node
+            .states
+            .values()
+            .any(|v| subtree_navigates_to(v, target_name))
+}
+
 fn subtree_has_visible_dismiss(project: &Project, node: &WidgetNode) -> bool {
     if node.hidden {
         return false;
@@ -4848,6 +4915,65 @@ mod tests {
                 .active_issues()
                 .all(|i| i.rule != LintRuleId::MissingTranslation),
             "SeedMissingTranslations must clear MissingTranslation for de-DE"
+        );
+    }
+
+    #[test]
+    fn unreachable_secondary_window_lint_and_quick_fix() {
+        let mut project = Project::new("WindowLint");
+        let mut inspector = Screen::new("Inspector");
+        inspector.presentation = crate::description::ScreenPresentation::window();
+        project.screens.push(inspector);
+
+        let report = evaluate_project(&project, None);
+        let issue = report
+            .active_issues()
+            .find(|i| i.rule == LintRuleId::UnreachableSecondaryWindow)
+            .expect("unreachable secondary window must trigger warning");
+        assert_eq!(issue.severity, LintSeverity::Warning);
+        assert_eq!(issue.category, LintCategory::Behavior);
+        let fix = issue
+            .fix
+            .clone()
+            .expect("must offer Enable Open on Launch fix");
+        assert_eq!(fix.label(), "Enable Open on Launch");
+
+        // Applying quick-fix sets `open_on_launch = true` and clears the warning.
+        assert!(fix.apply(&mut project));
+        assert!(matches!(
+            project.screens[1].presentation,
+            crate::description::ScreenPresentation::Window {
+                open_on_launch: true,
+                ..
+            }
+        ));
+        let after_fix = evaluate_project(&project, None);
+        assert!(
+            after_fix
+                .active_issues()
+                .all(|i| i.rule != LintRuleId::UnreachableSecondaryWindow),
+            "enabling open_on_launch must clear UnreachableSecondaryWindow"
+        );
+
+        // Turning open_on_launch back off but wiring a NavigateTo button also clears it.
+        if let crate::description::ScreenPresentation::Window { open_on_launch, .. } =
+            &mut project.screens[1].presentation
+        {
+            *open_on_launch = false;
+        }
+        let open_btn = WidgetNode::new(Widget::Button {
+            text: "Open Inspector".into(),
+            variant: ButtonVariant::Primary,
+            icon: None,
+        })
+        .with_navigation("on_click", "Inspector");
+        project.screens[0].root.children.push(open_btn);
+        let with_nav = evaluate_project(&project, None);
+        assert!(
+            with_nav
+                .active_issues()
+                .all(|i| i.rule != LintRuleId::UnreachableSecondaryWindow),
+            "incoming NavigateTo trigger must clear UnreachableSecondaryWindow"
         );
     }
 }

@@ -1333,6 +1333,7 @@ fn build_audit_report_from_lint<'a>(
             ScreenPresentation::Sheet { .. } => "Sheet",
             ScreenPresentation::Drawer { .. } => "Drawer",
             ScreenPresentation::Fullscreen => "Fullscreen",
+            ScreenPresentation::Window { .. } => "Window",
         };
 
         screens_summary.push(ScreenAuditSummary {

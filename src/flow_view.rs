@@ -381,6 +381,7 @@ impl FlowViewState {
                 if let Some(screen) = proj.screens.get(idx) {
                     let is_start = screen.is_start;
                     let is_overlay = screen.is_overlay();
+                    let is_window = screen.is_window();
                     let has_manual_pos = screen.flow_position.is_some();
                     let is_only = proj.screens.len() <= 1;
 
@@ -395,7 +396,7 @@ impl FlowViewState {
                             .into(),
                         menu_separator(),
                         menu_item("Set as Start Screen")
-                            .disabled(is_start || is_overlay)
+                            .disabled(is_start || is_overlay || is_window)
                             .action(clone!([actions.set_start_screen => set_start], move || {
                                 set_start(idx)
                             }))
@@ -847,11 +848,16 @@ impl FlowViewState {
             let target_pos = edge
                 .target_screen_idx
                 .and_then(|idx| positions.get(idx).copied());
+            let target_is_window = edge
+                .target_screen_idx
+                .and_then(|idx| proj.screens.get(idx))
+                .is_some_and(Screen::is_window);
 
             let edge_views = self.build_edge_views(
                 edge,
                 src_pos,
                 target_pos,
+                target_is_window,
                 index_in_pair,
                 total,
                 pan,
@@ -1071,6 +1077,7 @@ impl FlowViewState {
         edge: &NavEdge,
         src_pos: [f32; 2],
         target_pos: Option<[f32; 2]>,
+        target_is_window: bool,
         index_in_pair: usize,
         total_in_pair: usize,
         pan: (f32, f32),
@@ -1087,11 +1094,13 @@ impl FlowViewState {
             tc.primary
         } else if is_broken {
             tc.error
+        } else if target_is_window {
+            tc.secondary.with_alpha(0.8)
         } else {
             tc.text_secondary.with_alpha(0.7)
         };
         let thickness = if is_selected { 2.5 } else { 1.75 };
-        let dashed = !matches!(edge.mode, NavMode::Push) || is_broken;
+        let dashed = target_is_window || !matches!(edge.mode, NavMode::Push) || is_broken;
 
         let fan_offset = (index_in_pair as f32 - (total_in_pair.saturating_sub(1) as f32) * 0.5)
             * PARALLEL_FAN_STEP;
@@ -1147,6 +1156,8 @@ impl FlowViewState {
         // Clickable midpoint pill badge.
         let pill_text = if is_broken {
             format!("Missing: {}", edge.target_screen_name)
+        } else if target_is_window {
+            "Opens window".to_string()
         } else {
             match edge.mode {
                 NavMode::Push => edge.effective_transition.short_label().to_string(),
@@ -1300,6 +1311,8 @@ impl FlowViewState {
             tc.primary
         } else if screen.is_start {
             tc.primary.with_alpha(0.55)
+        } else if screen.is_window() {
+            tc.secondary.with_alpha(0.65)
         } else if screen.is_overlay() {
             tc.secondary.with_alpha(0.55)
         } else {
@@ -1336,6 +1349,28 @@ impl FlowViewState {
             );
         }
         if let Some(badge) = screen.presentation.short_badge() {
+            let badge_content: View = if screen.is_window() {
+                hstack(vec![
+                    icon(crate::icons::WINDOW_ICON)
+                        .size(11.0)
+                        .color(tc.secondary)
+                        .build(),
+                    label(badge)
+                        .tier(TextTier::Footnote)
+                        .color(tc.secondary)
+                        .weight(FontWeight::SemiBold)
+                        .build(),
+                ])
+                .gap(Space::Px(3.0))
+                .align(AlignItems::Center)
+                .build()
+            } else {
+                label(badge)
+                    .tier(TextTier::Footnote)
+                    .color(tc.secondary)
+                    .weight(FontWeight::SemiBold)
+                    .build()
+            };
             header_children.push(
                 View::new()
                     .style(
@@ -1345,13 +1380,7 @@ impl FlowViewState {
                             .background(tc.secondary.with_alpha(0.18))
                             .flex_shrink(0.0),
                     )
-                    .child(
-                        label(badge)
-                            .tier(TextTier::Footnote)
-                            .color(tc.secondary)
-                            .weight(FontWeight::SemiBold)
-                            .build(),
-                    ),
+                    .child(badge_content),
             );
         }
 

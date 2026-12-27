@@ -37,7 +37,9 @@ use crate::description::{
 use crate::materials::emit_material_expr;
 
 use super::ExportError;
-use super::codegen::{LoweredEvent, OverlayPlan, TransitionPlan, escape_str, lower_event};
+use super::codegen::{
+    LoweredEvent, OverlayPlan, TransitionPlan, WindowPlan, escape_str, lower_event,
+};
 use super::expr::{BlockStmt, Expr};
 use super::idents::{Deduper, field_ident};
 
@@ -99,6 +101,7 @@ pub(super) struct LoweredComponent {
     pub(super) fn_name: String,
     pub(super) state_struct: String,
     pub(super) state_fields: Vec<UiField>,
+    pub(super) uses_cx: bool,
     pub(super) uses_state: bool,
     pub(super) needs_theme: bool,
     /// `(prop_name, param_ident, rust_ty, used)` in declaration order.
@@ -115,6 +118,8 @@ pub(super) struct LoweredComponent {
 pub(super) struct LoweredTree {
     /// The expression the `{name}_view` function returns.
     pub(super) view: Expr,
+    /// Whether the body reads `cx: &AppContext` (e.g. opening/closing secondary windows).
+    pub(super) uses_cx: bool,
     /// Whether the body reads `state` — for events or for `UiState` fields.
     pub(super) uses_state: bool,
     /// Whether the body needs `let theme = ThemeContext::current_theme();`,
@@ -216,6 +221,8 @@ pub(super) struct Lowerer<'a> {
     /// When `true`, emit logical inline edge setters (`padding_inline_start`/`end`,
     /// `margin_inline_start`/`end`, `border_inline_start`/`end`) for RTL readiness.
     logical_edges: bool,
+    /// Secondary desktop window plan populated before lowering screens.
+    windows: WindowPlan,
 }
 
 impl<'a> Lowerer<'a> {
@@ -273,7 +280,16 @@ impl<'a> Lowerer<'a> {
             lowered_components: Vec::new(),
             lowered_component_by_id: HashMap::new(),
             logical_edges: project.export.logical_edges,
+            windows: WindowPlan::default(),
         }
+    }
+
+    pub(super) fn set_windows(&mut self, windows: WindowPlan) {
+        self.windows = windows;
+    }
+
+    pub(super) fn into_windows(self) -> Vec<super::codegen::ResolvedWindow> {
+        self.windows.windows
     }
 
     /// Reusable components lowered so far, in topological order.
@@ -708,6 +724,7 @@ impl<'a> Lowerer<'a> {
             screen: &def.name,
             screen_slug: ident.fn_name.clone(),
             needs_theme: false,
+            uses_cx: false,
             uses_state: false,
             state_is_owned: false,
             is_shell: false,
@@ -775,6 +792,7 @@ impl<'a> Lowerer<'a> {
             fn_name: ident.fn_name,
             state_struct: ident.state_struct,
             state_fields: scope.comp_fields,
+            uses_cx: ctx.uses_cx,
             uses_state: ctx.uses_state,
             needs_theme: ctx.needs_theme,
             props,
@@ -809,6 +827,7 @@ impl<'a> Lowerer<'a> {
             screen: &screen.name,
             screen_slug,
             needs_theme: false,
+            uses_cx: false,
             uses_state: false,
             state_is_owned: false,
             is_shell: screen.is_shell,
@@ -837,6 +856,7 @@ impl<'a> Lowerer<'a> {
         };
         Ok(LoweredTree {
             view,
+            uses_cx: ctx.uses_cx,
             uses_state: ctx.uses_state || self.fields.len() > before,
             needs_theme: ctx.needs_theme,
             uses_outlet: ctx.uses_outlet,
@@ -994,8 +1014,12 @@ impl<'a> Lowerer<'a> {
                 self.is_adaptive,
                 self.transitions,
                 overlays,
+                &self.windows,
                 ctx.component.as_mut(),
             )?;
+            if wired.uses_cx() {
+                ctx.uses_cx = true;
+            }
             if wired.uses_state() {
                 ctx.uses_state = true;
             }
@@ -1222,11 +1246,13 @@ impl<'a> Lowerer<'a> {
         overlays: &OverlayPlan,
         ctx: &mut NodeContext,
     ) -> Result<Expr, ExportError> {
+        let prev_uses_cx = ctx.uses_cx;
         let prev_uses_state = ctx.uses_state;
         let prev_needs_theme = ctx.needs_theme;
         let prev_state_is_owned = ctx.state_is_owned;
         let prev_in_shell_chrome = ctx.in_shell_chrome;
 
+        ctx.uses_cx = false;
         ctx.uses_state = false;
         ctx.needs_theme = false;
         ctx.state_is_owned = true;
@@ -1234,21 +1260,30 @@ impl<'a> Lowerer<'a> {
 
         let expr = self.node(child, overlays, ctx)?;
 
+        let child_uses_cx = ctx.uses_cx || expr_uses_ident(&expr, "cx");
         let child_uses_state = ctx.uses_state || expr_uses_ident(&expr, "state");
         let child_needs_theme = ctx.needs_theme;
 
+        ctx.uses_cx = prev_uses_cx || child_uses_cx;
         ctx.uses_state = prev_uses_state || child_uses_state;
         ctx.state_is_owned = prev_state_is_owned;
         ctx.in_shell_chrome = prev_in_shell_chrome;
 
-        if child_uses_state {
+        if child_uses_state || child_uses_cx {
             ctx.needs_theme = prev_needs_theme;
             let stem = field_ident(child.display_name());
             let key = ctx.component_keys.unique(&format!("shell.{stem}"));
+            let mut captures = Vec::new();
+            if child_uses_cx {
+                captures.push("let cx = cx.clone();".to_string());
+            }
+            if child_uses_state {
+                captures.push("let state = state.clone();".to_string());
+            }
             Ok(wrap_in_component_call(
                 string(&key),
                 expr,
-                vec!["let state = state.clone();".to_string()],
+                captures,
                 child_needs_theme,
             ))
         } else {
@@ -1355,19 +1390,23 @@ impl<'a> Lowerer<'a> {
                 prefix: prefix.clone(),
                 key_expr: own_key_expr.clone(),
             });
+            let prev_uses_cx = ctx.uses_cx;
             let prev_uses_state = ctx.uses_state;
             let prev_needs_theme = ctx.needs_theme;
             let prev_state_is_owned = ctx.state_is_owned;
 
+            ctx.uses_cx = false;
             ctx.uses_state = false;
             ctx.needs_theme = false;
             ctx.state_is_owned = true;
 
             let child_expr = self.node(c, overlays, ctx)?;
 
+            let child_uses_cx = ctx.uses_cx || expr_uses_ident(&child_expr, "cx");
             let child_uses_state = ctx.uses_state || expr_uses_ident(&child_expr, "state");
             let child_needs_theme = ctx.needs_theme;
 
+            ctx.uses_cx = prev_uses_cx || child_uses_cx;
             ctx.uses_state = prev_uses_state || child_uses_state;
             ctx.needs_theme = prev_needs_theme;
             ctx.state_is_owned = prev_state_is_owned;
@@ -1377,6 +1416,9 @@ impl<'a> Lowerer<'a> {
             any_child_used_item |= uses_own_item;
 
             let mut captures: Vec<String> = Vec::new();
+            if child_uses_cx {
+                captures.push("let cx = cx.clone();".to_string());
+            }
             if child_uses_state {
                 captures.push("let state = state.clone();".to_string());
             }
@@ -1447,8 +1489,12 @@ impl<'a> Lowerer<'a> {
             self.is_adaptive,
             self.transitions,
             overlays,
+            &self.windows,
             ctx.component.as_mut(),
         )?;
+        if wired.uses_cx() {
+            ctx.uses_cx = true;
+        }
         if wired.uses_state() {
             ctx.uses_state = true;
         }
@@ -1526,8 +1572,12 @@ impl<'a> Lowerer<'a> {
             self.is_adaptive,
             self.transitions,
             overlays,
+            &self.windows,
             ctx.component.as_mut(),
         )?;
+        if wired.uses_cx() {
+            ctx.uses_cx = true;
+        }
         if wired.uses_state() {
             ctx.uses_state = true;
         }
@@ -1695,8 +1745,12 @@ impl<'a> Lowerer<'a> {
                 self.is_adaptive,
                 self.transitions,
                 overlays,
+                &self.windows,
                 ctx.component.as_mut(),
             )?;
+            if wired.uses_cx() {
+                ctx.uses_cx = true;
+            }
             if wired.uses_state() {
                 ctx.uses_state = true;
             }
@@ -1927,6 +1981,10 @@ impl<'a> Lowerer<'a> {
                     .unwrap_or_default();
 
                 let mut args: Vec<Expr> = Vec::new();
+                if callee.uses_cx {
+                    ctx.uses_cx = true;
+                    args.push(Expr::atom(if ctx.state_is_owned { "&cx" } else { "cx" }));
+                }
                 if callee.uses_state {
                     ctx.uses_state = true;
                     args.push(Expr::atom(if ctx.state_is_owned {
@@ -3981,6 +4039,7 @@ struct NodeContext<'a> {
     screen: &'a str,
     screen_slug: String,
     needs_theme: bool,
+    uses_cx: bool,
     uses_state: bool,
     /// True inside a `component(..., { let state = state.clone(); move || ... })`
     /// closure where `state` is owned `AppState` rather than `&AppState`.
@@ -4070,6 +4129,7 @@ struct WiredEvents {
 }
 
 impl WiredEvents {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         node: &WidgetNode,
         screen: &str,
@@ -4077,6 +4137,7 @@ impl WiredEvents {
         is_adaptive: bool,
         transitions: &TransitionPlan,
         overlays: &OverlayPlan,
+        windows: &WindowPlan,
         mut comp_scope: Option<&mut ComponentScope<'_>>,
     ) -> Result<Self, ExportError> {
         let mut remaining = std::collections::BTreeMap::new();
@@ -4113,6 +4174,7 @@ impl WiredEvents {
                     is_adaptive,
                     transitions,
                     overlays,
+                    windows,
                 )?
             };
             remaining.insert(name.clone(), lowered);
@@ -4121,6 +4183,14 @@ impl WiredEvents {
             remaining,
             screen: screen.to_string(),
             widget: node.widget.type_name(),
+        })
+    }
+
+    fn uses_cx(&self) -> bool {
+        self.remaining.values().any(|ev| {
+            ev.bindings
+                .iter()
+                .any(|b| b.contains("cx.") || b.contains("cx.clone()"))
         })
     }
 

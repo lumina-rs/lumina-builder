@@ -50,13 +50,19 @@ pub struct ScreenIdent {
     pub name: String,
     /// The PascalCase `Screen` enum variant.
     pub variant: String,
-    /// The `{snake}_view` function name.
+    /// The `{snake}_view` (or `build_{snake}` for Window screens) function name.
     pub view_fn: String,
     /// Whether this is the start screen.
     pub is_start: bool,
     /// Whether this screen is emitted as a `Screen` enum variant (false for
-    /// shared layout shells and pure overlay screens).
+    /// shared layout shells, secondary windows, and pure overlay screens).
     pub is_route: bool,
+    /// Whether this screen is presented as a secondary desktop OS window.
+    pub is_window: bool,
+    /// Helper function name `open_{snake}_window` for secondary window screens.
+    pub open_fn: Option<String>,
+    /// Spec helper function name `{snake}_window_spec` for secondary window screens.
+    pub spec_fn: Option<String>,
 }
 
 /// One item-identity parameter passed to a repeater-scoped event handler (§1.13).
@@ -206,8 +212,15 @@ impl IdentMap {
 
         for screen in &project.screens {
             let variant = variant_dedup.unique(&sanitize_variant(&screen.name, "Screen"));
-            let view_fn = view_fn_dedup.unique(&format!("{}_view", to_snake(&variant)));
+            let snake = to_snake(&variant);
+            let is_window = screen.is_window();
+            let view_fn = if is_window {
+                view_fn_dedup.unique(&format!("build_{snake}"))
+            } else {
+                view_fn_dedup.unique(&format!("{snake}_view"))
+            };
             let is_route = !screen.is_shell
+                && !is_window
                 && (!screen.is_overlay()
                     || start_name == Some(screen.name.as_str())
                     || nav_targets.contains(&screen.name));
@@ -218,6 +231,9 @@ impl IdentMap {
                 view_fn,
                 is_start: screen.is_start,
                 is_route,
+                is_window,
+                open_fn: None,
+                spec_fn: None,
             });
         }
 
@@ -293,6 +309,13 @@ impl IdentMap {
         wrapper_dedup.unique("tint_filter");
         for s in &screens {
             wrapper_dedup.unique(&s.view_fn);
+        }
+        for s in &mut screens {
+            if s.is_window {
+                let snake = to_snake(&s.variant);
+                s.open_fn = Some(wrapper_dedup.unique(&format!("open_{snake}_window")));
+                s.spec_fn = Some(wrapper_dedup.unique(&format!("{snake}_window_spec")));
+            }
         }
         for m in &materials {
             wrapper_dedup.unique(&m.fn_name);

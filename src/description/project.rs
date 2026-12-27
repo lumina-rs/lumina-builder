@@ -368,6 +368,54 @@ impl AppTheme {
 // Project
 // =============================================================================
 
+/// Controls when closing a window exits the exported desktop application.
+///
+/// Maps 1:1 to `lumina_ui::ClosePolicy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectClosePolicy {
+    /// Closing the main window exits the app (default).
+    #[default]
+    ExitOnPrimaryClose,
+    /// Closing any window closes only that window; the app exits once the last
+    /// open window closes.
+    ExitWhenAllClosed,
+}
+
+impl ProjectClosePolicy {
+    /// All selectable close policies in UI order.
+    pub const ALL: &'static [Self] = &[Self::ExitOnPrimaryClose, Self::ExitWhenAllClosed];
+
+    /// Returns `true` when set to the default ([`Self::ExitOnPrimaryClose`]).
+    pub const fn is_default(&self) -> bool {
+        matches!(self, Self::ExitOnPrimaryClose)
+    }
+
+    /// Plain-language label shown in the Screen Inspector.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ExitOnPrimaryClose => "Closing main window quits app",
+            Self::ExitWhenAllClosed => "Quit when last window closes",
+        }
+    }
+
+    /// Index into [`ALL`](Self::ALL).
+    pub const fn index(self) -> usize {
+        match self {
+            Self::ExitOnPrimaryClose => 0,
+            Self::ExitWhenAllClosed => 1,
+        }
+    }
+
+    /// Rust source expression emitted by export codegen.
+    pub const fn rust_expr(self) -> &'static str {
+        match self {
+            Self::ExitOnPrimaryClose => "ClosePolicy::ExitOnPrimaryClose",
+            Self::ExitWhenAllClosed => "ClosePolicy::ExitWhenAllClosed",
+        }
+    }
+}
+
 /// Schema version for the current description format.
 pub const SCHEMA_VERSION: u32 = 2;
 
@@ -444,6 +492,11 @@ pub struct Project {
     /// and Live Preview.
     #[serde(default, skip_serializing_if = "is_false")]
     pub transparent_window: bool,
+
+    /// Controls when closing a window exits the exported desktop application
+    /// (`ExitOnPrimaryClose` by default, or `ExitWhenAllClosed`).
+    #[serde(default, skip_serializing_if = "ProjectClosePolicy::is_default")]
+    pub close_policy: ProjectClosePolicy,
 
     /// Remembered export settings (output crate directory).
     #[serde(default, skip_serializing_if = "ExportSettings::is_empty")]
@@ -1098,6 +1151,7 @@ impl Project {
             direction: None,
             i18n: ProjectI18n::default(),
             transparent_window: false,
+            close_policy: ProjectClosePolicy::default(),
             export: ExportSettings::default(),
             ship: ShipSettings::default(),
             materials: BTreeMap::new(),
@@ -1527,7 +1581,13 @@ impl Project {
             .screens
             .iter()
             .enumerate()
-            .find(|(i, s)| *i != index && !s.is_overlay())
+            .find(|(i, s)| *i != index && !s.is_overlay() && !s.is_window())
+            .or_else(|| {
+                self.screens
+                    .iter()
+                    .enumerate()
+                    .find(|(i, s)| *i != index && !s.is_window())
+            })
             .or_else(|| self.screens.iter().enumerate().find(|(i, _)| *i != index))
             .map(|(i, _)| i);
         let Some(fallback_start) = fallback_start else {
@@ -1872,7 +1932,7 @@ impl Project {
             .screens
             .iter()
             .enumerate()
-            .find(|&(i, s)| i != screen_idx && !s.is_overlay())
+            .find(|&(i, s)| i != screen_idx && !s.is_overlay() && !s.is_window())
             .map(|(i, _)| i)
         {
             return Some(page_idx);

@@ -1099,6 +1099,7 @@ impl Workspace {
             crate::description::ScreenPresentation::Drawer { .. } => "Drawer",
             crate::description::ScreenPresentation::Fullscreen => "Overlay",
             crate::description::ScreenPresentation::Replace => "Overlay",
+            crate::description::ScreenPresentation::Window { .. } => "Window",
         };
         self.do_action(move |proj| {
             let name = unique_screen_name(proj, prefix);

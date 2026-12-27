@@ -778,8 +778,12 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
             false
         }))
         .on_setup(clone!(
-            [appearance, widget_icons, ws.canvas => canvas],
+            [appearance, widget_icons, ws.canvas => canvas, ws.preview => preview_setup],
             move |cx| {
+                #[cfg(not(target_arch = "wasm32"))]
+                preview_setup.set_window_manager(cx.windows());
+                #[cfg(target_arch = "wasm32")]
+                let _ = &preview_setup;
                 let icons = WidgetIcons::current();
                 widget_icons.set(icons);
                 apply_builder_theme(

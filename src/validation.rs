@@ -574,6 +574,14 @@ fn check_screen<'a>(
         on_screen.number("flow_position.y", fy, FLOW_COORD);
     }
     on_screen.presentation("presentation", &screen.presentation);
+    if screen.is_window() {
+        if screen.is_start {
+            on_screen.report("a Window screen cannot be the start screen");
+        }
+        if screen.is_shell {
+            on_screen.report("a Window screen cannot be the shared layout shell");
+        }
+    }
 
     check_widget_tree(&place, &screen.root, ids, comp_expanded, problems);
 }
@@ -832,6 +840,36 @@ impl Checker<'_> {
             },
             ScreenPresentation::Drawer { size, .. } => {
                 self.number(&format!("{field}.size"), *size, SCREEN_SIZE);
+            }
+            ScreenPresentation::Window {
+                min_width,
+                min_height,
+                max_width,
+                max_height,
+                ..
+            } => {
+                self.optional(&format!("{field}.min_width"), *min_width, SCREEN_SIZE);
+                self.optional(&format!("{field}.min_height"), *min_height, SCREEN_SIZE);
+                self.optional(&format!("{field}.max_width"), *max_width, SCREEN_SIZE);
+                self.optional(&format!("{field}.max_height"), *max_height, SCREEN_SIZE);
+                if let (Some(lo), Some(hi)) = (*min_width, *max_width)
+                    && lo.is_finite()
+                    && hi.is_finite()
+                    && lo > hi
+                {
+                    self.report(format!(
+                        "{field}.min_width ({lo}) exceeds {field}.max_width ({hi})"
+                    ));
+                }
+                if let (Some(lo), Some(hi)) = (*min_height, *max_height)
+                    && lo.is_finite()
+                    && hi.is_finite()
+                    && lo > hi
+                {
+                    self.report(format!(
+                        "{field}.min_height ({lo}) exceeds {field}.max_height ({hi})"
+                    ));
+                }
             }
         }
     }
@@ -1899,5 +1937,43 @@ mod tests {
         let ov_msg = validate(&bad_ov).unwrap_err().to_string();
         assert!(ov_msg.contains("responsive.compact.gap"), "got: {ov_msg}");
         assert!(ov_msg.contains("font_size"), "got: {ov_msg}");
+    }
+
+    #[test]
+    fn window_screen_validation_rejects_start_shell_and_inverted_bounds() {
+        let mut proj = Project::new("WindowValidation");
+        proj.screens[0].presentation = ScreenPresentation::window();
+        let err = validate(&proj).expect_err("start screen cannot be a Window");
+        assert!(
+            err.to_string().contains("cannot be the start screen"),
+            "got: {err}"
+        );
+
+        let mut proj2 = Project::new("WindowShellValidation");
+        let mut shell_win = Screen::new_shell("ShellWin");
+        shell_win.presentation = ScreenPresentation::window();
+        let mut bad_bounds = Screen::new("BoundsWin");
+        bad_bounds.presentation = ScreenPresentation::Window {
+            title: Some("Inspector".into()),
+            open_on_launch: false,
+            allow_multiple: false,
+            resizable: true,
+            decorations: true,
+            transparent: false,
+            min_width: Some(800.0),
+            min_height: Some(600.0),
+            max_width: Some(400.0),
+            max_height: Some(300.0),
+        };
+        proj2.screens.extend([shell_win, bad_bounds]);
+        let msg = validate(&proj2)
+            .expect_err("shell window and inverted min/max bounds must fail")
+            .to_string();
+        assert!(
+            msg.contains("cannot be the shared layout shell"),
+            "got: {msg}"
+        );
+        assert!(msg.contains("min_width"), "got: {msg}");
+        assert!(msg.contains("min_height"), "got: {msg}");
     }
 }

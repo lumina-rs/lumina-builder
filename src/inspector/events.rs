@@ -659,7 +659,9 @@ pub(super) fn build_event_editors(
                     })
                     .unwrap_or("Modal");
                 let pres_idx = match current_override.as_ref() {
-                    None | Some(ScreenPresentation::Replace) => 0usize,
+                    None
+                    | Some(ScreenPresentation::Replace)
+                    | Some(ScreenPresentation::Window { .. }) => 0usize,
                     Some(ScreenPresentation::Modal { .. }) => 1,
                     Some(ScreenPresentation::Sheet { .. }) => 2,
                     Some(ScreenPresentation::Drawer { .. }) => 3,

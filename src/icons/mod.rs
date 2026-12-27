@@ -46,6 +46,7 @@ const OVERLAY_MODAL_SVG: &[u8] = include_bytes!("overlay_modal.svg");
 const OVERLAY_SHEET_SVG: &[u8] = include_bytes!("overlay_sheet.svg");
 const OVERLAY_DRAWER_SVG: &[u8] = include_bytes!("overlay_drawer.svg");
 const OVERLAY_FULLSCREEN_SVG: &[u8] = include_bytes!("overlay_fullscreen.svg");
+const OVERLAY_WINDOW_SVG: &[u8] = include_bytes!("overlay_window.svg");
 const ROTATE_ORIENTATION_SVG: &[u8] = include_bytes!("rotate_orientation.svg");
 const FOCUS_ORDER_SVG: &[u8] = include_bytes!("focus_order.svg");
 const COLOR_VISION_SVG: &[u8] = include_bytes!("color_vision.svg");
@@ -82,7 +83,10 @@ pub const GLOBE_ICON: IconSource = IconSource::Svg(GLOBE_SVG);
 /// Code angle-brackets icon for live theme source toggles.
 pub const CODE_ICON: IconSource = IconSource::Svg(CODE_SVG);
 
-/// Presentation style icon for overlay screens in the screen list and Flow view (§1.14).
+/// Desktop window frame icon for secondary window screens and window switchers.
+pub const WINDOW_ICON: IconSource = IconSource::Svg(OVERLAY_WINDOW_SVG);
+
+/// Presentation style icon for overlay and secondary window screens in the screen list and Flow view (§1.14).
 pub fn overlay_presentation_icon(
     presentation: &crate::description::ScreenPresentation,
 ) -> Option<IconSource> {
@@ -93,6 +97,7 @@ pub fn overlay_presentation_icon(
         ScreenPresentation::Sheet { .. } => Some(IconSource::Svg(OVERLAY_SHEET_SVG)),
         ScreenPresentation::Drawer { .. } => Some(IconSource::Svg(OVERLAY_DRAWER_SVG)),
         ScreenPresentation::Fullscreen => Some(IconSource::Svg(OVERLAY_FULLSCREEN_SVG)),
+        ScreenPresentation::Window { .. } => Some(WINDOW_ICON),
     }
 }
 

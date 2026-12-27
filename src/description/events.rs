@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{default_true, is_true};
+use super::{default_true, is_false, is_true};
 
 // =============================================================================
 // Event Actions
@@ -267,6 +267,40 @@ pub enum ScreenPresentation {
     },
     /// Full-viewport overlay with a translucent backdrop (explicit dismiss by default).
     Fullscreen,
+    /// Secondary desktop OS window (`lumina_ui::WindowSpec` / `WindowManager`).
+    Window {
+        /// Optional OS window title (`None` falls back to the screen name).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// Whether this secondary window opens automatically at app launch.
+        #[serde(default, skip_serializing_if = "is_false")]
+        open_on_launch: bool,
+        /// When `true`, navigating to this screen opens a new copy instead of
+        /// focusing an already-open instance.
+        #[serde(default, skip_serializing_if = "is_false")]
+        allow_multiple: bool,
+        /// Whether the OS window can be resized (default `true`).
+        #[serde(default = "default_true", skip_serializing_if = "is_true")]
+        resizable: bool,
+        /// Whether native OS window decorations (titlebar and frame) are shown (default `true`).
+        #[serde(default = "default_true", skip_serializing_if = "is_true")]
+        decorations: bool,
+        /// Whether the window surface is transparent (default `false`).
+        #[serde(default, skip_serializing_if = "is_false")]
+        transparent: bool,
+        /// Optional minimum window width in logical pixels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_width: Option<f32>,
+        /// Optional minimum window height in logical pixels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_height: Option<f32>,
+        /// Optional maximum window width in logical pixels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_width: Option<f32>,
+        /// Optional maximum window height in logical pixels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_height: Option<f32>,
+    },
 }
 
 impl ScreenPresentation {
@@ -288,12 +322,44 @@ impl ScreenPresentation {
         Self::Drawer { edge, size }
     }
 
+    /// Creates a secondary desktop window presentation with standard defaults.
+    pub fn window() -> Self {
+        Self::Window {
+            title: None,
+            open_on_launch: false,
+            allow_multiple: false,
+            resizable: true,
+            decorations: true,
+            transparent: false,
+            min_width: None,
+            min_height: None,
+            max_width: None,
+            max_height: None,
+        }
+    }
+
     pub fn is_replace(&self) -> bool {
         matches!(self, Self::Replace)
     }
 
+    /// Returns `true` when this screen is presented as a secondary desktop window.
+    pub fn is_window(&self) -> bool {
+        matches!(self, Self::Window { .. })
+    }
+
+    /// Returns `true` when this screen is a transparent secondary desktop window.
+    pub fn is_transparent_window(&self) -> bool {
+        matches!(
+            self,
+            Self::Window {
+                transparent: true,
+                ..
+            }
+        )
+    }
+
     pub fn is_overlay(&self) -> bool {
-        !self.is_replace()
+        !self.is_replace() && !self.is_window()
     }
 
     /// Whether this overlay floats as an elevated panel surface (`PanelVariant::Elevated`)
@@ -312,6 +378,7 @@ impl ScreenPresentation {
             Self::Sheet { .. } => 2,
             Self::Drawer { .. } => 3,
             Self::Fullscreen => 4,
+            Self::Window { .. } => 5,
         }
     }
 
@@ -322,6 +389,7 @@ impl ScreenPresentation {
             Self::Sheet { .. } => "Sheet",
             Self::Drawer { .. } => "Drawer",
             Self::Fullscreen => "Fullscreen",
+            Self::Window { .. } => "Window",
         }
     }
 
@@ -332,18 +400,19 @@ impl ScreenPresentation {
             Self::Sheet { .. } => Some("Sheet"),
             Self::Drawer { .. } => Some("Drawer"),
             Self::Fullscreen => Some("Full"),
+            Self::Window { .. } => Some("Window"),
         }
     }
 
     /// Style-default backdrop dismiss behavior (matches `lumina_ui::Presentation`).
     pub fn default_dismiss_on_backdrop(&self) -> bool {
-        !matches!(self, Self::Replace | Self::Fullscreen)
+        !matches!(self, Self::Replace | Self::Fullscreen | Self::Window { .. })
     }
 
     /// Scrim opacity matching `lumina_ui::Presentation::default_backdrop`.
     pub fn backdrop_scrim_alpha(&self) -> f32 {
         match self {
-            Self::Replace => 0.0,
+            Self::Replace | Self::Window { .. } => 0.0,
             Self::Modal { .. } => 0.5,
             Self::Sheet { .. } | Self::Drawer { .. } => 0.4,
             Self::Fullscreen => 0.2,
@@ -354,7 +423,7 @@ impl ScreenPresentation {
     /// defaults (`.modal`, `.sheet`, `.drawer`, `.fullscreen_cover`).
     pub fn uses_sugar_defaults(&self) -> bool {
         match self {
-            Self::Replace => false,
+            Self::Replace | Self::Window { .. } => false,
             Self::Modal {
                 max_width,
                 max_height,
@@ -366,10 +435,10 @@ impl ScreenPresentation {
     }
 
     /// Converts an overlay presentation to `lumina_ui::Presentation`.
-    /// `Replace` falls back to `Presentation::modal()`.
+    /// `Replace` and `Window` fall back to `Presentation::modal()`.
     pub fn to_ui(&self) -> lumina_ui::Presentation {
         match self {
-            Self::Replace => lumina_ui::Presentation::modal(),
+            Self::Replace | Self::Window { .. } => lumina_ui::Presentation::modal(),
             Self::Modal {
                 max_width,
                 max_height,
@@ -402,6 +471,7 @@ impl ScreenPresentation {
     pub fn rust_expr(&self) -> String {
         match self {
             Self::Replace
+            | Self::Window { .. }
             | Self::Modal {
                 max_width: None,
                 max_height: None,

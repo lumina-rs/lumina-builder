@@ -22,6 +22,10 @@ ignore = [
     "RUSTSEC-2026-0429",
     "RUSTSEC-2026-0545",
     "RUSTSEC-2026-0548",
+    # zbus 5.x D-Bus unknown-header-field DoS (fixed in zbus 6.0): latest
+    # accesskit_unix 0.24.2 and atspi 0.30.0 still require zbus ^5; revisit
+    # once upstream migrates to zbus 6.
+    { id = "RUSTSEC-2026-0724", reason = "Transitive zbus 5.x via accesskit_unix / atspi (latest releases still pin zbus ^5); no upstream zbus 6 release yet" },
 ]
 
 [licenses]

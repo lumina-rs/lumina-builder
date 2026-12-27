@@ -228,7 +228,7 @@ pub fn analyze_screen_focus_with_direction(
             ScreenPresentation::Sheet { .. } => "Sheet",
             ScreenPresentation::Drawer { .. } => "Drawer",
             ScreenPresentation::Fullscreen => "Fullscreen",
-            ScreenPresentation::Replace => "",
+            ScreenPresentation::Replace | ScreenPresentation::Window { .. } => "",
         };
         let has_explicit_dismiss =
             subtree_has_dismiss_overlay(project, &screen.root, size_class, active_states);
