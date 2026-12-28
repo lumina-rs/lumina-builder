@@ -1239,73 +1239,54 @@ fn live_connect_trace_tab_loads_binary_capture_and_lays_out() {
         TraceCaptureMetadata, TraceLevel, TraceRecord, WireframeNode,
     };
 
-    let capture = TraceCapture {
-        metadata: TraceCaptureMetadata::default(),
-        strings: vec![
+    let capture = TraceCapture::new(
+        TraceCaptureMetadata::default(),
+        vec![
             "lumina.frame".into(),
             "lumina::engine".into(),
             "Damage region marked".into(),
             "rect".into(),
             "Root".into(),
         ],
-        callsites: vec![
-            CallsiteInfo {
-                id: 0,
-                name: 0,
-                target: 1,
-                level: TraceLevel::Trace,
-                kind: CallsiteKind::Span,
-                file: None,
-                line: None,
-            },
-            CallsiteInfo {
-                id: 1,
-                name: 2,
-                target: 1,
-                level: TraceLevel::Trace,
-                kind: CallsiteKind::Event,
-                file: None,
-                line: None,
-            },
+        vec![
+            CallsiteInfo::new(0, 0, 1, TraceLevel::Trace, CallsiteKind::Span),
+            CallsiteInfo::new(1, 2, 1, TraceLevel::Trace, CallsiteKind::Event),
         ],
-        frames: vec![FrameChunk {
-            frame_number: 1,
-            start_us: 0,
-            end_us: 4_200,
-            viewport: (1280, 720),
-            dropped_before: 0,
-            records: vec![
-                TraceRecord::SpanOpen {
-                    wire_id: 1,
-                    parent_id: None,
-                    callsite_id: 0,
-                    ts_us: 0,
-                    fields: Vec::new(),
-                },
-                TraceRecord::Event {
-                    span_id: Some(1),
-                    callsite_id: 1,
-                    ts_us: 1_000,
-                    message: Some(2),
-                    fields: vec![FieldEntry {
-                        name: 3,
-                        value: FieldValue::Rect([20.0, 30.0, 200.0, 50.0]),
-                    }],
-                },
-                TraceRecord::SpanClose {
-                    wire_id: 1,
-                    duration_us: 4_200,
-                },
-            ],
-            wireframe: Some(vec![WireframeNode {
-                view_id: 1,
-                parent_id: None,
-                key: None,
-                role: 4,
-                bounds: [0.0, 0.0, 1280.0, 720.0],
-            }]),
-        }],
-    };
+        vec![
+            FrameChunk::new(
+                1,
+                0,
+                4_200,
+                (1280, 720),
+                vec![
+                    TraceRecord::SpanOpen {
+                        wire_id: 1,
+                        parent_id: None,
+                        callsite_id: 0,
+                        ts_us: 0,
+                        fields: Vec::new(),
+                    },
+                    TraceRecord::Event {
+                        span_id: Some(1),
+                        callsite_id: 1,
+                        ts_us: 1_000,
+                        message: Some(2),
+                        fields: vec![FieldEntry::new(
+                            3,
+                            FieldValue::Rect([20.0, 30.0, 200.0, 50.0]),
+                        )],
+                    },
+                    TraceRecord::SpanClose {
+                        wire_id: 1,
+                        duration_us: 4_200,
+                    },
+                ],
+            )
+            .with(|f| {
+                f.wireframe = Some(vec![WireframeNode::new(1, 4, [0.0, 0.0, 1280.0, 720.0])]);
+            }),
+        ],
+    );
 
     let bytes = capture.encode_bytes();
     let state = LiveConnectState::new();

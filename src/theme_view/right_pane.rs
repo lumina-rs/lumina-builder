@@ -1090,18 +1090,18 @@ impl ThemeViewState {
         let motion_presets = hstack([
             motion_preset(
                 "Crisp",
-                MotionProfile {
-                    spring_duration: Duration::from_millis(160),
-                    spring_bounce: 0.05,
-                },
+                MotionProfile::build(|m| {
+                    m.spring_duration = Duration::from_millis(160);
+                    m.spring_bounce = 0.05;
+                }),
             ),
             motion_preset("Balanced", MotionProfile::default()),
             motion_preset(
                 "Fluid",
-                MotionProfile {
-                    spring_duration: Duration::from_millis(360),
-                    spring_bounce: 0.25,
-                },
+                MotionProfile::build(|m| {
+                    m.spring_duration = Duration::from_millis(360);
+                    m.spring_bounce = 0.25;
+                }),
             ),
         ])
         .gap(Space::Sm)

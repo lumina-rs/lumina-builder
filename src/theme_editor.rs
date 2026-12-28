@@ -2449,19 +2449,19 @@ mod tests {
     fn sparse_document_roundtrips_through_toml_and_json() {
         let mut doc = ThemeDocument::from_builtin("obsidian");
         doc.name = "Midnight Amber".to_string();
-        doc.seed = Some(ThemeSeed {
-            polarity: ThemePolarity::Dark,
-            neutral_hue: 235.0,
-            neutral_chroma: 0.015,
-            surface_contrast: 1.15,
-            accent: Color::hex(0xF1CF88),
-            success: None,
-            warning: None,
-            error: None,
-            radius_scale: 1.25,
-            spacing_scale: 1.0,
-            type_scale_factor: 1.0,
-        });
+        doc.seed = Some(ThemeSeed::build(|s| {
+            s.polarity = ThemePolarity::Dark;
+            s.neutral_hue = 235.0;
+            s.neutral_chroma = 0.015;
+            s.surface_contrast = 1.15;
+            s.accent = Color::hex(0xF1CF88);
+            s.success = None;
+            s.warning = None;
+            s.error = None;
+            s.radius_scale = 1.25;
+            s.spacing_scale = 1.0;
+            s.type_scale_factor = 1.0;
+        }));
         doc.set_color_override(ThemeColorRole::Surface, Color::hex(0x212026));
         doc.set_nested_field("radii", "md", serde_json::json!(8.0));
 

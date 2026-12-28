@@ -170,16 +170,16 @@ pub(super) fn density_to_idx(d: Density) -> usize {
 
 pub(super) fn idx_to_density(idx: usize) -> Density {
     match idx {
-        0 => Density {
-            scale: 0.85,
-            min_target_size: 20.0,
-            text: TextDensity::Compact,
-        },
-        2 => Density {
-            scale: 1.15,
-            min_target_size: 28.0,
-            text: TextDensity::Comfortable,
-        },
+        0 => Density::build(|d| {
+            d.scale = 0.85;
+            d.min_target_size = 20.0;
+            d.text = TextDensity::Compact;
+        }),
+        2 => Density::build(|d| {
+            d.scale = 1.15;
+            d.min_target_size = 28.0;
+            d.text = TextDensity::Comfortable;
+        }),
         _ => Density::default(),
     }
 }

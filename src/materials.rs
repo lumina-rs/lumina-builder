@@ -1257,7 +1257,7 @@ fn emit_backdrop_block(bc: &BackdropConfig) -> String {
             _ => "VibrancyBlendMode::Auto",
         };
         assignments.push(format!(
-            "b.adaptive = Some(AdaptiveVibrancyConfig {{ sample_radius: {}, vibrancy_boost: {}, border_blend: {}, temporal_blend: {}, blend_mode: {mode} }});",
+            "b.adaptive = Some(AdaptiveVibrancyConfig::build(|a| {{ a.sample_radius = {}; a.vibrancy_boost = {}; a.border_blend = {}; a.temporal_blend = {}; a.blend_mode = {mode}; }}));",
             fmt_f32(adaptive.sample_radius),
             fmt_f32(adaptive.vibrancy_boost),
             fmt_f32(adaptive.border_blend),
@@ -1526,5 +1526,29 @@ mod tests {
                 cat
             );
         }
+    }
+
+    #[test]
+    fn emit_material_expr_uses_adaptive_vibrancy_builder() {
+        let mut cfg = MaterialPreset::GlassRegular.to_config(ColorScheme::Dark);
+        let mut bc = cfg.backdrop.unwrap_or_default();
+        bc.adaptive = Some(lumina::AdaptiveVibrancyConfig::build(|a| {
+            a.sample_radius = 2.0;
+            a.vibrancy_boost = 0.35;
+            a.border_blend = 0.25;
+            a.temporal_blend = 0.15;
+            a.blend_mode = VibrancyBlendMode::Overlay;
+        }));
+        cfg.backdrop = Some(bc);
+
+        let expr = emit_material_expr(&cfg);
+        assert!(
+            expr.contains("AdaptiveVibrancyConfig::build(|a| {"),
+            "expected AdaptiveVibrancyConfig::build in emitted material expr, got:\n{expr}"
+        );
+        assert!(
+            !expr.contains("AdaptiveVibrancyConfig {"),
+            "emitted material expr must not use non-exhaustive struct literal:\n{expr}"
+        );
     }
 }

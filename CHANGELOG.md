@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Linux `.rpm` packaging in Distribute (`ship`):** bumped `cargo-ship-cli` to `0.2.3` and added `.rpm` as a selectable Linux format pill alongside `.deb`, `AppImage`, and `pacman` in the Distribute workspace (pure-Rust packaging, no `rpmbuild` or icon required).
 
 ### Changed
-- **Exported Rust codegen uses `PreferenceOverrides::new().with_color_scheme(...)`:** updated single-mode app export (`src/export/codegen.rs`) to construct `lumina::PreferenceOverrides` via its `0.4.0` `#[non_exhaustive]` fluent builder instead of struct-update syntax.
+- **Exported Rust codegen uses `0.4.0` `#[non_exhaustive]` builders (`export`, `materials`):** updated single-mode app export (`src/export/codegen.rs`) to construct `lumina::PreferenceOverrides` via `PreferenceOverrides::new().with_color_scheme(...)` and updated backdrop material codegen (`src/materials.rs`) to emit `AdaptiveVibrancyConfig::build(|a| ...)` instead of struct literals.
+- **Adapted `lumina-builder` to Wave 3 `#[non_exhaustive]` SemVer boundaries (`theme`, `theme_view`, `theme_editor`, `tokens`, `live_connect`):** migrated `StudioTheme`, design tokens, `ThemeSeed`, `TraceScopeCallbacks`, and trace capture test fixtures to `::build(|...| ...)` / `.with(|...| ...)` / `::new(...)` constructors.
 
 ## [0.3.4] - 2026-12-27
 

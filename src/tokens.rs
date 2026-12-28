@@ -828,11 +828,15 @@ impl ResolvedTokens {
 
     /// Resolves a [`TextTier`] typography token.
     pub fn resolve_typography(&self, tier: TextTier) -> TextMetrics {
-        self.typography.get(&tier).copied().unwrap_or(TextMetrics {
-            size: 14.0,
-            weight: lumina::FontWeight::Normal,
-            line_height: 20.0,
-            letter_spacing: 0.0,
+        self.typography.get(&tier).copied().unwrap_or_else(|| {
+            lumina::TypeScale::default()
+                .resolve(lumina::TextTier::Body, &lumina::Density::default())
+                .with(|m| {
+                    m.size = 14.0;
+                    m.weight = lumina::FontWeight::Normal;
+                    m.line_height = 20.0;
+                    m.letter_spacing = 0.0;
+                })
         })
     }
 

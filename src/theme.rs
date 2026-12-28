@@ -979,239 +979,234 @@ impl StudioTheme {
         let shadow_sm = if no_shadows {
             ShadowPreset::NONE
         } else {
-            ShadowPreset {
-                softness: 6.0,
-                color: Color::linear(0.0, 0.0, 0.0, 0.08 * alpha_scale),
-                offset: [0.0, 2.0],
-            }
+            ShadowPreset::new(
+                6.0,
+                Color::linear(0.0, 0.0, 0.0, 0.08 * alpha_scale),
+                [0.0, 2.0],
+            )
         };
         let shadow_md = if no_shadows {
             ShadowPreset::NONE
         } else {
-            ShadowPreset {
-                softness: 8.0,
-                color: Color::linear(0.0, 0.0, 0.0, 0.10 * alpha_scale),
-                offset: [0.0, 2.0],
-            }
+            ShadowPreset::new(
+                8.0,
+                Color::linear(0.0, 0.0, 0.0, 0.10 * alpha_scale),
+                [0.0, 2.0],
+            )
         };
         let shadow_lg = if no_shadows {
             ShadowPreset::NONE
         } else {
-            ShadowPreset {
-                softness: 16.0,
-                color: Color::linear(0.0, 0.0, 0.0, 0.12 * alpha_scale),
-                offset: [0.0, 4.0],
-            }
+            ShadowPreset::new(
+                16.0,
+                Color::linear(0.0, 0.0, 0.0, 0.12 * alpha_scale),
+                [0.0, 4.0],
+            )
         };
         let shadow_xl = if no_shadows {
             ShadowPreset::NONE
         } else {
-            ShadowPreset {
-                softness: 24.0,
-                color: Color::linear(0.0, 0.0, 0.0, 0.18 * alpha_scale),
-                offset: [0.0, 6.0],
-            }
+            ShadowPreset::new(
+                24.0,
+                Color::linear(0.0, 0.0, 0.0, 0.18 * alpha_scale),
+                [0.0, 6.0],
+            )
         };
 
         Self {
             scheme,
             size,
 
-            colors: ThemeColors {
-                primary: accent,
-                secondary: pal!(TEXT_SECONDARY),
-                background: pal!(SURFACE_0),
-                surface: pal!(SURFACE_1),
-                surface_elevated: match scheme {
+            colors: ThemeColors::build(|c| {
+                c.primary = accent;
+                c.secondary = pal!(TEXT_SECONDARY);
+                c.background = pal!(SURFACE_0);
+                c.surface = pal!(SURFACE_1);
+                c.surface_elevated = match scheme {
                     Scheme::Light => light::CANVAS,
                     Scheme::Dark => dark::SURFACE_1,
                     Scheme::TrueBlack => trueblack::SURFACE_1,
                     Scheme::HighContrast => highcontrast::SURFACE_1,
-                },
-                text: pal!(TEXT_PRIMARY),
-                text_secondary: pal!(TEXT_SECONDARY),
-                text_tertiary: pal!(TEXT_TERTIARY),
-                disabled: pal!(DISABLED_BG),
-                error: pal!(DANGER),
-                success: pal!(SUCCESS),
-                warning: pal!(WARNING),
-                border: pal!(BORDER),
-                divider: pal!(BORDER),
-                focus_ring,
-                selection,
-                hover_overlay: pal!(HOVER_OVERLAY),
-                press_overlay: pal!(PRESS_OVERLAY),
-                row_stripe: pal!(SURFACE_2),
-            },
+                };
+                c.text = pal!(TEXT_PRIMARY);
+                c.text_secondary = pal!(TEXT_SECONDARY);
+                c.text_tertiary = pal!(TEXT_TERTIARY);
+                c.disabled = pal!(DISABLED_BG);
+                c.error = pal!(DANGER);
+                c.success = pal!(SUCCESS);
+                c.warning = pal!(WARNING);
+                c.border = pal!(BORDER);
+                c.divider = pal!(BORDER);
+                c.focus_ring = focus_ring;
+                c.selection = selection;
+                c.hover_overlay = pal!(HOVER_OVERLAY);
+                c.press_overlay = pal!(PRESS_OVERLAY);
+                c.row_stripe = pal!(SURFACE_2);
+            }),
 
             // Aligned with DESIGN_SYSTEM.md's 4px base grid (4 / 8 / 12 / 16 / 24 / 32)
             // so DisclosureGroup, field labels, and sibling rows have distinct visual rhythm.
-            spacing: SpacingScale {
-                xs: 4.0,
-                sm: 8.0,
-                md: 12.0,
-                lg: 16.0,
-                xl: 24.0,
-                xxl: 32.0,
-            },
+            spacing: SpacingScale::build(|s| {
+                s.xs = 4.0;
+                s.sm = 8.0;
+                s.md = 12.0;
+                s.lg = 16.0;
+                s.xl = 24.0;
+                s.xxl = 32.0;
+            }),
 
-            radii: RadiusScale {
-                none: 0.0,
-                sm: 4.0,
-                md: 6.0,
-                lg: 8.0,
-                xl: 12.0,
-                full: 9999.0,
-            },
+            radii: RadiusScale::build(|r| {
+                r.none = 0.0;
+                r.sm = 4.0;
+                r.md = 6.0;
+                r.lg = 8.0;
+                r.xl = 12.0;
+                r.full = 9999.0;
+            }),
 
-            timing: ThemeTiming {
-                fast: Duration::from_millis(80),
-                normal: Duration::from_millis(120),
-                slow: Duration::from_millis(180),
-                tooltip_delay: Duration::from_millis(500),
-            },
+            timing: ThemeTiming::build(|t| {
+                t.fast = Duration::from_millis(80);
+                t.normal = Duration::from_millis(120);
+                t.slow = Duration::from_millis(180);
+                t.tooltip_delay = Duration::from_millis(500);
+            }),
 
-            focus_ring: FocusRingTheme {
-                style: FocusIndicatorStyle::Ring,
-                width: m.focus_width,
-                offset: m.focus_offset,
-                color: focus_ring,
-                danger_color: pal!(DANGER).with_alpha(if scheme == Scheme::HighContrast {
+            focus_ring: FocusRingTheme::build(|f| {
+                f.style = FocusIndicatorStyle::Ring;
+                f.width = m.focus_width;
+                f.offset = m.focus_offset;
+                f.color = focus_ring;
+                f.danger_color = pal!(DANGER).with_alpha(if scheme == Scheme::HighContrast {
                     0.6
                 } else {
                     0.4
-                }),
-                keyboard_only: scheme != Scheme::HighContrast,
-            },
+                });
+                f.keyboard_only = scheme != Scheme::HighContrast;
+            }),
 
-            button: ButtonTheme {
-                height: m.control_height,
-                padding_horizontal: m.control_padding_h,
-                padding_vertical: m.control_padding_v,
-                corner_radius: 4.0,
-                border_width: 1.0,
-                primary_background: Some(accent),
-                primary_hover: Some(accent_hover),
-                primary_pressed: Some(accent_pressed),
-                primary_text: Some(accent_text),
-                secondary_background: Some(pal!(SURFACE_2)),
-                secondary_hover: Some(pal!(SURFACE_3)),
-                secondary_pressed: Some(pal!(SURFACE_1)),
-                secondary_text: Some(pal!(TEXT_PRIMARY)),
-                secondary_border: Some((1.0, pal!(BORDER))),
-                ghost_text_color: Some(pal!(TEXT_SECONDARY)),
-                ghost_hover_background: Some(pal!(SURFACE_3)),
-                ghost_border_color: None,
-                disabled_background: Some(pal!(DISABLED_BG)),
-                disabled_text: Some(pal!(DISABLED_TEXT)),
-                text: TextTier::Control,
-                gradient_strength: 0.0,
-                primary_surface: None,
-                secondary_surface: None,
-                danger_surface: None,
-                ..Default::default()
-            },
+            button: ButtonTheme::build(|b| {
+                b.height = m.control_height;
+                b.padding_horizontal = m.control_padding_h;
+                b.padding_vertical = m.control_padding_v;
+                b.corner_radius = 4.0;
+                b.border_width = 1.0;
+                b.primary_background = Some(accent);
+                b.primary_hover = Some(accent_hover);
+                b.primary_pressed = Some(accent_pressed);
+                b.primary_text = Some(accent_text);
+                b.secondary_background = Some(pal!(SURFACE_2));
+                b.secondary_hover = Some(pal!(SURFACE_3));
+                b.secondary_pressed = Some(pal!(SURFACE_1));
+                b.secondary_text = Some(pal!(TEXT_PRIMARY));
+                b.secondary_border = Some((1.0, pal!(BORDER)));
+                b.ghost_text_color = Some(pal!(TEXT_SECONDARY));
+                b.ghost_hover_background = Some(pal!(SURFACE_3));
+                b.ghost_border_color = None;
+                b.disabled_background = Some(pal!(DISABLED_BG));
+                b.disabled_text = Some(pal!(DISABLED_TEXT));
+                b.text = TextTier::Control;
+                b.gradient_strength = 0.0;
+                b.primary_surface = None;
+                b.secondary_surface = None;
+                b.danger_surface = None;
+            }),
 
-            text_input: TextInputTheme {
-                height: m.control_height,
-                padding_horizontal: m.input_padding_h,
-                padding_vertical: m.control_padding_v,
-                corner_radius: 4.0,
-                border_width: 1.0,
-                background: Some(pal!(SURFACE_2)),
-                border_color: Some(pal!(CONTROL_BORDER)),
-                focus_border_color: Some(accent_ui),
-                text_color: Some(pal!(TEXT_PRIMARY)),
-                placeholder_color: Some(pal!(TEXT_TERTIARY)),
-                selection_color: Some(selection),
-                cursor_color: Some(accent_ui),
-                cursor_width: 1.5,
-                cursor_blink_ms: 530,
-                text: TextTier::Control,
-                line_height_multiplier: None,
-                stepper_width: 32.0,
-                field_gloss: None,
-                ..Default::default()
-            },
+            text_input: TextInputTheme::build(|t| {
+                t.height = m.control_height;
+                t.padding_horizontal = m.input_padding_h;
+                t.padding_vertical = m.control_padding_v;
+                t.corner_radius = 4.0;
+                t.border_width = 1.0;
+                t.background = Some(pal!(SURFACE_2));
+                t.border_color = Some(pal!(CONTROL_BORDER));
+                t.focus_border_color = Some(accent_ui);
+                t.text_color = Some(pal!(TEXT_PRIMARY));
+                t.placeholder_color = Some(pal!(TEXT_TERTIARY));
+                t.selection_color = Some(selection);
+                t.cursor_color = Some(accent_ui);
+                t.cursor_width = 1.5;
+                t.cursor_blink_ms = 530;
+                t.text = TextTier::Control;
+                t.line_height_multiplier = None;
+                t.stepper_width = 32.0;
+                t.field_gloss = None;
+            }),
 
-            checkbox: CheckboxTheme {
-                size: m.checkbox_size,
-                corner_radius: m.checkbox_radius,
-                border_width: m.checkbox_border,
-                label_gap: m.checkbox_gap,
-                unchecked_background: Some(pal!(SURFACE_2)),
-                unchecked_border: Some(pal!(CONTROL_BORDER)),
-                checked_background: Some(accent),
-                check_color: Some(accent_text),
-                hover_background: Some(pal!(HOVER_OVERLAY)),
-                unchecked_gloss: None,
-                checked_gloss: None,
-                text: TextTier::Control,
-            },
+            checkbox: CheckboxTheme::build(|c| {
+                c.size = m.checkbox_size;
+                c.corner_radius = m.checkbox_radius;
+                c.border_width = m.checkbox_border;
+                c.label_gap = m.checkbox_gap;
+                c.unchecked_background = Some(pal!(SURFACE_2));
+                c.unchecked_border = Some(pal!(CONTROL_BORDER));
+                c.checked_background = Some(accent);
+                c.check_color = Some(accent_text);
+                c.hover_background = Some(pal!(HOVER_OVERLAY));
+                c.unchecked_gloss = None;
+                c.checked_gloss = None;
+                c.text = TextTier::Control;
+            }),
 
-            slider: SliderTheme {
-                track_height: m.track_height,
-                track_radius: m.track_height / 2.0,
-                track_background: Some(pal!(BORDER)),
-                track_fill: Some(accent_ui),
-                thumb: InteractionStates {
-                    idle: ThumbVisuals {
-                        size: m.thumb_size,
-                        color: match scheme {
-                            Scheme::Light => Color::WHITE,
-                            Scheme::Dark => dark::TEXT_PRIMARY,
-                            Scheme::TrueBlack => trueblack::TEXT_PRIMARY,
-                            Scheme::HighContrast => highcontrast::TEXT_PRIMARY,
-                        },
-                        border_width: if is_dark { 0.0 } else { 1.5 },
-                        border_color: if is_dark {
-                            Color::TRANSPARENT
-                        } else {
-                            light::CONTROL_BORDER
-                        },
-                        shadow_softness: if matches!(
-                            scheme,
-                            Scheme::TrueBlack | Scheme::HighContrast
-                        ) {
+            slider: SliderTheme::build(|s| {
+                s.track_height = m.track_height;
+                s.track_radius = m.track_height / 2.0;
+                s.track_background = Some(pal!(BORDER));
+                s.track_fill = Some(accent_ui);
+                s.thumb = InteractionStates::uniform(ThumbVisuals::build(|t| {
+                    t.size = m.thumb_size;
+                    t.color = match scheme {
+                        Scheme::Light => Color::WHITE,
+                        Scheme::Dark => dark::TEXT_PRIMARY,
+                        Scheme::TrueBlack => trueblack::TEXT_PRIMARY,
+                        Scheme::HighContrast => highcontrast::TEXT_PRIMARY,
+                    };
+                    t.border_width = if is_dark { 0.0 } else { 1.5 };
+                    t.border_color = if is_dark {
+                        Color::TRANSPARENT
+                    } else {
+                        light::CONTROL_BORDER
+                    };
+                    t.shadow_softness =
+                        if matches!(scheme, Scheme::TrueBlack | Scheme::HighContrast) {
                             0.0
                         } else {
                             3.0
+                        };
+                    t.shadow_color = Color::linear(
+                        0.0,
+                        0.0,
+                        0.0,
+                        match scheme {
+                            Scheme::Light => 0.12,
+                            Scheme::Dark => 0.3,
+                            Scheme::TrueBlack | Scheme::HighContrast => 0.0,
                         },
-                        shadow_color: Color::linear(
-                            0.0,
-                            0.0,
-                            0.0,
-                            match scheme {
-                                Scheme::Light => 0.12,
-                                Scheme::Dark => 0.3,
-                                Scheme::TrueBlack | Scheme::HighContrast => 0.0,
-                            },
-                        ),
-                        shadow_offset: [0.0, 1.0],
-                        material: ThumbMaterial::Solid,
-                    },
-                    hover: None,
-                    pressed: Some(ThumbVisuals {
-                        size: m.thumb_pressed,
-                        color: accent,
-                        border_width: 0.0,
-                        border_color: Color::TRANSPARENT,
-                        shadow_softness: if no_shadows { 0.0 } else { 4.0 },
-                        shadow_color: if no_shadows {
+                    );
+                    t.shadow_offset = [0.0, 1.0];
+                    t.material = ThumbMaterial::Solid;
+                }))
+                .with(|st| {
+                    st.pressed = Some(ThumbVisuals::build(|t| {
+                        t.size = m.thumb_pressed;
+                        t.color = accent;
+                        t.border_width = 0.0;
+                        t.border_color = Color::TRANSPARENT;
+                        t.shadow_softness = if no_shadows { 0.0 } else { 4.0 };
+                        t.shadow_color = if no_shadows {
                             Color::TRANSPARENT
                         } else {
                             accent.with_alpha(0.3)
-                        },
-                        shadow_offset: [0.0, 1.0],
-                        material: ThumbMaterial::Solid,
-                    }),
-                    disabled: Some(ThumbVisuals {
-                        size: m.thumb_size,
-                        color: pal!(DISABLED_BG),
-                        border_width: 0.5,
-                        border_color: pal!(BORDER),
-                        shadow_softness: 1.0,
-                        shadow_color: Color::linear(
+                        };
+                        t.shadow_offset = [0.0, 1.0];
+                        t.material = ThumbMaterial::Solid;
+                    }));
+                    st.disabled = Some(ThumbVisuals::build(|t| {
+                        t.size = m.thumb_size;
+                        t.color = pal!(DISABLED_BG);
+                        t.border_width = 0.5;
+                        t.border_color = pal!(BORDER);
+                        t.shadow_softness = 1.0;
+                        t.shadow_color = Color::linear(
                             0.0,
                             0.0,
                             0.0,
@@ -1220,371 +1215,362 @@ impl StudioTheme {
                                 Scheme::Dark => 0.15,
                                 Scheme::TrueBlack | Scheme::HighContrast => 0.0,
                             },
-                        ),
-                        shadow_offset: [0.0, 0.5],
-                        material: ThumbMaterial::Solid,
-                    }),
-                    focused: None,
-                },
-                ..Default::default()
-            },
+                        );
+                        t.shadow_offset = [0.0, 0.5];
+                        t.material = ThumbMaterial::Solid;
+                    }));
+                });
+            }),
 
-            label: LabelTheme {
-                color: Some(pal!(TEXT_PRIMARY)),
-                secondary_color: Some(pal!(TEXT_SECONDARY)),
-            },
+            label: LabelTheme::build(|l| {
+                l.color = Some(pal!(TEXT_PRIMARY));
+                l.secondary_color = Some(pal!(TEXT_SECONDARY));
+            }),
 
-            panel: PanelTheme {
-                padding: m.panel_padding,
-                gap: m.panel_gap,
-                corner_radius: 6.0,
-                border_width: 1.0,
-                background: Some(pal!(SURFACE_1)),
-                border_color: Some(pal!(BORDER)),
-                shadow: shadow_sm.softness,
-                shadow_color: Some(shadow_sm.color),
-                glass_blur: 0.0,
-                material: None,
-                clear_material: None,
-                elevated_material: None,
-                content_background: None,
-                content_border_width: None,
-            },
+            panel: PanelTheme::build(|p| {
+                p.padding = m.panel_padding;
+                p.gap = m.panel_gap;
+                p.corner_radius = 6.0;
+                p.border_width = 1.0;
+                p.background = Some(pal!(SURFACE_1));
+                p.border_color = Some(pal!(BORDER));
+                p.shadow = shadow_sm.softness;
+                p.shadow_color = Some(shadow_sm.color);
+                p.glass_blur = 0.0;
+                p.material = None;
+                p.clear_material = None;
+                p.elevated_material = None;
+                p.content_background = None;
+                p.content_border_width = None;
+            }),
 
-            list: ListTheme {
-                item_height: m.item_height,
-                item_padding: m.item_padding,
-                gap: 0.0,
-                item_radius: 4.0,
-                highlight_inset: 4.0,
-                hover_background: Some(pal!(SURFACE_3)),
-                selected_background: Some(accent_subtle),
-                selected_text: Some(pal!(TEXT_PRIMARY)),
-                selected_gloss: None,
-                striped: false,
-                stripe_color: None,
-            },
+            list: ListTheme::build(|l| {
+                l.item_height = m.item_height;
+                l.item_padding = m.item_padding;
+                l.gap = 0.0;
+                l.item_radius = 4.0;
+                l.highlight_inset = 4.0;
+                l.hover_background = Some(pal!(SURFACE_3));
+                l.selected_background = Some(accent_subtle);
+                l.selected_text = Some(pal!(TEXT_PRIMARY));
+                l.selected_gloss = None;
+                l.striped = false;
+                l.stripe_color = None;
+            }),
 
             // The builder's metrics model has one dropdown width; it sizes
             // the menu (above) and the field trigger.
-            select: SelectTheme {
-                trigger_min_width: m.menu_min_width,
-                ..Default::default()
-            },
+            select: SelectTheme::build(|s| {
+                s.trigger_min_width = m.menu_min_width;
+            }),
 
-            scroll_view: ScrollViewTheme {
-                scrollbar_width: m.scrollbar_width,
-                min_thumb_height: m.scroll_min_thumb,
-                scrollbar_radius: m.scrollbar_width / 2.0,
-                track_color: Some(Color::TRANSPARENT),
-                thumb_color: Some(match scheme {
+            scroll_view: ScrollViewTheme::build(|s| {
+                s.scrollbar_width = m.scrollbar_width;
+                s.min_thumb_height = m.scroll_min_thumb;
+                s.scrollbar_radius = m.scrollbar_width / 2.0;
+                s.track_color = Some(Color::TRANSPARENT);
+                s.thumb_color = Some(match scheme {
                     Scheme::Light => Color::hex(0x000000).with_alpha(0.72),
                     Scheme::Dark | Scheme::TrueBlack => Color::hex(0xFFFFFF).with_alpha(0.20),
                     Scheme::HighContrast => Color::hex(0xFFFFFF).with_alpha(0.35),
-                }),
-                thumb_hover_color: Some(match scheme {
+                });
+                s.thumb_hover_color = Some(match scheme {
                     Scheme::Light => Color::hex(0x000000).with_alpha(0.84),
                     Scheme::Dark | Scheme::TrueBlack => Color::hex(0xFFFFFF).with_alpha(0.35),
                     Scheme::HighContrast => Color::hex(0xFFFFFF).with_alpha(0.55),
-                }),
-                track_gloss: None,
-                thumb_gloss: None,
-                thumb_hover_gloss: None,
-                auto_hide: true,
-                fade_duration: 0.12,
-            },
+                });
+                s.track_gloss = None;
+                s.thumb_gloss = None;
+                s.thumb_hover_gloss = None;
+                s.auto_hide = true;
+                s.fade_duration = 0.12;
+            }),
 
-            tabs: TabsTheme {
-                height: m.tab_height,
-                padding_horizontal: m.tab_padding_h,
-                gap: 0.0,
-                indicator_height: m.tab_indicator,
-                indicator_color: Some(accent_ui),
-                active_text: Some(pal!(TEXT_PRIMARY)),
-                inactive_text: Some(pal!(TEXT_SECONDARY)),
-                hover_background: Some(pal!(SURFACE_3)),
+            tabs: TabsTheme::build(|t| {
+                t.height = m.tab_height;
+                t.padding_horizontal = m.tab_padding_h;
+                t.gap = 0.0;
+                t.indicator_height = m.tab_indicator;
+                t.indicator_color = Some(accent_ui);
+                t.active_text = Some(pal!(TEXT_PRIMARY));
+                t.inactive_text = Some(pal!(TEXT_SECONDARY));
+                t.hover_background = Some(pal!(SURFACE_3));
                 // Single rule beneath the tab bar — matches the upstream
                 // migration to per-edge borders (lumina-ui 05cf805).
-                border_top: None,
-                border_right: None,
-                border_bottom: Some((1.0, pal!(BORDER))),
-                border_left: None,
-                indicator_radius: 1.0,
-                active_gloss: None,
-                active_border: None,
-                tab_corner_radii: [0.0; 4],
-                text: TextTier::Control,
-                ..Default::default()
-            },
+                t.border_top = None;
+                t.border_right = None;
+                t.border_bottom = Some((1.0, pal!(BORDER)));
+                t.border_left = None;
+                t.indicator_radius = 1.0;
+                t.active_gloss = None;
+                t.active_border = None;
+                t.tab_corner_radii = [0.0; 4];
+                t.text = TextTier::Control;
+            }),
 
-            toast: ToastTheme {
-                min_height: m.toast_height,
-                padding_horizontal: m.toast_padding_h,
-                padding_vertical: m.toast_padding_v,
-                corner_radius: 6.0,
-                background: Some(pal!(SURFACE_1)),
-                text_color: Some(pal!(TEXT_PRIMARY)),
-                shadow: shadow_md.softness,
-                shadow_color: Some(shadow_md.color),
-                text: TextTier::Body,
-                max_width: m.toast_max_width,
-                dismiss_placement: ControlPlacement::Inline,
-                dismiss_inset: 6.0,
-                info_background: Some(accent_subtle),
-                success_background: Some(match scheme {
+            toast: ToastTheme::build(|t| {
+                t.min_height = m.toast_height;
+                t.padding_horizontal = m.toast_padding_h;
+                t.padding_vertical = m.toast_padding_v;
+                t.corner_radius = 6.0;
+                t.background = Some(pal!(SURFACE_1));
+                t.text_color = Some(pal!(TEXT_PRIMARY));
+                t.shadow = shadow_md.softness;
+                t.shadow_color = Some(shadow_md.color);
+                t.text = TextTier::Body;
+                t.max_width = m.toast_max_width;
+                t.dismiss_placement = ControlPlacement::Inline;
+                t.dismiss_inset = 6.0;
+                t.info_background = Some(accent_subtle);
+                t.success_background = Some(match scheme {
                     Scheme::Light => Color::hex(0xE0F2E0),        // #E0F2E0
                     Scheme::Dark => Color::hex(0x223522),         // #223522
                     Scheme::TrueBlack => Color::hex(0x0F1C0F),    // #0F1C0F
                     Scheme::HighContrast => Color::hex(0x112244), // #112244 (blue tint)
-                }),
-                warning_background: Some(match scheme {
+                });
+                t.warning_background = Some(match scheme {
                     Scheme::Light => Color::hex(0xFEEED1),        // #FEED1
                     Scheme::Dark => Color::hex(0x352E1A),         // #352E1A
                     Scheme::TrueBlack => Color::hex(0x1C180A),    // #1C180A
                     Scheme::HighContrast => Color::hex(0x443B11), // #443B11
-                }),
-                error_background: Some(match scheme {
+                });
+                t.error_background = Some(match scheme {
                     Scheme::Light => Color::hex(0xF9D6CE),        // #F9D6CE
                     Scheme::Dark => Color::hex(0x3B221D),         // #3B221D
                     Scheme::TrueBlack => Color::hex(0x22100C),    // #22100C
                     Scheme::HighContrast => Color::hex(0x441A1A), // #441A1A
-                }),
-                border_width: 1.0,
-                material: None,
-            },
+                });
+                t.border_width = 1.0;
+                t.material = None;
+            }),
 
-            menu: MenuTheme {
-                corner_radius: 6.0,
-                border_width: 1.0,
-                padding: m.menu_padding,
-                min_width: m.menu_min_width,
-                shadow: shadow_lg.softness,
-                shadow_color: shadow_lg.color,
-                background: Some(match scheme {
+            menu: MenuTheme::build(|mt| {
+                mt.corner_radius = 6.0;
+                mt.border_width = 1.0;
+                mt.padding = m.menu_padding;
+                mt.min_width = m.menu_min_width;
+                mt.shadow = shadow_lg.softness;
+                mt.shadow_color = shadow_lg.color;
+                mt.background = Some(match scheme {
                     Scheme::Light => light::CANVAS,
                     Scheme::Dark => dark::SURFACE_1,
                     Scheme::TrueBlack => trueblack::SURFACE_1,
                     Scheme::HighContrast => highcontrast::SURFACE_1,
-                }),
-                background_gradient: None,
-                border_color: Some(pal!(BORDER)),
-                glass_blur: 0.0,
-                material: None,
+                });
+                mt.background_gradient = None;
+                mt.border_color = Some(pal!(BORDER));
+                mt.glass_blur = 0.0;
+                mt.material = None;
 
-                item_height: m.item_height,
-                item_padding: m.item_padding,
-                item_radius: 4.0,
-                highlight_inset: 4.0,
-                hover_background: Some(pal!(SURFACE_3)),
-                hover_text: Some(pal!(TEXT_PRIMARY)),
-                selected_background: Some(accent),
-                selected_text: Some(accent_text),
+                mt.item_height = m.item_height;
+                mt.item_padding = m.item_padding;
+                mt.item_radius = 4.0;
+                mt.highlight_inset = 4.0;
+                mt.hover_background = Some(pal!(SURFACE_3));
+                mt.hover_text = Some(pal!(TEXT_PRIMARY));
+                mt.selected_background = Some(accent);
+                mt.selected_text = Some(accent_text);
 
-                shortcut_color: Some(pal!(TEXT_TERTIARY)),
-                hover_shortcut_color: Some(pal!(TEXT_SECONDARY)),
-                selected_shortcut_color: Some(accent_shortcut),
+                mt.shortcut_color = Some(pal!(TEXT_TERTIARY));
+                mt.hover_shortcut_color = Some(pal!(TEXT_SECONDARY));
+                mt.selected_shortcut_color = Some(accent_shortcut);
 
-                chevron_color: Some(pal!(TEXT_TERTIARY)),
-                hover_chevron_color: Some(pal!(TEXT_SECONDARY)),
-                selected_chevron_color: Some(accent_text),
+                mt.chevron_color = Some(pal!(TEXT_TERTIARY));
+                mt.hover_chevron_color = Some(pal!(TEXT_SECONDARY));
+                mt.selected_chevron_color = Some(accent_text);
 
-                separator_height: 1.0,
-                separator_color: Some(pal!(BORDER)),
-                separator_inset: 12.0,
-                separator_padding: 4.0,
+                mt.separator_height = 1.0;
+                mt.separator_color = Some(pal!(BORDER));
+                mt.separator_inset = 12.0;
+                mt.separator_padding = 4.0;
 
-                item_text: TextTier::Control,
-                section_text: TextTier::Footnote,
-                section_color: Some(pal!(TEXT_SECONDARY)),
-                section_padding_top: 8.0,
+                mt.item_text = TextTier::Control;
+                mt.section_text = TextTier::Footnote;
+                mt.section_color = Some(pal!(TEXT_SECONDARY));
+                mt.section_padding_top = 8.0;
 
-                checkmark_glyph: '\u{2713}',
-            },
+                mt.checkmark_glyph = '\u{2713}';
+            }),
 
-            menu_bar: MenuBarTheme {
-                height: m.body + 16.0, // compact menu bar, not tab-sized
-                background: Some(pal!(SURFACE_1)),
-                border_width: 1.0,
-                border_color: Some(pal!(BORDER)),
-                title_padding_horizontal: m.tab_padding_h,
-                title_text: TextTier::Callout,
-                title_color: Some(pal!(TEXT_PRIMARY)),
-                active_background: Some(pal!(SURFACE_3)),
-                active_text: Some(pal!(TEXT_PRIMARY)),
-                hover_background: Some(pal!(HOVER_OVERLAY)),
-                gap: 0.0,
-                ..Default::default()
-            },
+            menu_bar: MenuBarTheme::build(|mb| {
+                mb.height = m.body + 16.0; // compact menu bar, not tab-sized
+                mb.background = Some(pal!(SURFACE_1));
+                mb.border_width = 1.0;
+                mb.border_color = Some(pal!(BORDER));
+                mb.title_padding_horizontal = m.tab_padding_h;
+                mb.title_text = TextTier::Callout;
+                mb.title_color = Some(pal!(TEXT_PRIMARY));
+                mb.active_background = Some(pal!(SURFACE_3));
+                mb.active_text = Some(pal!(TEXT_PRIMARY));
+                mb.hover_background = Some(pal!(HOVER_OVERLAY));
+                mb.gap = 0.0;
+            }),
 
-            toggle: ToggleTheme {
-                on_color: Some(accent),
-                on_hover_color: Some(accent_hover),
-                off_color: Some(pal!(TOGGLE_OFF)),
-                knob_color: Some(Color::WHITE),
-                on_knob_color: Some(accent_text),
-                ..ToggleTheme::default()
-            },
+            toggle: ToggleTheme::build(|t| {
+                t.on_color = Some(accent);
+                t.on_hover_color = Some(accent_hover);
+                t.off_color = Some(pal!(TOGGLE_OFF));
+                t.knob_color = Some(Color::WHITE);
+                t.on_knob_color = Some(accent_text);
+            }),
 
-            radio: RadioTheme {
-                unchecked_border: Some(pal!(CONTROL_BORDER)),
-                checked_border: Some(accent_ui),
-                dot_color: Some(accent_ui),
-                hover_color: Some(pal!(HOVER_OVERLAY)),
-                text: TextTier::Control,
-                ..RadioTheme::default()
-            },
+            radio: RadioTheme::build(|r| {
+                r.unchecked_border = Some(pal!(CONTROL_BORDER));
+                r.checked_border = Some(accent_ui);
+                r.dot_color = Some(accent_ui);
+                r.hover_color = Some(pal!(HOVER_OVERLAY));
+                r.text = TextTier::Control;
+            }),
 
-            progress: ProgressTheme {
-                track_color: Some(pal!(SURFACE_3)),
-                fill_color: Some(accent_ui),
-                spinner_color: Some(accent_ui),
-                ..ProgressTheme::default()
-            },
+            progress: ProgressTheme::build(|p| {
+                p.track_color = Some(pal!(SURFACE_3));
+                p.fill_color = Some(accent_ui);
+                p.spinner_color = Some(accent_ui);
+            }),
 
-            split_view: SplitViewTheme {
-                divider_width: 1.0,
-                divider_color: Some(pal!(BORDER)),
-                divider_hover_color: Some(accent_ui.with_alpha(0.55)),
-                divider_drag_color: Some(accent_ui),
-                show_handle: false,
-                handle_color: Some(pal!(TEXT_TERTIARY)),
-                ..SplitViewTheme::default()
-            },
+            split_view: SplitViewTheme::build(|s| {
+                s.divider_width = 1.0;
+                s.divider_color = Some(pal!(BORDER));
+                s.divider_hover_color = Some(accent_ui.with_alpha(0.55));
+                s.divider_drag_color = Some(accent_ui);
+                s.show_handle = false;
+                s.handle_color = Some(pal!(TEXT_TERTIARY));
+            }),
 
-            table: TableTheme {
-                header_background: Some(pal!(SURFACE_1)),
-                header_text_color: Some(pal!(TEXT_SECONDARY)),
-                border_color: Some(pal!(BORDER)),
-                resize_handle_color: Some(pal!(BORDER)),
-                sort_indicator_color: Some(pal!(TEXT_TERTIARY)),
-                ..TableTheme::default()
-            },
+            table: TableTheme::build(|t| {
+                t.header_background = Some(pal!(SURFACE_1));
+                t.header_text_color = Some(pal!(TEXT_SECONDARY));
+                t.border_color = Some(pal!(BORDER));
+                t.resize_handle_color = Some(pal!(BORDER));
+                t.sort_indicator_color = Some(pal!(TEXT_TERTIARY));
+            }),
 
-            icon_button: IconButtonMetrics {
-                visual_size: m.icon_visual,
-                corner_radius: 4.0,
-                hover_opacity: if is_dark { 0.08 } else { 0.06 },
-            },
+            icon_button: IconButtonMetrics::build(|ib| {
+                ib.visual_size = m.icon_visual;
+                ib.corner_radius = 4.0;
+                ib.hover_opacity = if is_dark { 0.08 } else { 0.06 };
+            }),
 
-            badge: BadgeTheme {
-                height: m.control_height * 0.55,
-                padding_horizontal: m.control_padding_h * 0.5,
-                corner_radius: None, // pill
-                text: TextTier::Footnote,
-                border_width: 1.0,
-                chip_height: m.control_height * 0.7,
-                chip_padding_horizontal: m.control_padding_h * 0.6,
-                chip_corner_radius: None, // pill
-                chip_text: TextTier::Callout,
-                chip_border_width: 1.0,
-            },
+            badge: BadgeTheme::build(|b| {
+                b.height = m.control_height * 0.55;
+                b.padding_horizontal = m.control_padding_h * 0.5;
+                b.corner_radius = None; // pill
+                b.text = TextTier::Footnote;
+                b.border_width = 1.0;
+                b.chip_height = m.control_height * 0.7;
+                b.chip_padding_horizontal = m.control_padding_h * 0.6;
+                b.chip_corner_radius = None; // pill
+                b.chip_text = TextTier::Callout;
+                b.chip_border_width = 1.0;
+            }),
 
-            toolbar: ToolbarTheme {
-                height: m.tab_height,
-                background: Some(pal!(SURFACE_1)),
-                border_width: 1.0,
-                border_color: Some(pal!(BORDER)),
-                item_gap: 2.0,
-                padding_horizontal: m.control_padding_h * 0.5,
-                separator_color: Some(pal!(BORDER_SUBTLE)),
-                separator_width: 1.0,
-                separator_margin: 6.0,
-                icon_size: m.icon_glyph,
-                text: TextTier::Callout,
-                item_padding: m.control_padding_h * 0.5,
-                item_radius: 4.0,
-                active_background: None,
-                active_text: None,
-                material: None,
-            },
+            toolbar: ToolbarTheme::build(|t| {
+                t.height = m.tab_height;
+                t.background = Some(pal!(SURFACE_1));
+                t.border_width = 1.0;
+                t.border_color = Some(pal!(BORDER));
+                t.item_gap = 2.0;
+                t.padding_horizontal = m.control_padding_h * 0.5;
+                t.separator_color = Some(pal!(BORDER_SUBTLE));
+                t.separator_width = 1.0;
+                t.separator_margin = 6.0;
+                t.icon_size = m.icon_glyph;
+                t.text = TextTier::Callout;
+                t.item_padding = m.control_padding_h * 0.5;
+                t.item_radius = 4.0;
+                t.active_background = None;
+                t.active_text = None;
+                t.material = None;
+            }),
 
-            breadcrumb: BreadcrumbTheme {
-                text: TextTier::Callout,
-                separator: "\u{203A}".to_string(), // ›
-                gap: 4.0,
-            },
+            breadcrumb: BreadcrumbTheme::build(|b| {
+                b.text = TextTier::Callout;
+                b.separator = "\u{203A}".to_string(); // ›
+                b.gap = 4.0;
+            }),
 
-            status_bar: StatusBarTheme {
-                height: m.item_height,
-                background: Some(pal!(SURFACE_1)),
-                border_width: 1.0,
-                border_color: Some(pal!(BORDER)),
-                text_color: Some(pal!(TEXT_SECONDARY)),
-                padding_horizontal: m.item_padding,
-                text: TextTier::Caption,
-                item_gap: m.item_padding,
-                material: None,
-            },
+            status_bar: StatusBarTheme::build(|s| {
+                s.height = m.item_height;
+                s.background = Some(pal!(SURFACE_1));
+                s.border_width = 1.0;
+                s.border_color = Some(pal!(BORDER));
+                s.text_color = Some(pal!(TEXT_SECONDARY));
+                s.padding_horizontal = m.item_padding;
+                s.text = TextTier::Caption;
+                s.item_gap = m.item_padding;
+                s.material = None;
+            }),
 
-            tooltip: TooltipTheme {
-                background: Some(match scheme {
+            tooltip: TooltipTheme::build(|t| {
+                t.background = Some(match scheme {
                     Scheme::Light => light::SURFACE_0,
                     Scheme::Dark => dark::SURFACE_0,
                     Scheme::TrueBlack => trueblack::SURFACE_0,
                     Scheme::HighContrast => highcontrast::SURFACE_0,
-                }),
-                text_color: Some(pal!(TEXT_PRIMARY)),
-                text: TextTier::Caption,
-                padding_horizontal: 8.0,
-                padding_vertical: 4.0,
-                corner_radius: 4.0,
-                shadow_level: match scheme {
+                });
+                t.text_color = Some(pal!(TEXT_PRIMARY));
+                t.text = TextTier::Caption;
+                t.padding_horizontal = 8.0;
+                t.padding_vertical = 4.0;
+                t.corner_radius = 4.0;
+                t.shadow_level = match scheme {
                     Scheme::TrueBlack | Scheme::HighContrast => ShadowLevel::None,
                     _ => ShadowLevel::Md,
-                },
-                arrow_size: 6.0,
-                border_width: 1.0,
-                border_color: Some(pal!(BORDER)),
-                arrow_width: None,
-                material: None,
-            },
+                };
+                t.arrow_size = 6.0;
+                t.border_width = 1.0;
+                t.border_color = Some(pal!(BORDER));
+                t.arrow_width = None;
+                t.material = None;
+            }),
 
-            shortcut: ShortcutTheme {
-                text: TextTier::Caption,
-                overlay_title: TextTier::Subtitle,
-                text_color: Some(pal!(TEXT_TERTIARY)),
-                overlay_width: 360.0,
-                overlay_padding: 24.0,
-                overlay_row_height: m.item_height,
-                overlay_row_gap: 2.0,
-            },
+            shortcut: ShortcutTheme::build(|s| {
+                s.text = TextTier::Caption;
+                s.overlay_title = TextTier::Subtitle;
+                s.text_color = Some(pal!(TEXT_TERTIARY));
+                s.overlay_width = 360.0;
+                s.overlay_padding = 24.0;
+                s.overlay_row_height = m.item_height;
+                s.overlay_row_gap = 2.0;
+            }),
 
-            drag: DragTheme {
-                preview_opacity: 0.75,
-                drop_highlight_color: Some(accent),
-                drop_highlight_border_width: 2.0,
-                drop_highlight_background_alpha: 0.12,
-                drop_highlight_glow: if matches!(scheme, Scheme::TrueBlack | Scheme::HighContrast) {
-                    0.0
-                } else {
-                    8.0
-                },
-                invalid_indicator_color: Some(pal!(DANGER)),
-                source_drag_scale: 0.97,
-                source_drag_opacity: 0.6,
-            },
+            drag: DragTheme::build(|d| {
+                d.preview_opacity = 0.75;
+                d.drop_highlight_color = Some(accent);
+                d.drop_highlight_border_width = 2.0;
+                d.drop_highlight_background_alpha = 0.12;
+                d.drop_highlight_glow =
+                    if matches!(scheme, Scheme::TrueBlack | Scheme::HighContrast) {
+                        0.0
+                    } else {
+                        8.0
+                    };
+                d.invalid_indicator_color = Some(pal!(DANGER));
+                d.source_drag_scale = 0.97;
+                d.source_drag_opacity = 0.6;
+            }),
 
-            dialog: DialogTheme {
-                width: 400.0,
-                padding: m.panel_padding + 4.0,
-                title_text: TextTier::Subtitle,
-                body_text: TextTier::Body,
-                corner_radius: 8.0,
-                button_gap: 8.0,
-                section_gap: 16.0,
-                shadow: shadow_xl.softness,
-                background: Some(match scheme {
+            dialog: DialogTheme::build(|d| {
+                d.width = 400.0;
+                d.padding = m.panel_padding + 4.0;
+                d.title_text = TextTier::Subtitle;
+                d.body_text = TextTier::Body;
+                d.corner_radius = 8.0;
+                d.button_gap = 8.0;
+                d.section_gap = 16.0;
+                d.shadow = shadow_xl.softness;
+                d.background = Some(match scheme {
                     Scheme::Light => light::CANVAS,
                     Scheme::Dark => dark::SURFACE_1,
                     Scheme::TrueBlack => trueblack::SURFACE_1,
                     Scheme::HighContrast => highcontrast::SURFACE_1,
-                }),
-                title_color: Some(pal!(TEXT_PRIMARY)),
-                body_color: Some(pal!(TEXT_SECONDARY)),
-                border_color: Some(pal!(BORDER)),
-                border_width: 1.0,
-                material: None,
-            },
+                });
+                d.title_color = Some(pal!(TEXT_PRIMARY));
+                d.body_color = Some(pal!(TEXT_SECONDARY));
+                d.border_color = Some(pal!(BORDER));
+                d.border_width = 1.0;
+                d.material = None;
+            }),
             widget_icons: None,
         }
     }
@@ -1731,31 +1717,31 @@ impl Theme for StudioTheme {
         //   Xl  = modals (dialogs)           — 24px blur, 6px y-offset
         match level {
             ShadowLevel::None => ShadowPreset::NONE,
-            ShadowLevel::Xs => ShadowPreset {
-                softness: 2.0,
-                color: Color::linear(0.0, 0.0, 0.0, 0.06 * alpha_scale),
-                offset: [0.0, 0.5],
-            },
-            ShadowLevel::Sm => ShadowPreset {
-                softness: 6.0,
-                color: Color::linear(0.0, 0.0, 0.0, 0.08 * alpha_scale),
-                offset: [0.0, 2.0],
-            },
-            ShadowLevel::Md => ShadowPreset {
-                softness: 8.0,
-                color: Color::linear(0.0, 0.0, 0.0, 0.10 * alpha_scale),
-                offset: [0.0, 2.0],
-            },
-            ShadowLevel::Lg => ShadowPreset {
-                softness: 16.0,
-                color: Color::linear(0.0, 0.0, 0.0, 0.12 * alpha_scale),
-                offset: [0.0, 4.0],
-            },
-            ShadowLevel::Xl => ShadowPreset {
-                softness: 24.0,
-                color: Color::linear(0.0, 0.0, 0.0, 0.18 * alpha_scale),
-                offset: [0.0, 6.0],
-            },
+            ShadowLevel::Xs => ShadowPreset::new(
+                2.0,
+                Color::linear(0.0, 0.0, 0.0, 0.06 * alpha_scale),
+                [0.0, 0.5],
+            ),
+            ShadowLevel::Sm => ShadowPreset::new(
+                6.0,
+                Color::linear(0.0, 0.0, 0.0, 0.08 * alpha_scale),
+                [0.0, 2.0],
+            ),
+            ShadowLevel::Md => ShadowPreset::new(
+                8.0,
+                Color::linear(0.0, 0.0, 0.0, 0.10 * alpha_scale),
+                [0.0, 2.0],
+            ),
+            ShadowLevel::Lg => ShadowPreset::new(
+                16.0,
+                Color::linear(0.0, 0.0, 0.0, 0.12 * alpha_scale),
+                [0.0, 4.0],
+            ),
+            ShadowLevel::Xl => ShadowPreset::new(
+                24.0,
+                Color::linear(0.0, 0.0, 0.0, 0.18 * alpha_scale),
+                [0.0, 6.0],
+            ),
             _ => ShadowPreset::NONE,
         }
     }
@@ -1767,12 +1753,12 @@ impl Theme for StudioTheme {
     }
 
     fn type_scale(&self) -> TypeScale {
-        TypeScale {
-            body_weight: 400,
-            heading_weight: 600,
-            label_weight: 500,
-            ramp: SizeMetrics::from_preset(self.size).ramp(),
-        }
+        TypeScale::build(|t| {
+            t.body_weight = 400;
+            t.heading_weight = 600;
+            t.label_weight = 500;
+            t.ramp = SizeMetrics::from_preset(self.size).ramp();
+        })
     }
 }
 

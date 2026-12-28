@@ -911,8 +911,8 @@ impl LiveConnectState {
         let state = self.clone();
         self.trace_panel
             .borrow()
-            .set_callbacks(TraceScopeCallbacks {
-                on_save_trace: Some(Rc::new(|bytes| {
+            .set_callbacks(TraceScopeCallbacks::build(|cb| {
+                cb.on_save_trace = Some(Rc::new(|bytes| {
                     let cfg = FileDialogConfig::new()
                         .title("Save Lumina Trace Capture")
                         .default_name("capture.lumina-trace")
@@ -924,8 +924,8 @@ impl LiveConnectState {
                         }
                         None => Ok(String::from("Save cancelled")),
                     }
-                })),
-                on_export_json: Some(Rc::new(|json| {
+                }));
+                cb.on_export_json = Some(Rc::new(|json| {
                     let cfg = FileDialogConfig::new()
                         .title("Export Perfetto / Chrome Trace JSON")
                         .default_name("lumina-trace.json")
@@ -937,14 +937,14 @@ impl LiveConnectState {
                         }
                         None => Ok(String::from("Export cancelled")),
                     }
-                })),
-                on_select_view: Some(Rc::new(move |view_id| {
+                }));
+                cb.on_select_view = Some(Rc::new(move |view_id| {
                     if state.is_connected() {
                         state.select_node(Some(view_id));
                         state.active_tab.set(LiveConnectTab::Inspect);
                     }
-                })),
-            });
+                }));
+            }));
     }
 
     /// Drains queued events and the latest coalesced snapshot from the worker
