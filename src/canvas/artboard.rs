@@ -170,6 +170,17 @@ impl CanvasState {
         #[cfg(not(target_arch = "wasm32"))]
         let proj_dir = self.project_dir();
 
+        let active_chrome = if let Some(win_chrome) = screen.presentation.window_chrome() {
+            *win_chrome
+        } else {
+            proj.window_chrome
+        };
+        let traffic_light_inset = active_chrome
+            .unified_titlebar
+            .then(|| active_chrome.effective_traffic_light_inset());
+        let is_transparent =
+            proj.is_primary_window_transparent() || screen.presentation.is_transparent_window();
+
         let mut units = Vec::with_capacity(artboards.len());
         for (i, ab) in artboards.iter().enumerate() {
             let size_class = proj.breakpoints.classify(ab.width);
@@ -220,12 +231,13 @@ impl CanvasState {
                 py,
                 content,
                 artboard_bg,
-                proj.transparent_window || screen.presentation.is_transparent_window(),
+                is_transparent,
                 scheme == lumina::ColorScheme::Dark,
                 pasteboard,
                 theme_transition,
                 wrap_shell.map(|(si, s)| (si, s.name.as_str())),
                 screen.is_window(),
+                traffic_light_inset,
             ));
         }
 
@@ -258,6 +270,7 @@ impl CanvasState {
         theme_transition: lumina::Transition,
         shell_target: Option<(usize, &str)>,
         is_window_screen: bool,
+        traffic_light_inset: Option<[f32; 2]>,
     ) -> View {
         let studio = ThemeContext::current_theme();
         let stc = studio.colors();
@@ -499,7 +512,9 @@ impl CanvasState {
         if let Some(chain) = self.a11y_simulation.get().color_vision.to_filter_chain() {
             ab_style = ab_style.filter(chain);
         }
-        let mut ab_children = Vec::with_capacity(if transparent_window { 2 } else { 1 });
+        let mut ab_children = Vec::with_capacity(
+            1 + usize::from(transparent_window) + usize::from(traffic_light_inset.is_some()),
+        );
         if transparent_window {
             ab_children.push(build_transparent_checkerboard(
                 ab.width,
@@ -508,6 +523,14 @@ impl CanvasState {
             ));
         }
         ab_children.push(content);
+        if let Some(inset) = traffic_light_inset {
+            ab_children.push(build_traffic_light_clearance_guide(
+                inset,
+                dark_checker,
+                is_active,
+                ab_idx,
+            ));
+        }
         let artboard_frame = View::new()
             .key(artboard_key)
             .style(ab_style)
@@ -1310,6 +1333,94 @@ pub(crate) fn build_transparent_checkerboard(width: f32, height: f32, dark: bool
                 .pointer_events_none(),
         )
         .children(tiles)
+}
+
+/// Subtle, non-interactive clearance guide rendered on the top-left of an
+/// artboard when `WindowChrome::unified_titlebar` is active so designers can
+/// spot toolbar or header overlap with native desktop window controls.
+#[inline(never)]
+pub(crate) fn build_traffic_light_clearance_guide(
+    inset: [f32; 2],
+    dark: bool,
+    is_active: bool,
+    ab_idx: usize,
+) -> View {
+    const DOT_SIZE: f32 = 12.0;
+    const DOT_GAP: f32 = 8.0;
+    const PAD: f32 = 4.0;
+    let x = inset[0].max(0.0);
+    let y = inset[1].max(0.0);
+    let box_x = (x - PAD).max(0.0);
+    let box_y = (y - PAD).max(0.0);
+    let pad_left = x - box_x;
+    let pad_top = y - box_y;
+    let dots_w = DOT_SIZE * 3.0 + DOT_GAP * 2.0;
+    let box_w = pad_left + dots_w + PAD;
+    let box_h = pad_top + DOT_SIZE + PAD;
+
+    let (outline_bg, outline_border, dot_border) = if dark {
+        (
+            Color::hex(0xFFFFFF).with_alpha(0.06),
+            Color::hex(0xFFFFFF).with_alpha(0.24),
+            Color::hex(0x000000).with_alpha(0.28),
+        )
+    } else {
+        (
+            Color::hex(0x000000).with_alpha(0.04),
+            Color::hex(0x000000).with_alpha(0.18),
+            Color::hex(0x000000).with_alpha(0.14),
+        )
+    };
+    let dot_colors = [
+        Color::hex(0xFF5F56).with_alpha(0.62),
+        Color::hex(0xFFBD2E).with_alpha(0.62),
+        Color::hex(0x27C93F).with_alpha(0.62),
+    ];
+    let dots: Vec<View> = dot_colors
+        .into_iter()
+        .map(|fill| {
+            View::new().style(
+                Style::new()
+                    .size(DOT_SIZE, DOT_SIZE)
+                    .corner_radius(Radius::Full)
+                    .background(fill)
+                    .border(1.0, dot_border)
+                    .flex_shrink(0.0)
+                    .pointer_events_none(),
+            )
+        })
+        .collect();
+
+    let key = if is_active {
+        "traffic-light-clearance-guide".to_string()
+    } else {
+        format!("traffic-light-clearance-guide-{ab_idx}")
+    };
+    View::new()
+        .key(key)
+        .style(
+            Style::new()
+                .absolute()
+                .left(box_x)
+                .top(box_y)
+                .width(box_w)
+                .height(box_h)
+                .padding_edges(
+                    Space::Px(pad_top),
+                    Space::Px(PAD),
+                    Space::Px(PAD),
+                    Space::Px(pad_left),
+                )
+                .row()
+                .align(AlignItems::Center)
+                .gap(Space::Px(DOT_GAP))
+                .corner_radius(Radius::Px(8.0))
+                .background(outline_bg)
+                .border(1.0, outline_border)
+                .z_index(10.0)
+                .pointer_events_none(),
+        )
+        .children(dots)
 }
 
 #[inline(never)]

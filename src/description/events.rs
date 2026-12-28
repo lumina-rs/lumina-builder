@@ -300,6 +300,10 @@ pub enum ScreenPresentation {
         /// Optional maximum window height in logical pixels.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_height: Option<f32>,
+        /// Cross-platform window chrome overrides for this secondary desktop
+        /// window (unified titlebar, inset, behind-window backdrop, floating utility).
+        #[serde(default, skip_serializing_if = "super::WindowChrome::is_default")]
+        chrome: super::WindowChrome,
     },
 }
 
@@ -335,6 +339,7 @@ impl ScreenPresentation {
             min_height: None,
             max_width: None,
             max_height: None,
+            chrome: super::WindowChrome::default(),
         }
     }
 
@@ -347,15 +352,23 @@ impl ScreenPresentation {
         matches!(self, Self::Window { .. })
     }
 
-    /// Returns `true` when this screen is a transparent secondary desktop window.
+    /// Returns `true` when this screen is a transparent secondary desktop window
+    /// (either explicitly transparent or using a behind-window backdrop).
     pub fn is_transparent_window(&self) -> bool {
         matches!(
             self,
-            Self::Window {
-                transparent: true,
-                ..
-            }
+            Self::Window { transparent, chrome, .. }
+                if *transparent || chrome.requires_transparency()
         )
+    }
+
+    /// Returns the window chrome configuration when this screen is a secondary
+    /// desktop window.
+    pub fn window_chrome(&self) -> Option<&super::WindowChrome> {
+        match self {
+            Self::Window { chrome, .. } => Some(chrome),
+            _ => None,
+        }
     }
 
     pub fn is_overlay(&self) -> bool {

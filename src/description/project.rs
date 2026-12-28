@@ -382,6 +382,150 @@ pub enum ProjectClosePolicy {
     ExitWhenAllClosed,
 }
 
+/// Behind-window system backdrop material for desktop windows.
+///
+/// Uses cross-platform semantic names that map onto macOS native vibrancy
+/// today and future Windows Mica/Acrylic surfaces without a schema change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowBackdrop {
+    /// Standard opaque or explicitly transparent window surface (default).
+    #[default]
+    None,
+    /// Translucent behind-window material suited to full window backgrounds.
+    UnderWindow,
+    /// Translucent sidebar material suited to navigation rails.
+    Sidebar,
+    /// Translucent heads-up display material suited to floating overlays and utilities.
+    Hud,
+}
+
+impl WindowBackdrop {
+    /// All selectable backdrop materials in Inspector order.
+    pub const ALL: &'static [Self] = &[Self::None, Self::UnderWindow, Self::Sidebar, Self::Hud];
+
+    /// Returns `true` when set to [`Self::None`].
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    /// Plain-language label shown in the Inspector.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::UnderWindow => "Under Window",
+            Self::Sidebar => "Sidebar",
+            Self::Hud => "HUD",
+        }
+    }
+
+    /// Index into [`ALL`](Self::ALL).
+    pub const fn index(self) -> usize {
+        match self {
+            Self::None => 0,
+            Self::UnderWindow => 1,
+            Self::Sidebar => 2,
+            Self::Hud => 3,
+        }
+    }
+
+    /// Maps this cross-platform backdrop to a `lumina::MacosVibrancyMaterial`.
+    pub const fn to_macos_vibrancy_material(self) -> Option<lumina::MacosVibrancyMaterial> {
+        match self {
+            Self::None => None,
+            Self::UnderWindow => Some(lumina::MacosVibrancyMaterial::UnderWindowBackground),
+            Self::Sidebar => Some(lumina::MacosVibrancyMaterial::Sidebar),
+            Self::Hud => Some(lumina::MacosVibrancyMaterial::HudWindow),
+        }
+    }
+
+    /// Rust source expression emitted for the corresponding vibrancy material.
+    pub const fn macos_material_rust_expr(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::UnderWindow => Some("MacosVibrancyMaterial::UnderWindowBackground"),
+            Self::Sidebar => Some("MacosVibrancyMaterial::Sidebar"),
+            Self::Hud => Some("MacosVibrancyMaterial::HudWindow"),
+        }
+    }
+}
+
+/// Default `[x, y]` logical-point inset for top-left window controls when
+/// [`WindowChrome::unified_titlebar`] is enabled and no custom inset is set.
+pub const DEFAULT_TRAFFIC_LIGHT_INSET: [f32; 2] = [14.0, 14.0];
+
+/// Cross-platform window chrome configuration for primary and secondary
+/// desktop windows (unified titlebar, control clearance inset, behind-window
+/// backdrop, and floating utility window behavior).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct WindowChrome {
+    /// Extends content underneath a transparent titlebar with the native
+    /// window title hidden.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unified_titlebar: bool,
+    /// Optional `[x, y]` logical-point inset from the top-left corner for
+    /// standard window controls when [`unified_titlebar`](Self::unified_titlebar)
+    /// is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traffic_light_inset: Option<[f32; 2]>,
+    /// Optional behind-window translucent backdrop material.
+    #[serde(default, skip_serializing_if = "WindowBackdrop::is_none")]
+    pub backdrop: WindowBackdrop,
+    /// Keeps the window floating above standard application windows as a
+    /// utility panel (primarily for secondary desktop windows).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub floating_utility: bool,
+}
+
+impl WindowChrome {
+    /// Returns `true` when every field is at its default value so clean
+    /// `.lumina` files omit `window_chrome` / `chrome`.
+    pub fn is_default(&self) -> bool {
+        !self.unified_titlebar
+            && self.traffic_light_inset.is_none()
+            && self.backdrop.is_none()
+            && !self.floating_utility
+    }
+
+    /// Returns `true` when this chrome requires a transparent window surface
+    /// (whenever a behind-window backdrop material is active).
+    pub const fn requires_transparency(&self) -> bool {
+        !self.backdrop.is_none()
+    }
+
+    /// Effective `[x, y]` logical-point inset used for the canvas clearance
+    /// guide and titlebar layout when `unified_titlebar` is enabled.
+    pub fn effective_traffic_light_inset(&self) -> [f32; 2] {
+        self.traffic_light_inset
+            .unwrap_or(DEFAULT_TRAFFIC_LIGHT_INSET)
+    }
+
+    /// Converts this cross-platform chrome configuration into a
+    /// [`lumina::MacosWindowChrome`], returning `None` when no macOS chrome
+    /// options are active.
+    pub fn to_macos_chrome(self) -> Option<lumina::MacosWindowChrome> {
+        let vibrancy_mat = self.backdrop.to_macos_vibrancy_material();
+        if !self.unified_titlebar && vibrancy_mat.is_none() && !self.floating_utility {
+            return None;
+        }
+        let mut chrome = lumina::MacosWindowChrome::new();
+        if self.unified_titlebar {
+            let mut tb = lumina::MacosTitlebarStyle::unified();
+            if let Some([x, y]) = self.traffic_light_inset {
+                tb = tb.with_traffic_light_inset(f64::from(x), f64::from(y));
+            }
+            chrome = chrome.with_titlebar(tb);
+        }
+        if let Some(mat) = vibrancy_mat {
+            chrome = chrome.with_vibrancy(lumina::MacosVibrancy::new(mat));
+        }
+        if self.floating_utility {
+            chrome = chrome.with_utility(lumina::MacosUtilityWindow::floating());
+        }
+        Some(chrome)
+    }
+}
+
 impl ProjectClosePolicy {
     /// All selectable close policies in UI order.
     pub const ALL: &'static [Self] = &[Self::ExitOnPrimaryClose, Self::ExitWhenAllClosed];
@@ -492,6 +636,23 @@ pub struct Project {
     /// and Live Preview.
     #[serde(default, skip_serializing_if = "is_false")]
     pub transparent_window: bool,
+
+    /// Cross-platform window chrome configuration for the primary desktop
+    /// window (unified titlebar, control clearance inset, behind-window backdrop).
+    #[serde(default, skip_serializing_if = "WindowChrome::is_default")]
+    pub window_chrome: WindowChrome,
+
+    /// When `true`, the exported app adopts the operating system's accent color
+    /// via `ThemeContext::follow_system_accent(true)` (preserving high-contrast
+    /// palettes under OS Increased Contrast). Default `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub follow_system_accent: bool,
+
+    /// When `true` (default), the exported app scales typography with OS text
+    /// size preferences (`SystemPreferences::text_scale`). Set to `false` to
+    /// emit `ThemeContext::follow_system_text_scale(false)`.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub follow_system_text_scale: bool,
 
     /// Controls when closing a window exits the exported desktop application
     /// (`ExitOnPrimaryClose` by default, or `ExitWhenAllClosed`).
@@ -1151,6 +1312,9 @@ impl Project {
             direction: None,
             i18n: ProjectI18n::default(),
             transparent_window: false,
+            window_chrome: WindowChrome::default(),
+            follow_system_accent: false,
+            follow_system_text_scale: true,
             close_policy: ProjectClosePolicy::default(),
             export: ExportSettings::default(),
             ship: ShipSettings::default(),
@@ -1168,6 +1332,13 @@ impl Project {
             min_window_size: None,
             suppressed_lints: BTreeSet::new(),
         }
+    }
+
+    /// Returns `true` when the primary window requires a transparent surface
+    /// (either explicit [`transparent_window`](Self::transparent_window) or an
+    /// active behind-window [`WindowChrome::backdrop`]).
+    pub const fn is_primary_window_transparent(&self) -> bool {
+        self.transparent_window || self.window_chrome.requires_transparency()
     }
 
     /// Resolves the effective root layout direction for this project,

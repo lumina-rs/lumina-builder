@@ -1380,6 +1380,58 @@ fn high_contrast_modes_custom_editing_aaa_audit_preview_and_layout() {
 }
 
 #[test]
+fn theme_view_system_preferences_card_toggles_undo_and_layouts_cleanly() {
+    let st = test_state();
+    assert!(!st.project.get_untracked().follow_system_accent);
+    assert!(st.project.get_untracked().follow_system_text_scale);
+
+    // Toggle both settings via undoable ThemeViewState methods.
+    st.set_follow_system_accent(true);
+    assert!(st.project.get_untracked().follow_system_accent);
+    st.set_follow_system_text_scale(false);
+    assert!(!st.project.get_untracked().follow_system_text_scale);
+
+    // Undo restores previous states in reverse order.
+    let prev = st
+        .undo
+        .borrow_mut()
+        .undo(st.project.get_untracked())
+        .expect("undo text scale");
+    st.project.set(prev);
+    assert!(st.project.get_untracked().follow_system_text_scale);
+    assert!(st.project.get_untracked().follow_system_accent);
+
+    let prev2 = st
+        .undo
+        .borrow_mut()
+        .undo(st.project.get_untracked())
+        .expect("undo system accent");
+    st.project.set(prev2);
+    assert!(!st.project.get_untracked().follow_system_accent);
+
+    // Verify System Preferences card and both toggles mount cleanly in left pane.
+    let root = View::new()
+        .style(Style::new().size(1280.0, 800.0).column())
+        .child(st.build());
+    let mut tree = lumina::ViewTree::new(root).expect("theme view tree");
+    tree.compute_layout(1280.0, 800.0).expect("layout");
+    let (_, card) = tree
+        .view_by_key("theme-system-prefs-card")
+        .expect("System Preferences card present");
+    assert!(
+        card.width >= 180.0 && card.height >= 40.0,
+        "System Preferences card collapsed: {card:?}"
+    );
+    for key in [
+        "theme-follow-system-accent",
+        "theme-follow-system-text-scale",
+    ] {
+        let (_, r) = tree.view_by_key(key).expect(key);
+        assert!(r.width > 40.0 && r.height > 12.0, "{key} collapsed: {r:?}");
+    }
+}
+
+#[test]
 fn theme_view_rhythm_font_features_and_specimen_layout_cleanly() {
     let st = test_state();
     st.edit_doc(|doc, _| {

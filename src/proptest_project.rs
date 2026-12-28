@@ -220,6 +220,7 @@ proptest! {
                             min_height: Some(240.0),
                             max_width: None,
                             max_height: None,
+                            chrome: crate::description::WindowChrome::default(),
                         };
                         project.screens.push(screen);
                     }

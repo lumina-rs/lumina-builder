@@ -140,6 +140,9 @@ pub const SCREEN_SIZE: Bounds = Bounds::new(1.0, MAX_MAGNITUDE / MAX_ZOOM);
 /// Sheet detent fraction bounds (must be positive and at most full height).
 pub const DETENT_FRACTION: Bounds = Bounds::new(0.01, 1.0);
 
+/// Window control (traffic-light) logical-point inset bounds from the top-left corner.
+pub const TRAFFIC_LIGHT_INSET: Bounds = Bounds::new(0.0, 512.0);
+
 /// Material brightness and rim brightness adjustment bounds.
 pub const BRIGHTNESS: Bounds = Bounds::new(-1.0, 1.0);
 
@@ -374,6 +377,18 @@ pub fn validate(project: &Project) -> Result<(), InvalidProject> {
         if let Some([mw, mh]) = project.min_window_size {
             on_project.number("min_window_size.width", mw, SCREEN_SIZE);
             on_project.number("min_window_size.height", mh, SCREEN_SIZE);
+        }
+        if let Some([ix, iy]) = project.window_chrome.traffic_light_inset {
+            on_project.number(
+                "window_chrome.traffic_light_inset.x",
+                ix,
+                TRAFFIC_LIGHT_INSET,
+            );
+            on_project.number(
+                "window_chrome.traffic_light_inset.y",
+                iy,
+                TRAFFIC_LIGHT_INSET,
+            );
         }
     }
 
@@ -855,12 +870,25 @@ impl Checker<'_> {
                 min_height,
                 max_width,
                 max_height,
+                chrome,
                 ..
             } => {
                 self.optional(&format!("{field}.min_width"), *min_width, SCREEN_SIZE);
                 self.optional(&format!("{field}.min_height"), *min_height, SCREEN_SIZE);
                 self.optional(&format!("{field}.max_width"), *max_width, SCREEN_SIZE);
                 self.optional(&format!("{field}.max_height"), *max_height, SCREEN_SIZE);
+                if let Some([ix, iy]) = chrome.traffic_light_inset {
+                    self.number(
+                        &format!("{field}.chrome.traffic_light_inset.x"),
+                        ix,
+                        TRAFFIC_LIGHT_INSET,
+                    );
+                    self.number(
+                        &format!("{field}.chrome.traffic_light_inset.y"),
+                        iy,
+                        TRAFFIC_LIGHT_INSET,
+                    );
+                }
                 if let (Some(lo), Some(hi)) = (*min_width, *max_width)
                     && lo.is_finite()
                     && hi.is_finite()
@@ -1982,6 +2010,7 @@ mod tests {
             min_height: Some(600.0),
             max_width: Some(400.0),
             max_height: Some(300.0),
+            chrome: crate::description::WindowChrome::default(),
         };
         proj2.screens.extend([shell_win, bad_bounds]);
         let msg = validate(&proj2)

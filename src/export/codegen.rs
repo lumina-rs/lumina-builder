@@ -27,7 +27,7 @@ use std::fmt::Write as _;
 
 use crate::description::{
     AppTheme, EventAction, GuardVariant, HighContrastMode, NavMode, NavTransitionKind, Project,
-    ScreenPresentation, ThemeFileFormat, ToastVariant, WidgetNode,
+    ScreenPresentation, ThemeFileFormat, ToastVariant, WidgetNode, WindowChrome,
 };
 
 use super::ExportError;
@@ -227,6 +227,7 @@ pub(super) struct ResolvedWindow {
     pub(super) transparent: bool,
     pub(super) min_size: Option<(u32, u32)>,
     pub(super) max_size: Option<(u32, u32)>,
+    pub(super) chrome: WindowChrome,
 }
 
 /// Secondary window plan for the whole project.
@@ -612,6 +613,7 @@ fn resolve_screens(
             min_height,
             max_width,
             max_height,
+            chrome,
             ..
         } = &screen.presentation
         else {
@@ -670,6 +672,7 @@ fn resolve_screens(
             transparent: *transparent,
             min_size,
             max_size,
+            chrome: *chrome,
         });
     }
     lowerer.set_windows(window_plan);
@@ -2299,9 +2302,10 @@ fn window_helper_fns(resolved: &ResolvedProject) -> String {
         if !win.decorations {
             out.push_str("        .decorations(false)\n");
         }
-        if win.transparent {
+        if win.transparent || win.chrome.requires_transparency() {
             out.push_str("        .transparent(true)\n");
         }
+        emit_macos_chrome_call(&mut out, &win.chrome, 8);
         out.push_str("}\n");
 
         out.push('\n');
@@ -2965,30 +2969,20 @@ fn main_rs(
         "ThemeContext::new(theme.clone(), theme)"
     };
 
-    match project.high_contrast_mode {
-        HighContrastMode::Off => {
-            let _ = writeln!(out, "    ThemeContext::set_current({ctx_new_expr});");
-        }
+    let hc_call: Option<&'static str> = match project.high_contrast_mode {
+        HighContrastMode::Off => None,
         HighContrastMode::BuiltIn => {
             if project.is_primary_builtin_high_contrast() {
-                let _ = writeln!(out, "    ThemeContext::set_current({ctx_new_expr});");
+                None
             } else if is_locked_single {
                 let hc_ctor = match project.active_color_scheme() {
                     lumina::ColorScheme::Dark => "HighContrastTheme::dark()",
                     lumina::ColorScheme::Light => "HighContrastTheme::new()",
                 };
                 let _ = writeln!(out, "    let hc = {hc_ctor};");
-                let _ = writeln!(
-                    out,
-                    "    let ctx = {ctx_new_expr}.with_high_contrast(hc.clone(), hc);"
-                );
-                out.push_str("    ThemeContext::set_current(ctx);\n");
+                Some(".with_high_contrast(hc.clone(), hc)")
             } else {
-                let _ = writeln!(out, "    let ctx = {ctx_new_expr}");
-                out.push_str(
-                    "        .with_high_contrast(HighContrastTheme::new(), HighContrastTheme::dark());\n",
-                );
-                out.push_str("    ThemeContext::set_current(ctx);\n");
+                Some(".with_high_contrast(HighContrastTheme::new(), HighContrastTheme::dark())")
             }
         }
         HighContrastMode::Custom => {
@@ -3008,44 +3002,29 @@ fn main_rs(
                         out,
                         "    let hc_dark = CustomTheme::{hc_loader}(include_str!(\"{hc_dark_filename}\"))\n        .expect(\"valid bundled high-contrast dark theme\");"
                     );
-                    let _ = writeln!(
-                        out,
-                        "    let ctx = {ctx_new_expr}.with_high_contrast(hc_light, hc_dark);"
-                    );
-                    out.push_str("    ThemeContext::set_current(ctx);\n");
+                    Some(".with_high_contrast(hc_light, hc_dark)")
                 } else {
                     let _ = writeln!(
                         out,
                         "    let hc = CustomTheme::{hc_loader}(include_str!(\"{hc_filename}\"))\n        .expect(\"valid bundled high-contrast theme\");"
                     );
-                    let _ = writeln!(
-                        out,
-                        "    let ctx = {ctx_new_expr}.with_high_contrast(hc.clone(), hc);"
-                    );
-                    out.push_str("    ThemeContext::set_current(ctx);\n");
+                    Some(".with_high_contrast(hc.clone(), hc)")
                 }
             } else if project.is_primary_builtin_high_contrast() {
-                let _ = writeln!(out, "    ThemeContext::set_current({ctx_new_expr});");
+                None
             } else if is_locked_single {
                 let hc_ctor = match project.active_color_scheme() {
                     lumina::ColorScheme::Dark => "HighContrastTheme::dark()",
                     lumina::ColorScheme::Light => "HighContrastTheme::new()",
                 };
                 let _ = writeln!(out, "    let hc = {hc_ctor};");
-                let _ = writeln!(
-                    out,
-                    "    let ctx = {ctx_new_expr}.with_high_contrast(hc.clone(), hc);"
-                );
-                out.push_str("    ThemeContext::set_current(ctx);\n");
+                Some(".with_high_contrast(hc.clone(), hc)")
             } else {
-                let _ = writeln!(out, "    let ctx = {ctx_new_expr}");
-                out.push_str(
-                    "        .with_high_contrast(HighContrastTheme::new(), HighContrastTheme::dark());\n",
-                );
-                out.push_str("    ThemeContext::set_current(ctx);\n");
+                Some(".with_high_contrast(HighContrastTheme::new(), HighContrastTheme::dark())")
             }
         }
-    }
+    };
+    emit_theme_context_setup(&mut out, ctx_new_expr, hc_call, project);
     if is_locked_single {
         let scheme = match project.active_color_scheme() {
             lumina::ColorScheme::Dark => "ColorScheme::Dark",
@@ -3089,9 +3068,10 @@ fn main_rs(
     if !locale_files.is_empty() {
         out.push_str("        .catalog(build_catalog())\n");
     }
-    if project.transparent_window {
+    if project.is_primary_window_transparent() {
         out.push_str("        .transparent(true)\n");
     }
+    emit_macos_chrome_call(&mut out, &project.window_chrome, 8);
     if !project.close_policy.is_default() {
         let _ = writeln!(
             out,
@@ -3257,6 +3237,110 @@ fn window_size(project: &Project) -> (u32, u32) {
 fn fmt_bp_f32(v: f32) -> String {
     let s = format!("{v}");
     if s.contains('.') { s } else { format!("{s}.0") }
+}
+
+/// Emits `ThemeContext::set_current(...)` with optional `.with_high_contrast`,
+/// `.follow_system_accent(true)`, and `.follow_system_text_scale(false)`
+/// chains, formatted to match `rustfmt` defaults (100-column max width).
+fn emit_theme_context_setup(
+    out: &mut String,
+    ctx_new_expr: &str,
+    hc_call: Option<&'static str>,
+    project: &Project,
+) {
+    let mut calls: Vec<&'static str> = Vec::with_capacity(3);
+    if let Some(hc) = hc_call {
+        calls.push(hc);
+    }
+    if project.follow_system_accent {
+        calls.push(".follow_system_accent(true)");
+    }
+    if !project.follow_system_text_scale {
+        calls.push(".follow_system_text_scale(false)");
+    }
+
+    match calls.as_slice() {
+        [] => {
+            let _ = writeln!(out, "    ThemeContext::set_current({ctx_new_expr});");
+        }
+        [only] => {
+            let single = format!("    let ctx = {ctx_new_expr}{only};");
+            if single.len() <= 100 {
+                let _ = writeln!(out, "{single}");
+            } else {
+                let _ = writeln!(out, "    let ctx = {ctx_new_expr}");
+                let _ = writeln!(out, "        {only};");
+            }
+            out.push_str("    ThemeContext::set_current(ctx);\n");
+        }
+        many => {
+            let _ = writeln!(out, "    let ctx = {ctx_new_expr}");
+            for (idx, call) in many.iter().enumerate() {
+                let semi = if idx + 1 == many.len() { ";" } else { "" };
+                let _ = writeln!(out, "        {call}{semi}");
+            }
+            out.push_str("    ThemeContext::set_current(ctx);\n");
+        }
+    }
+}
+
+/// Emits `.macos_chrome(MacosWindowChrome::build(|c| { ... }))` when `chrome`
+/// has any active window-chrome override, emitting nothing when default.
+fn emit_macos_chrome_call(out: &mut String, chrome: &WindowChrome, indent: usize) {
+    if chrome.to_macos_chrome().is_none() {
+        return;
+    }
+    let pad = " ".repeat(indent);
+    let inner = " ".repeat(indent + 4);
+    let _ = writeln!(out, "{pad}.macos_chrome(MacosWindowChrome::build(|c| {{");
+    if chrome.unified_titlebar {
+        if let Some([x, y]) = chrome.traffic_light_inset {
+            let xs = fmt_bp_f32(x);
+            let ys = fmt_bp_f32(y);
+            let single = format!(
+                "{inner}c.titlebar = Some(MacosTitlebarStyle::unified().with_traffic_light_inset({xs}, {ys}));"
+            );
+            let wrapped_rhs = format!(
+                "{inner}    Some(MacosTitlebarStyle::unified().with_traffic_light_inset({xs}, {ys}));"
+            );
+            if single.len() <= 100 {
+                let _ = writeln!(out, "{single}");
+            } else if wrapped_rhs.len() <= 100 {
+                let _ = writeln!(out, "{inner}c.titlebar =");
+                let _ = writeln!(out, "{wrapped_rhs}");
+            } else {
+                let _ = writeln!(out, "{inner}c.titlebar = Some(");
+                let _ = writeln!(
+                    out,
+                    "{inner}    MacosTitlebarStyle::unified().with_traffic_light_inset({xs}, {ys}),"
+                );
+                let _ = writeln!(out, "{inner});");
+            }
+        } else {
+            let _ = writeln!(
+                out,
+                "{inner}c.titlebar = Some(MacosTitlebarStyle::unified());"
+            );
+        }
+    }
+    if let Some(mat_expr) = chrome.backdrop.macos_material_rust_expr() {
+        let single = format!("{inner}c.vibrancy = Some(MacosVibrancy::new({mat_expr}));");
+        let call_len = "MacosVibrancy::new()".len() + mat_expr.len();
+        if single.len() <= 100 && call_len <= 60 {
+            let _ = writeln!(out, "{single}");
+        } else {
+            let _ = writeln!(out, "{inner}c.vibrancy = Some(MacosVibrancy::new(");
+            let _ = writeln!(out, "{inner}    {mat_expr},");
+            let _ = writeln!(out, "{inner}));");
+        }
+    }
+    if chrome.floating_utility {
+        let _ = writeln!(
+            out,
+            "{inner}c.utility = Some(MacosUtilityWindow::floating());"
+        );
+    }
+    let _ = writeln!(out, "{pad}}}))");
 }
 
 // =============================================================================
@@ -3589,7 +3673,7 @@ fn index_html(project: &Project, fallback_title: &str) -> String {
     } else {
         None
     };
-    let (bg, dark_bg_rule, hc_bg_rules) = if project.transparent_window {
+    let (bg, dark_bg_rule, hc_bg_rules) = if project.is_primary_window_transparent() {
         ("transparent", String::new(), String::new())
     } else {
         let bg = custom_bg

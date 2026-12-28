@@ -697,6 +697,9 @@ fn screen_start_screen_falls_back_to_first() {
         direction: None,
         i18n: ProjectI18n::default(),
         transparent_window: false,
+        window_chrome: WindowChrome::default(),
+        follow_system_accent: false,
+        follow_system_text_scale: true,
         close_policy: ProjectClosePolicy::default(),
         export: ExportSettings::default(),
         ship: ShipSettings::default(),
@@ -2053,6 +2056,143 @@ fn texture_mask_style_round_trips_omits_defaults_and_merges() {
             .iter()
             .any(|p| p.issue.contains("texture_mask.blur_radius")),
         "expected blur_radius validation error: {:?}",
+        err.problems
+    );
+}
+
+#[test]
+fn window_chrome_and_system_prefs_round_trip_omit_defaults_and_validate() {
+    use crate::description::{
+        DEFAULT_TRAFFIC_LIGHT_INSET, ScreenPresentation, WindowBackdrop, WindowChrome,
+    };
+
+    // Default Project omits window_chrome, follow_system_accent, and follow_system_text_scale.
+    let default_proj = Project::new("Clean Defaults");
+    assert!(default_proj.window_chrome.is_default());
+    assert!(!default_proj.follow_system_accent);
+    assert!(default_proj.follow_system_text_scale);
+    assert!(default_proj.window_chrome.to_macos_chrome().is_none());
+    let default_json = serde_json::to_string(&default_proj).unwrap();
+    assert!(
+        !default_json.contains("window_chrome"),
+        "default project JSON must omit window_chrome: {default_json}"
+    );
+    assert!(
+        !default_json.contains("follow_system_accent"),
+        "default project JSON must omit follow_system_accent: {default_json}"
+    );
+    assert!(
+        !default_json.contains("follow_system_text_scale"),
+        "default project JSON must omit follow_system_text_scale: {default_json}"
+    );
+
+    // Default secondary Window screen omits `chrome`.
+    let default_win = ScreenPresentation::window();
+    let default_win_json = serde_json::to_string(&default_win).unwrap();
+    assert!(
+        !default_win_json.contains("\"chrome\""),
+        "default Window presentation must omit chrome: {default_win_json}"
+    );
+
+    // Non-default primary + secondary chrome & system preferences round-trip cleanly.
+    let mut custom = Project::new("Chrome & Prefs");
+    custom.window_chrome = WindowChrome {
+        unified_titlebar: true,
+        traffic_light_inset: Some([18.0, 16.0]),
+        backdrop: WindowBackdrop::Sidebar,
+        floating_utility: false,
+    };
+    custom.follow_system_accent = true;
+    custom.follow_system_text_scale = false;
+    assert!(custom.is_primary_window_transparent());
+
+    let mut utility = Screen::new("Inspector");
+    utility.use_shell = false;
+    utility.presentation = ScreenPresentation::Window {
+        title: Some("Inspector".into()),
+        open_on_launch: true,
+        allow_multiple: false,
+        resizable: true,
+        decorations: true,
+        transparent: false,
+        min_width: None,
+        min_height: None,
+        max_width: None,
+        max_height: None,
+        chrome: WindowChrome {
+            unified_titlebar: true,
+            traffic_light_inset: None,
+            backdrop: WindowBackdrop::Hud,
+            floating_utility: true,
+        },
+    };
+    assert!(utility.presentation.is_transparent_window());
+    custom.screens.push(utility);
+
+    let json = serde_json::to_string_pretty(&custom).unwrap();
+    let back: Project = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, custom);
+    assert!(crate::validation::validate(&back).is_ok());
+
+    // `to_macos_chrome` maps titlebar, inset, vibrancy, and floating utility accurately.
+    let primary_mc = back
+        .window_chrome
+        .to_macos_chrome()
+        .expect("primary chrome");
+    assert_eq!(
+        primary_mc
+            .titlebar
+            .as_ref()
+            .and_then(|t| t.traffic_light_inset),
+        Some([18.0, 16.0])
+    );
+    assert_eq!(
+        primary_mc.vibrancy.map(|v| v.material),
+        Some(lumina::MacosVibrancyMaterial::Sidebar)
+    );
+    assert!(primary_mc.utility.is_none());
+
+    let sec_chrome = back.screens[1]
+        .presentation
+        .window_chrome()
+        .expect("window chrome");
+    assert_eq!(
+        sec_chrome.effective_traffic_light_inset(),
+        DEFAULT_TRAFFIC_LIGHT_INSET
+    );
+    let sec_mc = sec_chrome.to_macos_chrome().expect("secondary chrome");
+    assert!(
+        sec_mc
+            .titlebar
+            .as_ref()
+            .is_some_and(|t| t.full_size_content)
+    );
+    assert_eq!(
+        sec_mc.vibrancy.map(|v| v.material),
+        Some(lumina::MacosVibrancyMaterial::HudWindow)
+    );
+    assert_eq!(
+        sec_mc.utility.map(|u| u.level),
+        Some(lumina::MacosWindowLevel::Floating)
+    );
+
+    // Validation catches negative / non-finite / out-of-range traffic-light insets.
+    let mut bad = Project::new("Bad Inset");
+    bad.window_chrome.unified_titlebar = true;
+    bad.window_chrome.traffic_light_inset = Some([-2.0, 600.0]);
+    let err = crate::validation::validate(&bad).unwrap_err();
+    assert!(
+        err.problems
+            .iter()
+            .any(|p| p.issue.contains("window_chrome.traffic_light_inset.x")),
+        "expected x inset validation error: {:?}",
+        err.problems
+    );
+    assert!(
+        err.problems
+            .iter()
+            .any(|p| p.issue.contains("window_chrome.traffic_light_inset.y")),
+        "expected y inset validation error: {:?}",
         err.problems
     );
 }

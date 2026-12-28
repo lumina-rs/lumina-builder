@@ -650,11 +650,14 @@ impl Workspace {
                         }))
                         .into(),
                     menu_item("Simulate Large Text (200%)")
-                        .checked(sim.large_text)
+                        .checked(
+                            sim.effective_text_scale()
+                                == crate::a11y_audit::TextScalePreset::Scale200,
+                        )
                         .disabled(not_screens)
                         .action(clone!([self => ws], move || {
                             if !ws.has_open_modal() && ws.is_screens_canvas_active() {
-                                ws.canvas.a11y_simulation.update(|s| s.large_text = !s.large_text);
+                                ws.canvas.a11y_simulation.update(|s| s.toggle_large_text());
                             }
                         }))
                         .into(),
@@ -1790,7 +1793,9 @@ impl Workspace {
         active_bg: lumina::Color,
         theme: &dyn lumina_ui::theme::Theme,
     ) -> ToolbarItem {
-        use crate::a11y_audit::{AccessibilitySimulation, ColorVisionMode};
+        use crate::a11y_audit::{
+            AccessibilitySimulation, ColorVisionMode, SystemAccentPreset, TextScalePreset,
+        };
 
         let tc = theme.colors();
         let sim = self.canvas.a11y_simulation.get();
@@ -1858,9 +1863,16 @@ impl Workspace {
             .trap_focus(true)
             .trigger(trigger)
             .content(clone!(
-                [self.canvas.a11y_simulation => sim_sig, self.project => proj_sig, actions => actions_for_pop],
+                [
+                    self.canvas.a11y_simulation => sim_sig,
+                    self.preview.simulation => preview_sim_sig,
+                    self.preview => preview_state,
+                    self.project => proj_sig,
+                    actions => actions_for_pop,
+                ],
                 move || {
                     let theme = ThemeContext::current_theme();
+                    let tc = theme.colors();
                     let density = theme.density().scale;
                     let cur = sim_sig.get();
                     let proj_snap = proj_sig.get();
@@ -1881,9 +1893,15 @@ impl Workspace {
                                 .size(widgets::ControlSize::Small)
                                 .build()
                                 .key("a11y-sim-popover-reset")
-                                .on_click(clone!([sim_sig], move || {
-                                    sim_sig.set(AccessibilitySimulation::default())
-                                })),
+                                .on_click(clone!(
+                                    [sim_sig, preview_sim_sig, preview_state],
+                                    move || {
+                                        sim_sig.set(AccessibilitySimulation::default());
+                                        if preview_state.is_detached() {
+                                            preview_sim_sig.set(AccessibilitySimulation::default());
+                                        }
+                                    }
+                                )),
                         );
                     }
                     let header = lumina_ui::layout::hstack(header_items)
@@ -1963,12 +1981,184 @@ impl Workspace {
                     .trigger(hc_cb)
                     .build();
 
-                    let lt_toggle = widgets::checkbox(cur.large_text, "Large Text (200%)")
+                    let scale_preset = cur.effective_text_scale();
+                    let scale_labels: Vec<&str> =
+                        TextScalePreset::ALL.iter().map(|p| p.label()).collect();
+                    let scale_picker = widgets::segmented_control_controlled(
+                        &scale_labels,
+                        Some(scale_preset.index()),
+                        clone!([sim_sig, preview_sim_sig, preview_state], move |idx| {
+                            if let Some(&preset) = TextScalePreset::ALL.get(idx) {
+                                sim_sig.update(|s| s.set_text_scale(preset));
+                                if preview_state.is_detached() {
+                                    preview_sim_sig.update(|s| s.set_text_scale(preset));
+                                }
+                            }
+                        }),
+                    )
+                    .key("a11y-sim-popover-text-scale")
+                    .label("Text scale simulation")
+                    .size(widgets::ControlSize::Small)
+                    .full_width(true)
+                    .build()
+                    .key("a11y-sim-popover-text-scale");
+                    let mut text_scale_rows = vec![
+                        lumina_ui::layout::hstack(vec![
+                            label("Text Scale")
+                                .caption()
+                                .weight(lumina::FontWeight::SemiBold)
+                                .build()
+                                .with_style(|s| s.flex_grow(1.0)),
+                            label(scale_preset.label()).caption().tertiary().build(),
+                        ])
+                        .gap(Space::Sm)
+                        .build()
+                        .fill_width(),
+                        scale_picker,
+                    ];
+                    if !scale_preset.is_default() && !proj_snap.follow_system_text_scale {
+                        text_scale_rows.push(
+                            label("Follow System Text Scale is off in Theme settings.")
+                                .caption()
+                                .tertiary()
+                                .wrap()
+                                .build(),
+                        );
+                    }
+                    let lt_toggle = vstack(text_scale_rows)
+                        .gap(Space::Xs)
                         .build()
                         .key("a11y-sim-popover-lt")
-                        .on_click(clone!([sim_sig], move || {
-                            sim_sig.update(|s| s.large_text = !s.large_text)
-                        }));
+                        .fill_width();
+
+                    let accent_header = lumina_ui::layout::hstack(vec![
+                        label("System Accent")
+                            .caption()
+                            .weight(lumina::FontWeight::SemiBold)
+                            .build()
+                            .with_style(|s| s.flex_grow(1.0)),
+                        label(cur.system_accent.label())
+                            .caption()
+                            .tertiary()
+                            .build(),
+                    ])
+                    .gap(Space::Sm)
+                    .build()
+                    .fill_width();
+                    let mut accent_pills: Vec<View> =
+                        Vec::with_capacity(SystemAccentPreset::ALL.len());
+                    for &preset in &SystemAccentPreset::ALL {
+                        let is_selected = cur.system_accent == preset;
+                        let key_suffix = preset.short_label().to_ascii_lowercase();
+                        let on_pick = clone!(
+                            [sim_sig, preview_sim_sig, preview_state],
+                            move || {
+                                sim_sig.update(|s| s.system_accent = preset);
+                                if preview_state.is_detached() {
+                                    preview_sim_sig.update(|s| s.system_accent = preset);
+                                }
+                            }
+                        );
+                        let pill = if let Some(swatch) = preset.color() {
+                            let border_col = if is_selected {
+                                tc.text
+                            } else {
+                                tc.border
+                            };
+                            Tooltip::new(preset.label())
+                                .key(format!("a11y-sim-popover-accent-tip-{key_suffix}"))
+                                .placement(OverlayAlignment::Bottom)
+                                .trigger(
+                                    interactive_surface(
+                                        View::new().style(
+                                            Style::new()
+                                                .size(14.0, 14.0)
+                                                .corner_radius(Radius::Full)
+                                                .background(swatch),
+                                        ),
+                                    )
+                                    .key(format!("a11y-sim-popover-accent-{key_suffix}"))
+                                    .active(is_selected)
+                                    .corner_radius(Radius::Full)
+                                    .background(if is_selected {
+                                        tc.selection
+                                    } else {
+                                        lumina::Color::TRANSPARENT
+                                    })
+                                    .border(if is_selected { 2.0 } else { 1.0 }, border_col)
+                                    .label(format!("System accent: {}", preset.label()))
+                                    .on_click(on_pick)
+                                    .build()
+                                    .with_style(|s| s.size(22.0, 22.0).center().flex_shrink(0.0)),
+                                )
+                                .build()
+                        } else {
+                            interactive_surface(
+                                label("Default")
+                                    .caption()
+                                    .color(if is_selected {
+                                        tc.primary
+                                    } else {
+                                        tc.text_secondary
+                                    })
+                                    .weight(if is_selected {
+                                        lumina::FontWeight::SemiBold
+                                    } else {
+                                        lumina::FontWeight::Normal
+                                    })
+                                    .build(),
+                            )
+                            .key("a11y-sim-popover-accent-default")
+                            .active(is_selected)
+                            .padding_vh(Space::Px(2.0), Space::Px(7.0))
+                            .corner_radius(Radius::Full)
+                            .background(if is_selected {
+                                tc.selection
+                            } else {
+                                tc.surface_elevated
+                            })
+                            .border(
+                                1.0,
+                                if is_selected { tc.primary } else { tc.border },
+                            )
+                            .label("System accent: Theme Default")
+                            .on_click(on_pick)
+                            .build()
+                            .no_shrink()
+                        };
+                        accent_pills.push(pill);
+                    }
+                    let mut accent_rows = vec![
+                        accent_header,
+                        lumina_ui::layout::hstack(accent_pills)
+                            .gap(Space::Px(6.0))
+                            .build()
+                            .fill_width(),
+                    ];
+                    if !cur.system_accent.is_default() {
+                        if cur.high_contrast {
+                            accent_rows.push(
+                                label("High Contrast preserves its own palette.")
+                                    .caption()
+                                    .tertiary()
+                                    .wrap()
+                                    .build(),
+                            );
+                        } else if !proj_snap.follow_system_accent {
+                            accent_rows.push(
+                                label("Enable Follow System Accent in Theme settings to export.")
+                                    .caption()
+                                    .tertiary()
+                                    .wrap()
+                                    .build(),
+                            );
+                        }
+                    }
+                    let accent_section = vstack(accent_rows)
+                        .gap(Space::Xs)
+                        .build()
+                        .key("a11y-sim-popover-accent")
+                        .fill_width();
 
                     let rtl_toggle = widgets::checkbox(cur.rtl_preview, "RTL Layout")
                         .build()
@@ -2144,9 +2334,11 @@ impl Workspace {
                         cvd_picker,
                         divider().build(),
                         hc_toggle,
-                        lt_toggle,
                         rtl_toggle,
                         pseudo_toggle,
+                        divider().build(),
+                        lt_toggle,
+                        accent_section,
                         divider().build(),
                         locale_picker,
                     ])

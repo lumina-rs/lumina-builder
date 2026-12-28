@@ -19,7 +19,8 @@ use lumina_ui::layout::{divider, hstack, label, spacer, vstack};
 use lumina_ui::theme::{Space, StyledText, TextTier, Theme, ThemeContext};
 use lumina_ui::widgets::{
     self, ButtonVariant as UiButtonVariant, ControlSize, SelectOption, ToastHost, alert_dialog,
-    confirm_dialog, scroll_view, select_items, select_option, shortcut_overlay, with_control_size,
+    confirm_dialog, scroll_view, select_items, select_items_with_state, select_option,
+    shortcut_overlay, with_control_size,
 };
 use lumina_ui::{
     Alignment as OverlayAlignment, FieldRule, NavPath, NavTransition, NavigationStack, PresentExt,
@@ -27,8 +28,8 @@ use lumina_ui::{
 };
 
 use crate::a11y_audit::{
-    AccessibilitySimulation, ColorVisionMode, ScreenReaderAnnouncement, resolve_simulated_theme,
-    speak_announcement, stop_speech,
+    AccessibilitySimulation, ColorVisionMode, ScreenReaderAnnouncement, SystemAccentPreset,
+    TextScalePreset, resolve_simulated_theme, speak_announcement, stop_speech,
 };
 use crate::canvas::{apply_node_style, resolve_project_theme_for_pole};
 use crate::description::{
@@ -258,30 +259,41 @@ impl PreviewState {
         let Some(screen) = proj.screens.get(target_idx) else {
             return;
         };
-        let (allow_multiple, resizable, decorations, transparent, min_w, min_h, max_w, max_h) =
-            match &screen.presentation {
-                ScreenPresentation::Window {
-                    allow_multiple,
-                    resizable,
-                    decorations,
-                    transparent,
-                    min_width,
-                    min_height,
-                    max_width,
-                    max_height,
-                    ..
-                } => (
-                    *allow_multiple,
-                    *resizable,
-                    *decorations,
-                    *transparent,
-                    *min_width,
-                    *min_height,
-                    *max_width,
-                    *max_height,
-                ),
-                _ => return,
-            };
+        let (
+            allow_multiple,
+            resizable,
+            decorations,
+            transparent,
+            min_w,
+            min_h,
+            max_w,
+            max_h,
+            chrome,
+        ) = match &screen.presentation {
+            ScreenPresentation::Window {
+                allow_multiple,
+                resizable,
+                decorations,
+                transparent,
+                min_width,
+                min_height,
+                max_width,
+                max_height,
+                chrome,
+                ..
+            } => (
+                *allow_multiple,
+                *resizable,
+                *decorations,
+                *transparent,
+                *min_width,
+                *min_height,
+                *max_width,
+                *max_height,
+                *chrome,
+            ),
+            _ => return,
+        };
 
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(wm) = self.window_manager.borrow().clone() {
@@ -299,7 +311,10 @@ impl PreviewState {
                 .size(w, h)
                 .resizable(resizable)
                 .decorations(decorations)
-                .transparent(transparent);
+                .transparent(transparent || chrome.requires_transparency());
+            if let Some(macos_chrome) = chrome.to_macos_chrome() {
+                spec = spec.macos_chrome(macos_chrome);
+            }
             if min_w.is_some() || min_h.is_some() {
                 let mw = min_w.unwrap_or(160.0).max(1.0).round() as u32;
                 let mh = min_h.unwrap_or(120.0).max(1.0).round() as u32;
@@ -349,6 +364,7 @@ impl PreviewState {
             min_h,
             max_w,
             max_h,
+            chrome,
         );
         if !allow_multiple
             && self
@@ -383,7 +399,8 @@ impl PreviewState {
         let Some(screen) = proj.screens.get(screen_idx) else {
             return View::new();
         };
-        let is_transparent = proj.transparent_window || screen.presentation.is_transparent_window();
+        let is_transparent =
+            proj.is_primary_window_transparent() || screen.presentation.is_transparent_window();
         let screen_bg = if is_transparent {
             Color::TRANSPARENT
         } else {
@@ -444,7 +461,7 @@ impl PreviewState {
             *self.current_window_close.borrow_mut() = prev;
 
             let is_transparent =
-                proj.transparent_window || screen.presentation.is_transparent_window();
+                proj.is_primary_window_transparent() || screen.presentation.is_transparent_window();
             let card_w = screen.width.clamp(240.0, 560.0);
             let card_h = screen.height.clamp(180.0, 440.0);
             let step = (offset_idx as f32) * 20.0;
@@ -1830,6 +1847,22 @@ impl PreviewState {
             hud_items
         });
 
+        let hud_pad_left = {
+            #[cfg(target_os = "macos")]
+            {
+                if detached_chrome && proj.window_chrome.unified_titlebar {
+                    let [ix, _] = proj.window_chrome.effective_traffic_light_inset();
+                    (ix + 68.0).max(76.0)
+                } else {
+                    12.0
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = detached_chrome;
+                12.0
+            }
+        };
         let hud = View::new()
             .key("preview-hud")
             .style(
@@ -1840,7 +1873,12 @@ impl PreviewState {
                     .flex_shrink(0.0)
                     .align(AlignItems::Center)
                     .gap(Space::Sm)
-                    .padding_vh(Space::Px(0.0), Space::Px(12.0))
+                    .padding_edges(
+                        Space::Px(0.0),
+                        Space::Px(12.0),
+                        Space::Px(0.0),
+                        Space::Px(hud_pad_left),
+                    )
                     .background(stc.surface),
             )
             .role(Role::Toolbar)
@@ -1864,7 +1902,7 @@ impl PreviewState {
                     let live_sim = preview_state.simulation.get();
                     let live_theme = resolve_simulated_theme(&live_proj, live_dark, &live_sim);
                     let live_scheme = live_proj.color_scheme_for_preview(live_dark);
-                    let screen_bg = if live_proj.transparent_window {
+                    let screen_bg = if live_proj.is_primary_window_transparent() {
                         Color::TRANSPARENT
                     } else {
                         live_theme.colors().background
@@ -1918,7 +1956,7 @@ impl PreviewState {
             }));
         }
 
-        let current_is_transparent = proj.transparent_window
+        let current_is_transparent = proj.is_primary_window_transparent()
             || proj
                 .screens
                 .get(current_idx)
@@ -2355,6 +2393,36 @@ impl PreviewState {
         let hc_mode = self.project.get().high_contrast_mode;
         let hc_off = hc_mode == crate::description::HighContrastMode::Off;
 
+        let scale_preset = sim.effective_text_scale();
+        let scale_state = self
+            .widget_state
+            .select_index("__preview_sim_text_scale__", scale_preset.index());
+        let scale_opts: Vec<SelectOption> = TextScalePreset::ALL
+            .iter()
+            .copied()
+            .map(|preset| {
+                select_option(preset.label()).on_select(clone!([self => st], move || {
+                    let mut next = st.simulation.get_untracked();
+                    next.set_text_scale(preset);
+                    st.set_simulation(next);
+                }))
+            })
+            .collect();
+        let accent_state = self
+            .widget_state
+            .select_index("__preview_sim_accent__", sim.system_accent.index());
+        let accent_opts: Vec<SelectOption> = SystemAccentPreset::ALL
+            .iter()
+            .copied()
+            .map(|preset| {
+                select_option(preset.label()).on_select(clone!([self => st], move || {
+                    let mut next = st.simulation.get_untracked();
+                    next.system_accent = preset;
+                    st.set_simulation(next);
+                }))
+            })
+            .collect();
+
         let mut items = vec![
             label("Accessibility Simulation")
                 .typography(caption)
@@ -2406,18 +2474,28 @@ impl PreviewState {
                     st.set_simulation(next);
                 })),
             ),
-            make_chip(
-                "preview-sim-large-text",
-                "200% Text",
-                "Scale app typography to 200% to verify WCAG reflow and clipping",
-                sim.large_text,
-                false,
-                Box::new(clone!([self => st], move || {
-                    let mut next = st.simulation.get_untracked();
-                    next.large_text = !next.large_text;
-                    st.set_simulation(next);
-                })),
-            ),
+            label("Text")
+                .typography(caption)
+                .color(stc.text_secondary)
+                .build()
+                .no_shrink(),
+            select_items_with_state(&scale_opts, &scale_state)
+                .in_toolbar()
+                .theme(studio)
+                .build()
+                .key("preview-sim-text-scale")
+                .with_style(|s| s.width(74.0).flex_shrink(0.0)),
+            label("Accent")
+                .typography(caption)
+                .color(stc.text_secondary)
+                .build()
+                .no_shrink(),
+            select_items_with_state(&accent_opts, &accent_state)
+                .in_toolbar()
+                .theme(studio)
+                .build()
+                .key("preview-sim-accent")
+                .with_style(|s| s.width(120.0).flex_shrink(0.0)),
             View::new().style(
                 Style::new()
                     .width(1.0)
@@ -5861,6 +5939,7 @@ mod tests {
             rtl_preview: false,
             preview_locale: None,
             pseudolocalize: false,
+            ..AccessibilitySimulation::default()
         });
 
         assert_eq!(
@@ -6860,6 +6939,7 @@ mod tests {
             min_height: None,
             max_width: None,
             max_height: None,
+            chrome: crate::description::WindowChrome::default(),
         };
         proj.screens.extend([inspector, notes]);
 
@@ -6921,6 +7001,7 @@ mod tests {
             min_height: None,
             max_width: None,
             max_height: None,
+            chrome: crate::description::WindowChrome::default(),
         };
         let mut manual = Screen::new("Manual");
         manual.presentation = ScreenPresentation::window();

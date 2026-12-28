@@ -13,9 +13,9 @@ use lumina_ui::{Radius, StateStore};
 use crate::description::{
     Artboard, DEFAULT_ARTBOARD_GAP, DEFAULT_DRAWER_SIZE, DEFAULT_MODAL_MAX_WIDTH, DrawerEdgeKind,
     Project, ProjectBreakpoints, ResponsiveSizeClass, Screen, ScreenPresentation, SheetDetent,
-    StackDirection, WidgetNode,
+    StackDirection, WidgetNode, WindowBackdrop,
 };
-use crate::validation::{DETENT_FRACTION, NON_NEGATIVE, SCREEN_SIZE};
+use crate::validation::{DETENT_FRACTION, NON_NEGATIVE, SCREEN_SIZE, TRAFFIC_LIGHT_INSET};
 
 use super::helpers::close_icon_btn;
 use super::style::collapsible_style_section;
@@ -1065,6 +1065,7 @@ pub(super) fn build_presentation_section(
             min_height,
             max_width,
             max_height,
+            chrome,
         } => {
             let cur_title = title.as_deref().unwrap_or("");
             let title_state = cache.text("__screen_window_title__", cur_title);
@@ -1204,6 +1205,183 @@ pub(super) fn build_presentation_section(
                         }))
                         .build()
                         .key("inspector-window-transparent"),
+                )
+                .build(),
+            );
+
+            // Secondary Window Chrome controls
+            items.push(
+                label("Window Chrome")
+                    .caption()
+                    .weight(FontWeight::SemiBold)
+                    .build(),
+            );
+            let win_unified_sig =
+                cache.synced_bool("__screen_window_unified__", chrome.unified_titlebar);
+            items.push(
+                lumina_ui::overlay::Tooltip::new(
+                    "Extends content into a transparent top titlebar area without the native title text",
+                )
+                .trigger(
+                    widgets::toggle(&win_unified_sig, "Unified Titlebar")
+                        .theme(theme)
+                        .on_change(clone!([doc], move |checked: bool| {
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Window { chrome, .. } =
+                                        &mut s.presentation
+                                {
+                                    chrome.unified_titlebar = checked;
+                                    if !checked {
+                                        chrome.traffic_light_inset = None;
+                                    }
+                                }
+                            });
+                        }))
+                        .build()
+                        .key("inspector-window-unified-titlebar"),
+                )
+                .build(),
+            );
+            if chrome.unified_titlebar {
+                let [ix, iy] = chrome.effective_traffic_light_inset();
+                let ix_num = cache.number("__screen_window_inset_x__", ix);
+                let iy_num = cache.number("__screen_window_inset_y__", iy);
+                let ix_col = vstack(vec![
+                    label("X").caption().build(),
+                    widgets::number_input(&ix_num)
+                        .range(TRAFFIC_LIGHT_INSET.min, TRAFFIC_LIGHT_INSET.max)
+                        .step(1.0)
+                        .on_change(clone!([doc], move |val: f32| {
+                            let clamped =
+                                val.clamp(TRAFFIC_LIGHT_INSET.min, TRAFFIC_LIGHT_INSET.max);
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Window { chrome, .. } =
+                                        &mut s.presentation
+                                {
+                                    let [_, cur_y] = chrome.effective_traffic_light_inset();
+                                    chrome.traffic_light_inset = Some([clamped, cur_y]);
+                                }
+                            });
+                        }))
+                        .build()
+                        .key("inspector-window-inset-x")
+                        .fill_width(),
+                ])
+                .gap(Space::Px(2.0))
+                .build()
+                .flex_fill();
+                let iy_col = vstack(vec![
+                    label("Y").caption().build(),
+                    widgets::number_input(&iy_num)
+                        .range(TRAFFIC_LIGHT_INSET.min, TRAFFIC_LIGHT_INSET.max)
+                        .step(1.0)
+                        .on_change(clone!([doc], move |val: f32| {
+                            let clamped =
+                                val.clamp(TRAFFIC_LIGHT_INSET.min, TRAFFIC_LIGHT_INSET.max);
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Window { chrome, .. } =
+                                        &mut s.presentation
+                                {
+                                    let [cur_x, _] = chrome.effective_traffic_light_inset();
+                                    chrome.traffic_light_inset = Some([cur_x, clamped]);
+                                }
+                            });
+                        }))
+                        .build()
+                        .key("inspector-window-inset-y")
+                        .fill_width(),
+                ])
+                .gap(Space::Px(2.0))
+                .build()
+                .flex_fill();
+                items.push(
+                    vstack(vec![
+                        label("Traffic-Light Inset").caption().build(),
+                        hstack(vec![ix_col, iy_col])
+                            .gap(Space::Sm)
+                            .build()
+                            .fill_width(),
+                        label("Sets window-control clearance from the top-left corner.")
+                            .caption()
+                            .tertiary()
+                            .wrap()
+                            .build(),
+                    ])
+                    .gap(Space::Xs)
+                    .build()
+                    .fill_width(),
+                );
+            }
+
+            let win_backdrop_state =
+                cache.select_index("__screen_window_backdrop__", chrome.backdrop.index());
+            let win_backdrop_opts: Vec<SelectOption> = WindowBackdrop::ALL
+                .iter()
+                .copied()
+                .map(|kind| {
+                    select_option(kind.label()).on_select(clone!([doc], move || {
+                        doc.update_project(move |p| {
+                            if let Some(s) = p.screens.get_mut(screen_idx)
+                                && let ScreenPresentation::Window { chrome, .. } =
+                                    &mut s.presentation
+                            {
+                                chrome.backdrop = kind;
+                            }
+                        });
+                    }))
+                })
+                .collect();
+            items.push(
+                vstack(vec![
+                    label("Window Backdrop").caption().build(),
+                    select_items_with_state(&win_backdrop_opts, &win_backdrop_state)
+                        .theme(theme)
+                        .build()
+                        .key("inspector-window-backdrop")
+                        .fill_width(),
+                ])
+                .gap(Space::Xs)
+                .build()
+                .fill_width(),
+            );
+            if !chrome.backdrop.is_none() {
+                items.push(
+                    label(
+                        "Window transparency is enabled automatically while a backdrop is active.",
+                    )
+                    .caption()
+                    .tertiary()
+                    .wrap()
+                    .build(),
+                );
+            }
+
+            let floating_sig = cache.synced_bool(
+                "__screen_window_floating_utility__",
+                chrome.floating_utility,
+            );
+            items.push(
+                lumina_ui::overlay::Tooltip::new(
+                    "Keeps this secondary window floating above standard app windows",
+                )
+                .trigger(
+                    widgets::toggle(&floating_sig, "Floating Utility Window")
+                        .theme(theme)
+                        .on_change(clone!([doc], move |checked: bool| {
+                            doc.update_project(move |p| {
+                                if let Some(s) = p.screens.get_mut(screen_idx)
+                                    && let ScreenPresentation::Window { chrome, .. } =
+                                        &mut s.presentation
+                                {
+                                    chrome.floating_utility = checked;
+                                }
+                            });
+                        }))
+                        .build()
+                        .key("inspector-window-floating-utility"),
                 )
                 .build(),
             );

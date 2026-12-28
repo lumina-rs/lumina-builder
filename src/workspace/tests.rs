@@ -1531,6 +1531,125 @@ fn color_vision_cycle_and_toolbar_popover_layout() {
 }
 
 #[test]
+fn accessibility_popover_text_scale_and_accent_simulation_state_and_reset() {
+    use crate::a11y_audit::{
+        AccessibilitySimulation, SystemAccentPreset, TextScalePreset, resolve_simulated_theme,
+    };
+    use lumina::ViewTree;
+    use lumina_ui::theme::{TextTier, Theme};
+
+    let ws = test_workspace();
+    let proj = ws.project.get_untracked();
+    let base_theme = resolve_simulated_theme(&proj, false, &AccessibilitySimulation::default());
+
+    // Simulate 150% text scale and Purple OS accent.
+    ws.canvas.a11y_simulation.update(|s| {
+        s.set_text_scale(TextScalePreset::Scale150);
+        s.system_accent = SystemAccentPreset::Purple;
+    });
+    let sim = ws.canvas.a11y_simulation.get_untracked();
+    assert!(sim.is_any_active());
+    assert!(sim.is_canvas_simulation_active());
+    assert!((sim.font_scale() - 1.5).abs() < 1e-5);
+    assert!(!sim.large_text);
+    let summary = sim.active_summary();
+    assert!(
+        summary.contains("150% Text") && summary.contains("Purple Accent"),
+        "toolbar summary should mention active text scale and accent, got: {summary:?}"
+    );
+
+    let simulated = resolve_simulated_theme(&proj, false, &sim);
+    assert!(
+        (simulated.text_style(TextTier::Body).size
+            - base_theme.text_style(TextTier::Body).size * 1.5)
+            .abs()
+            < 0.01,
+        "150% text scale must scale body typography by 1.5x"
+    );
+    assert_eq!(
+        simulated.colors().primary,
+        SystemAccentPreset::Purple.color().unwrap(),
+        "system accent simulation must tint primary color"
+    );
+
+    // High Contrast simulation preserves HighContrastTheme colors over preview accent.
+    let mut hc_sim = sim.clone();
+    hc_sim.high_contrast = true;
+    let hc_theme = resolve_simulated_theme(&proj, false, &hc_sim);
+    assert_eq!(
+        hc_theme.colors().primary,
+        lumina_ui::theme::HighContrastTheme::new().colors().primary,
+        "High Contrast simulation must preserve high-contrast palette over preview accent"
+    );
+
+    // Popover renders Text Scale + System Accent controls cleanly and Reset clears both.
+    ws.a11y_sim_popover_open.set(true);
+    struct ApproxText;
+    impl lumina::TextMeasurer for ApproxText {
+        fn measure_text(
+            &mut self,
+            text: &str,
+            font_size: f32,
+            line_height: f32,
+            _max_width: Option<f32>,
+            _font_weight: Option<u16>,
+            _font_family: Option<&str>,
+        ) -> (f32, f32) {
+            (
+                text.len() as f32 * font_size * 0.55,
+                line_height.max(font_size),
+            )
+        }
+    }
+    let root = ws.build();
+    let mut tree = ViewTree::new(root).expect("workspace tree");
+    tree.set_overlay_resolver(Some(Box::new(lumina_ui::StandardResolver::new())));
+    tree.compute_layout_with_text(1280.0, 900.0, &mut ApproxText)
+        .expect("layout");
+
+    let popover_layer = tree
+        .overlays()
+        .find(|layer| {
+            layer
+                .tree
+                .find_view_by_key("a11y-sim-popover-text-scale")
+                .is_some()
+        })
+        .expect("a11y popover resolved with text scale picker");
+    let popover_key = popover_layer.key.clone();
+    let ptree = &popover_layer.tree;
+
+    let scale_id = ptree
+        .find_view_by_key("a11y-sim-popover-text-scale")
+        .expect("text scale segmented control mounted");
+    let accent_id = ptree
+        .find_view_by_key("a11y-sim-popover-accent")
+        .expect("system accent section mounted");
+    let reset_id = ptree
+        .find_view_by_key("a11y-sim-popover-reset")
+        .expect("reset button mounted");
+
+    let scale_b = ptree.get_bounds(scale_id).unwrap();
+    let accent_b = ptree.get_bounds(accent_id).unwrap();
+    assert!(scale_b.width > 120.0 && scale_b.height > 16.0);
+    assert!(accent_b.width > 120.0 && accent_b.height > 24.0);
+    assert!(
+        accent_b.y >= scale_b.y + scale_b.height,
+        "accent section must sit cleanly below text scale picker: scale={scale_b:?}, accent={accent_b:?}"
+    );
+
+    // Click Reset button in popover and confirm both text_scale and system_accent reset.
+    let overlay_tree = tree
+        .overlay_mut(&popover_key)
+        .expect("mutable popover overlay");
+    assert!(overlay_tree.dispatch_click(reset_id));
+    let cleared = ws.canvas.a11y_simulation.get_untracked();
+    assert_eq!(cleared.effective_text_scale(), TextScalePreset::Scale100);
+    assert_eq!(cleared.system_accent, SystemAccentPreset::ThemeDefault);
+    assert!(!cleared.is_any_active());
+}
+
+#[test]
 fn new_project_remembers_last_used_theme_and_canvas_size() {
     use crate::description::{AppTheme, AppearanceMode};
 

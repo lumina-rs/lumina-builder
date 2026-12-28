@@ -4124,3 +4124,109 @@ fn apply_node_style_wires_3d_perspective_and_canvas_preserves_3d_through_wrapper
         "selected 3D widget must render the 3D badge on its selection frame"
     );
 }
+
+#[test]
+fn unified_titlebar_mounts_traffic_light_clearance_guide_and_backdrop_enables_checkerboard() {
+    use crate::description::{Screen, ScreenPresentation, WindowBackdrop, WindowChrome};
+
+    let proj = Project::new("Chrome Canvas");
+    let proj_sig = Signal::new(proj);
+    let active_screen = Signal::new(0);
+    let undo = Rc::new(RefCell::new(UndoStack::new()));
+    let toasts = ToastHost::new();
+    let canvas = CanvasState::new(proj_sig.clone(), active_screen.clone(), undo, toasts);
+
+    // Default project mounts neither clearance guide nor transparency checkerboard.
+    let mut default_tree = ViewTree::new(canvas.build_active()).expect("default canvas tree");
+    default_tree
+        .compute_layout(1000.0, 700.0)
+        .expect("default layout");
+    assert!(
+        default_tree
+            .find_view_by_key("traffic-light-clearance-guide")
+            .is_none(),
+        "default project must not show traffic-light clearance guide"
+    );
+    assert!(
+        default_tree
+            .find_view_by_key("transparent-checkerboard")
+            .is_none(),
+        "default opaque project must not show transparency checkerboard"
+    );
+
+    // Enabling unified_titlebar + Sidebar backdrop mounts both non-interactive guide & checkerboard.
+    proj_sig.update(|p| {
+        p.window_chrome = WindowChrome {
+            unified_titlebar: true,
+            traffic_light_inset: Some([20.0, 16.0]),
+            backdrop: WindowBackdrop::Sidebar,
+            floating_utility: false,
+        };
+    });
+    let mut chrome_tree = ViewTree::new(canvas.build_active()).expect("chrome canvas tree");
+    chrome_tree
+        .compute_layout(1000.0, 700.0)
+        .expect("chrome layout");
+    let guide_id = chrome_tree
+        .find_view_by_key("traffic-light-clearance-guide")
+        .expect("unified_titlebar must mount traffic-light clearance guide");
+    let guide_style = chrome_tree.get_style(guide_id).expect("guide style");
+    assert!(
+        !guide_style.pointer_events,
+        "clearance guide must be non-interactive (pointer_events: false)"
+    );
+    let guide_bounds = chrome_tree.get_bounds(guide_id).expect("guide bounds");
+    assert!(
+        guide_bounds.width >= 52.0 && guide_bounds.height >= 16.0,
+        "clearance guide collapsed: {guide_bounds:?}"
+    );
+    assert!(
+        chrome_tree
+            .find_view_by_key("transparent-checkerboard")
+            .is_some(),
+        "non-None WindowBackdrop must mount transparency checkerboard"
+    );
+
+    // Secondary Window screen with its own chrome mounts guide when active.
+    proj_sig.update(|p| {
+        p.window_chrome = WindowChrome::default();
+        let mut util = Screen::new("Inspector");
+        util.use_shell = false;
+        util.presentation = ScreenPresentation::Window {
+            title: Some("Inspector".into()),
+            open_on_launch: false,
+            allow_multiple: false,
+            resizable: true,
+            decorations: true,
+            transparent: false,
+            min_width: None,
+            min_height: None,
+            max_width: None,
+            max_height: None,
+            chrome: WindowChrome {
+                unified_titlebar: true,
+                traffic_light_inset: Some([12.0, 12.0]),
+                backdrop: WindowBackdrop::Hud,
+                floating_utility: true,
+            },
+        };
+        p.screens.push(util);
+    });
+    active_screen.set(1);
+    let mut sec_tree = ViewTree::new(canvas.build_active()).expect("secondary window canvas tree");
+    sec_tree
+        .compute_layout(1000.0, 700.0)
+        .expect("secondary layout");
+    assert!(
+        sec_tree
+            .find_view_by_key("traffic-light-clearance-guide")
+            .is_some(),
+        "secondary Window screen with unified_titlebar must mount clearance guide"
+    );
+    assert!(
+        sec_tree
+            .find_view_by_key("transparent-checkerboard")
+            .is_some(),
+        "secondary Window screen with Hud backdrop must mount checkerboard"
+    );
+}

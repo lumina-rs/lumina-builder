@@ -316,6 +316,66 @@ impl ThemeViewState {
                 .children(hc_rows),
         );
 
+        // System Preferences Card (Follow System Accent + Follow System Text Scale)
+        let follow_accent_sig = self.controls.synced_bool(
+            "__theme_follow_system_accent__",
+            project.follow_system_accent,
+        );
+        let follow_scale_sig = self.controls.synced_bool(
+            "__theme_follow_system_text_scale__",
+            project.follow_system_text_scale,
+        );
+        let sys_prefs_rows: Vec<View> = vec![
+            label("SYSTEM PREFERENCES").caption().build(),
+            vstack([
+                widgets::toggle(&follow_accent_sig, "Follow System Accent")
+                    .theme(&*theme)
+                    .on_change(clone!([self => st], move |checked: bool| {
+                        st.set_follow_system_accent(checked);
+                    }))
+                    .build()
+                    .key("theme-follow-system-accent"),
+                label("Tint controls with the operating system accent color when available.")
+                    .caption()
+                    .tertiary()
+                    .wrap()
+                    .build(),
+            ])
+            .gap(Space::Px(2.0))
+            .build(),
+            vstack([
+                widgets::toggle(&follow_scale_sig, "Follow System Text Scale")
+                    .theme(&*theme)
+                    .on_change(clone!([self => st], move |checked: bool| {
+                        st.set_follow_system_text_scale(checked);
+                    }))
+                    .build()
+                    .key("theme-follow-system-text-scale"),
+                label("Scale typography with operating system text size preferences.")
+                    .caption()
+                    .tertiary()
+                    .wrap()
+                    .build(),
+            ])
+            .gap(Space::Px(2.0))
+            .build(),
+        ];
+        items.push(
+            View::new()
+                .key("theme-system-prefs-card")
+                .style(
+                    Style::new()
+                        .column()
+                        .gap(Space::Sm)
+                        .padding(Space::Sm)
+                        .margin_edges(0.0, 8.0, 8.0, 8.0)
+                        .background(tc.surface_elevated)
+                        .border(1.0, tc.border)
+                        .corner_radius(Radius::Md),
+                )
+                .children(sys_prefs_rows),
+        );
+
         // Active Theme Card
         let override_count = doc.override_count();
         let active_heading = if active_layer == ThemeLayer::HighContrast {

@@ -6884,6 +6884,7 @@ fn granular_rebuild_isolation_and_scaling() {
             min_height: Some(400.0),
             max_width: Some(640.0),
             max_height: Some(900.0),
+            chrome: crate::description::WindowChrome::default(),
         };
         let mut close_btn = WidgetNode::new(Widget::Button {
             text: "Close".into(),
@@ -6911,6 +6912,7 @@ fn granular_rebuild_isolation_and_scaling() {
             min_height: None,
             max_width: None,
             max_height: None,
+            chrome: crate::description::WindowChrome::default(),
         };
         let mut dismiss_btn = WidgetNode::new(Widget::Button {
             text: "Dismiss".into(),
@@ -7165,6 +7167,177 @@ fn granular_rebuild_isolation_and_scaling() {
                 return;
             };
             assert_eq!(src, &formatted, "3D {name} is not rustfmt-clean");
+        }
+    }
+
+    #[test]
+    fn window_chrome_and_system_prefs_export_rustfmt_clean_with_zero_default_boilerplate() {
+        use crate::description::{
+            HighContrastMode, Screen, ScreenPresentation, WindowBackdrop, WindowChrome,
+        };
+
+        // 1. Default project emits zero window chrome or system preference boilerplate.
+        let default_proj = Project::new("DefaultChromeCheck");
+        let default_gen = generate(&default_proj).expect("default export succeeds");
+        assert!(
+            !default_gen.main_rs.contains(".macos_chrome("),
+            "default project must not emit .macos_chrome:\n{}",
+            default_gen.main_rs
+        );
+        assert!(
+            !default_gen.main_rs.contains(".follow_system_accent("),
+            "default project must not emit .follow_system_accent:\n{}",
+            default_gen.main_rs
+        );
+        assert!(
+            !default_gen.main_rs.contains(".follow_system_text_scale("),
+            "default project must not emit .follow_system_text_scale:\n{}",
+            default_gen.main_rs
+        );
+
+        // 2. Non-default primary chrome + secondary window chrome + both system preference flags.
+        let mut proj = Project::new("ChromeAndPrefsApp");
+        proj.window_chrome = WindowChrome {
+            unified_titlebar: true,
+            traffic_light_inset: Some([18.0, 16.0]),
+            backdrop: WindowBackdrop::UnderWindow,
+            floating_utility: false,
+        };
+        proj.follow_system_accent = true;
+        proj.follow_system_text_scale = false;
+
+        let mut palette = Screen::new("Inspector");
+        palette.width = 360.0;
+        palette.height = 540.0;
+        palette.use_shell = false;
+        palette.presentation = ScreenPresentation::Window {
+            title: Some("Inspector".into()),
+            open_on_launch: true,
+            allow_multiple: false,
+            resizable: true,
+            decorations: true,
+            transparent: false,
+            min_width: None,
+            min_height: None,
+            max_width: None,
+            max_height: None,
+            chrome: WindowChrome {
+                unified_titlebar: true,
+                traffic_light_inset: None,
+                backdrop: WindowBackdrop::Hud,
+                floating_utility: true,
+            },
+        };
+        proj.screens.push(palette);
+
+        let generated = generate(&proj).expect("chrome + prefs export must succeed");
+        assert!(
+            generated.main_rs.contains(".follow_system_accent(true)"),
+            "main.rs missing .follow_system_accent(true):\n{}",
+            generated.main_rs
+        );
+        assert!(
+            generated
+                .main_rs
+                .contains(".follow_system_text_scale(false)"),
+            "main.rs missing .follow_system_text_scale(false):\n{}",
+            generated.main_rs
+        );
+        assert!(
+            generated.main_rs.contains(".transparent(true)"),
+            "main.rs must enable .transparent(true) when backdrop is active:\n{}",
+            generated.main_rs
+        );
+        assert!(
+            generated
+                .main_rs
+                .contains(".macos_chrome(MacosWindowChrome::build(|c| {"),
+            "main.rs missing .macos_chrome:\n{}",
+            generated.main_rs
+        );
+        assert!(
+            generated.main_rs.contains(
+                "c.titlebar = Some(MacosTitlebarStyle::unified().with_traffic_light_inset(18.0, 16.0));"
+            ),
+            "main.rs missing primary titlebar + inset:\n{}",
+            generated.main_rs
+        );
+        assert!(
+            generated.main_rs.contains("MacosVibrancy::new(")
+                && generated
+                    .main_rs
+                    .contains("MacosVibrancyMaterial::UnderWindowBackground"),
+            "main.rs missing primary vibrancy:\n{}",
+            generated.main_rs
+        );
+        assert!(
+            generated.index_html.contains("background: transparent;"),
+            "index.html must use transparent background when backdrop is active:\n{}",
+            generated.index_html
+        );
+        assert!(
+            generated.ui_rs.contains(".transparent(true)")
+                && generated
+                    .ui_rs
+                    .contains(".macos_chrome(MacosWindowChrome::build(|c| {"),
+            "ui.rs secondary WindowSpec missing transparent/macos_chrome:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("c.titlebar = Some(MacosTitlebarStyle::unified());"),
+            "ui.rs secondary WindowSpec missing unified titlebar:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated.ui_rs.contains(
+                "c.vibrancy = Some(MacosVibrancy::new(MacosVibrancyMaterial::HudWindow));"
+            ),
+            "ui.rs secondary WindowSpec missing HudWindow vibrancy:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains("c.utility = Some(MacosUtilityWindow::floating());"),
+            "ui.rs secondary WindowSpec missing floating utility:\n{}",
+            generated.ui_rs
+        );
+
+        for (name, src) in [
+            ("ui.rs", &generated.ui_rs),
+            ("app.rs", &generated.app_rs),
+            ("main.rs", &generated.main_rs),
+        ] {
+            let Some(formatted) = rustfmt(src) else {
+                return;
+            };
+            assert_eq!(src, &formatted, "chrome+prefs {name} is not rustfmt-clean");
+        }
+
+        // 3. Single modifier combinations & HighContrastMode::Off + long-decimal inset stay rustfmt-clean.
+        for (hc_mode, accent, scale, inset) in [
+            (HighContrastMode::Off, true, true, Some([120.25, 110.75])),
+            (HighContrastMode::Off, false, false, None),
+            (HighContrastMode::Off, true, false, None),
+            (HighContrastMode::BuiltIn, true, true, None),
+        ] {
+            let mut variant = Project::new("PrefsCombo");
+            variant.high_contrast_mode = hc_mode;
+            variant.follow_system_accent = accent;
+            variant.follow_system_text_scale = scale;
+            if let Some(xy) = inset {
+                variant.window_chrome.unified_titlebar = true;
+                variant.window_chrome.traffic_light_inset = Some(xy);
+            }
+            let out = generate(&variant).expect("variant export succeeds");
+            if let Some(formatted) = rustfmt(&out.main_rs) {
+                assert_eq!(
+                    out.main_rs, formatted,
+                    "variant (hc={hc_mode:?}, accent={accent}, scale={scale}, inset={inset:?}) main.rs is not rustfmt-clean"
+                );
+            }
         }
     }
 }

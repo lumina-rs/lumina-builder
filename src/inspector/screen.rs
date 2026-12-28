@@ -16,9 +16,9 @@ use crate::canvas::resolve_project_theme;
 use crate::description::{
     Artboard, CustomPreset, DEVICE_PRESETS, DeviceCategory, LayoutDirection, NavTransitionKind,
     NodeStyle, Project, ProjectClosePolicy, QUICK_SCREEN_PRESETS, ResponsiveSizeClass, Screen,
-    Widget, WidgetNode,
+    Widget, WidgetNode, WindowBackdrop,
 };
-use crate::validation::SCREEN_SIZE;
+use crate::validation::{SCREEN_SIZE, TRAFFIC_LIGHT_INSET};
 
 use super::reactions::{
     build_project_guard_list, build_project_shortcut_list, build_project_toast_list,
@@ -834,6 +834,133 @@ pub(super) fn build_screen_inspector(
     .build()
     .fill_width();
 
+    // Primary Window Chrome (unified titlebar, traffic-light inset, behind-window backdrop)
+    let chrome = proj.window_chrome;
+    let unified_sig = cache.synced_bool("__project_chrome_unified__", chrome.unified_titlebar);
+    let unified_toggle = lumina_ui::overlay::Tooltip::new(
+        "Extends app content into a transparent top titlebar area without the native title text",
+    )
+    .trigger(
+        widgets::toggle(&unified_sig, "Unified Titlebar")
+            .theme(theme)
+            .on_change(clone!([doc], move |checked: bool| {
+                doc.update_project(move |p| {
+                    p.window_chrome.unified_titlebar = checked;
+                    if !checked {
+                        p.window_chrome.traffic_light_inset = None;
+                    }
+                });
+            }))
+            .build()
+            .key("inspector-window-chrome-unified"),
+    )
+    .build();
+
+    let mut chrome_children: Vec<View> = vec![
+        label("Window Chrome")
+            .caption()
+            .weight(FontWeight::SemiBold)
+            .build(),
+        unified_toggle,
+    ];
+
+    if chrome.unified_titlebar {
+        let [ix, iy] = chrome.effective_traffic_light_inset();
+        let ix_num = cache.number("__project_chrome_inset_x__", ix);
+        let iy_num = cache.number("__project_chrome_inset_y__", iy);
+        let ix_col = vstack(vec![
+            label("X").caption().build(),
+            widgets::number_input(&ix_num)
+                .range(TRAFFIC_LIGHT_INSET.min, TRAFFIC_LIGHT_INSET.max)
+                .step(1.0)
+                .on_change(clone!([doc], move |val: f32| {
+                    let clamped = val.clamp(TRAFFIC_LIGHT_INSET.min, TRAFFIC_LIGHT_INSET.max);
+                    doc.update_project(move |p| {
+                        let [_, cur_y] = p.window_chrome.effective_traffic_light_inset();
+                        p.window_chrome.traffic_light_inset = Some([clamped, cur_y]);
+                    });
+                }))
+                .build()
+                .key("inspector-window-chrome-inset-x")
+                .fill_width(),
+        ])
+        .gap(Space::Px(2.0))
+        .build()
+        .flex_fill();
+        let iy_col = vstack(vec![
+            label("Y").caption().build(),
+            widgets::number_input(&iy_num)
+                .range(TRAFFIC_LIGHT_INSET.min, TRAFFIC_LIGHT_INSET.max)
+                .step(1.0)
+                .on_change(clone!([doc], move |val: f32| {
+                    let clamped = val.clamp(TRAFFIC_LIGHT_INSET.min, TRAFFIC_LIGHT_INSET.max);
+                    doc.update_project(move |p| {
+                        let [cur_x, _] = p.window_chrome.effective_traffic_light_inset();
+                        p.window_chrome.traffic_light_inset = Some([cur_x, clamped]);
+                    });
+                }))
+                .build()
+                .key("inspector-window-chrome-inset-y")
+                .fill_width(),
+        ])
+        .gap(Space::Px(2.0))
+        .build()
+        .flex_fill();
+        chrome_children.push(
+            vstack(vec![
+                label("Traffic-Light Inset").caption().build(),
+                hstack(vec![ix_col, iy_col])
+                    .gap(Space::Sm)
+                    .build()
+                    .fill_width(),
+                label("Sets window-control clearance from the top-left corner and previews it on the canvas.")
+                    .caption()
+                    .tertiary()
+                    .wrap()
+                    .build(),
+            ])
+            .gap(Space::Xs)
+            .build()
+            .fill_width(),
+        );
+    }
+
+    let backdrop_state = cache.select_index("__project_chrome_backdrop__", chrome.backdrop.index());
+    let backdrop_opts: Vec<SelectOption> = WindowBackdrop::ALL
+        .iter()
+        .copied()
+        .map(|kind| {
+            select_option(kind.label()).on_select(clone!([doc], move || {
+                doc.update_project(move |p| {
+                    p.window_chrome.backdrop = kind;
+                });
+            }))
+        })
+        .collect();
+    chrome_children.push(
+        vstack(vec![
+            label("Window Backdrop").caption().build(),
+            select_items_with_state(&backdrop_opts, &backdrop_state)
+                .theme(theme)
+                .build()
+                .key("inspector-window-chrome-backdrop")
+                .fill_width(),
+        ])
+        .gap(Space::Xs)
+        .build()
+        .fill_width(),
+    );
+    if !chrome.backdrop.is_none() {
+        chrome_children.push(
+            label("Window transparency is enabled automatically while a backdrop is active.")
+                .caption()
+                .tertiary()
+                .wrap()
+                .build(),
+        );
+    }
+    let window_chrome_group = vstack(chrome_children).gap(Space::Xs).build().fill_width();
+
     let mut artboard_items = vec![
         size_class_row,
         dims_row,
@@ -846,6 +973,8 @@ pub(super) fn build_screen_inspector(
         logical_edges_toggle,
         i18n_group,
         transparent_window_row,
+        divider().build(),
+        window_chrome_group,
     ];
     let target_w = screen.width;
     let target_h = screen.height;

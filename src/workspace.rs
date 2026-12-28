@@ -1856,7 +1856,8 @@ impl Workspace {
         let (vp_w, vp_h) = self.preview.viewport_size();
         let win_w = (vp_w.max(320.0).round() as u32).saturating_add(48).max(360);
         let win_h = (vp_h.max(320.0).round() as u32).saturating_add(96).max(420);
-        let proj_name = self.project.get_untracked().metadata.name;
+        let proj = self.project.get_untracked();
+        let proj_name = proj.metadata.name.clone();
         let title = if proj_name.trim().is_empty() {
             "Live Preview \u{2014} Untitled".to_string()
         } else {
@@ -1870,9 +1871,10 @@ impl Workspace {
         self.preview.active.set(false);
 
         let ws_close = self.clone();
-        let spec = lumina_ui::WindowSpec::new(title)
+        let mut spec = lumina_ui::WindowSpec::new(title)
             .size(win_w, win_h)
             .min_size(360, 420)
+            .transparent(proj.is_primary_window_transparent())
             .on_close(move || {
                 ws_close.preview_window.set(None);
                 ws_close.preview.detached.set(false);
@@ -1881,6 +1883,9 @@ impl Workspace {
                 }
                 true
             });
+        if let Some(macos_chrome) = proj.window_chrome.to_macos_chrome() {
+            spec = spec.macos_chrome(macos_chrome);
+        }
 
         let ws_win = self.clone();
         let win_id = wm.open_window(spec, move |_cx| {

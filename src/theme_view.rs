@@ -426,6 +426,26 @@ impl ThemeViewState {
         }
     }
 
+    /// Updates [`Project::follow_system_accent`] as an undoable edit.
+    pub fn set_follow_system_accent(&self, enabled: bool) {
+        if self.project.get_untracked().follow_system_accent == enabled {
+            return;
+        }
+        edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+            p.follow_system_accent = enabled;
+        });
+    }
+
+    /// Updates [`Project::follow_system_text_scale`] as an undoable edit.
+    pub fn set_follow_system_text_scale(&self, enabled: bool) {
+        if self.project.get_untracked().follow_system_text_scale == enabled {
+            return;
+        }
+        edit::commit(&self.project, &self.undo, &self.toasts, |p| {
+            p.follow_system_text_scale = enabled;
+        });
+    }
+
     /// Switches the project between [`AppearanceMode::Single`] (fixed single
     /// theme) and [`AppearanceMode::Adaptive`] (follows OS Light/Dark).
     ///

@@ -143,6 +143,37 @@ pub(crate) fn resolve_project_theme_for_pole(project: &Project, dark: bool) -> R
     resolve_app_theme(&project.app_theme)
 }
 
+/// Resolves `project`'s active theme using native `with_accent` constructors
+/// when available (`Frosted`, `Obsidian`, `Glass`, `Default`, `Ember`,
+/// `Solstice`), returning `None` for custom or non-accented built-in themes so
+/// callers can fall back to `ThemeConfig` accent cascading.
+pub(crate) fn resolve_project_theme_with_accent(
+    project: &Project,
+    dark: bool,
+    accent: Color,
+) -> Option<Rc<dyn Theme>> {
+    if project.app_theme == AppTheme::Custom {
+        return None;
+    }
+    let use_dark = project.is_adaptive() && dark;
+    let effective = if use_dark {
+        project.effective_dark_app_theme()
+    } else {
+        project.app_theme.clone()
+    };
+    let theme: Rc<dyn Theme> = match effective {
+        AppTheme::Frosted => Rc::new(lumina_ui::theme::FrostedTheme::with_accent(accent)),
+        AppTheme::Obsidian => Rc::new(lumina_ui::theme::ObsidianTheme::with_accent(accent)),
+        AppTheme::GlassLight => Rc::new(lumina_ui::theme::GlassTheme::with_accent(accent)),
+        AppTheme::GlassDark => Rc::new(lumina_ui::theme::GlassTheme::dark_with_accent(accent)),
+        AppTheme::Default => Rc::new(lumina_ui::theme::DefaultTheme::with_accent(accent)),
+        AppTheme::Ember => Rc::new(lumina_ui::theme::EmberTheme::with_accent(accent)),
+        AppTheme::Solstice => Rc::new(lumina_ui::theme::SolsticeTheme::with_accent(accent)),
+        _ => return None,
+    };
+    Some(theme)
+}
+
 /// Resolves the active theme for `project` when OS Increased / High Contrast is
 /// active, honoring [`Project::high_contrast_mode`]:
 /// - [`HighContrastMode::Off`]: keeps the regular theme.

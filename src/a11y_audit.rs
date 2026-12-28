@@ -20,7 +20,9 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 
 use lumina::{Color, ColorMatrix, Filter, FilterChain};
-use lumina_ui::theme::{Theme, ThemeConfig, contrast_ratio};
+use lumina_ui::theme::{
+    Theme, ThemeConfig, ThemePolarity, best_ink, contrast_ratio, derive_focus_ring, retint_hue,
+};
 
 use crate::description::{
     AccessibleRole, NodeStyle, Project, ResponsiveSizeClass, Screen, ScreenPresentation,
@@ -189,6 +191,153 @@ impl ColorVisionMode {
 // Accessibility Simulation Modes (§4.3)
 // =============================================================================
 
+/// Preset text-scale multipliers for live OS text-scaling simulation
+/// (`0.4.0` `SystemPreferences::text_scale` / `TypeScale::scaled`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextScalePreset {
+    Scale85,
+    #[default]
+    Scale100,
+    Scale125,
+    Scale150,
+    Scale200,
+}
+
+impl TextScalePreset {
+    /// All selectable text-scale presets in ascending order.
+    pub const ALL: [Self; 5] = [
+        Self::Scale85,
+        Self::Scale100,
+        Self::Scale125,
+        Self::Scale150,
+        Self::Scale200,
+    ];
+
+    /// Scale multiplier passed to `TypeScale::scaled`.
+    pub const fn factor(self) -> f32 {
+        match self {
+            Self::Scale85 => 0.85,
+            Self::Scale100 => 1.0,
+            Self::Scale125 => 1.25,
+            Self::Scale150 => 1.5,
+            Self::Scale200 => 2.0,
+        }
+    }
+
+    /// Plain-language percentage label shown in the Accessibility popover and toolbar.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Scale85 => "85%",
+            Self::Scale100 => "100%",
+            Self::Scale125 => "125%",
+            Self::Scale150 => "150%",
+            Self::Scale200 => "200%",
+        }
+    }
+
+    /// Returns `true` when at the default `100%` scale.
+    pub const fn is_default(self) -> bool {
+        matches!(self, Self::Scale100)
+    }
+
+    /// Index into [`ALL`](Self::ALL).
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Scale85 => 0,
+            Self::Scale100 => 1,
+            Self::Scale125 => 2,
+            Self::Scale150 => 3,
+            Self::Scale200 => 4,
+        }
+    }
+}
+
+/// Preset operating-system accent colors for live accent preview simulation
+/// (`0.4.0` `SystemPreferences::accent_color` / `ThemeContext::follow_system_accent`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SystemAccentPreset {
+    #[default]
+    ThemeDefault,
+    Blue,
+    Purple,
+    Pink,
+    Orange,
+    Green,
+    Graphite,
+}
+
+impl SystemAccentPreset {
+    /// All selectable system accent preview presets in UI order.
+    pub const ALL: [Self; 7] = [
+        Self::ThemeDefault,
+        Self::Blue,
+        Self::Purple,
+        Self::Pink,
+        Self::Orange,
+        Self::Green,
+        Self::Graphite,
+    ];
+
+    /// Plain-language label shown in selectors and tooltips.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ThemeDefault => "Theme Default",
+            Self::Blue => "Blue",
+            Self::Purple => "Purple",
+            Self::Pink => "Pink",
+            Self::Orange => "Orange",
+            Self::Green => "Green",
+            Self::Graphite => "Graphite",
+        }
+    }
+
+    /// Compact label for toolbar summaries and pills.
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::ThemeDefault => "Default",
+            Self::Blue => "Blue",
+            Self::Purple => "Purple",
+            Self::Pink => "Pink",
+            Self::Orange => "Orange",
+            Self::Green => "Green",
+            Self::Graphite => "Graphite",
+        }
+    }
+
+    /// Preview accent color (`None` keeps the theme's own designed accent).
+    pub const fn color(self) -> Option<Color> {
+        match self {
+            Self::ThemeDefault => None,
+            Self::Blue => Some(Color::hex(0x007AFF)),
+            Self::Purple => Some(Color::hex(0x953D96)),
+            Self::Pink => Some(Color::hex(0xE83E8C)),
+            Self::Orange => Some(Color::hex(0xF7821B)),
+            Self::Green => Some(Color::hex(0x28CD41)),
+            Self::Graphite => Some(Color::hex(0x8E8E93)),
+        }
+    }
+
+    /// Returns `true` when set to [`Self::ThemeDefault`].
+    pub const fn is_default(self) -> bool {
+        matches!(self, Self::ThemeDefault)
+    }
+
+    /// Index into [`ALL`](Self::ALL).
+    pub const fn index(self) -> usize {
+        match self {
+            Self::ThemeDefault => 0,
+            Self::Blue => 1,
+            Self::Purple => 2,
+            Self::Pink => 3,
+            Self::Orange => 4,
+            Self::Green => 5,
+            Self::Graphite => 6,
+        }
+    }
+}
+
 /// Live accessibility simulation settings shared across Live Preview and Canvas.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AccessibilitySimulation {
@@ -201,7 +350,12 @@ pub struct AccessibilitySimulation {
     /// Applies system high contrast (`HighContrastTheme` light/dark) to the design.
     pub high_contrast: bool,
     /// Scales design typography to 200% (`WCAG 1.4.4 Resize Text`) inside the artboard.
+    /// Kept synchronized with `text_scale == TextScalePreset::Scale200` for backwards compatibility.
     pub large_text: bool,
+    /// Live OS text-scale simulation preset (`85%`–`200%`).
+    pub text_scale: TextScalePreset,
+    /// Live OS accent-color preview preset (`Theme Default`, `Blue`, `Purple`, etc.).
+    pub system_accent: SystemAccentPreset,
     /// Live GPU color vision deficiency simulation filter.
     pub color_vision: ColorVisionMode,
     /// Simulates Right-to-Left (RTL) layout and text direction on the live canvas & preview.
@@ -215,12 +369,37 @@ pub struct AccessibilitySimulation {
 }
 
 impl AccessibilitySimulation {
+    /// Effective text-scale preset, treating legacy `large_text: true` as `200%`
+    /// when `text_scale` is still at its default `100%`.
+    pub const fn effective_text_scale(&self) -> TextScalePreset {
+        match self.text_scale {
+            TextScalePreset::Scale100 if self.large_text => TextScalePreset::Scale200,
+            preset => preset,
+        }
+    }
+
+    /// Sets the active text-scale preset and keeps [`large_text`](Self::large_text) in sync.
+    pub fn set_text_scale(&mut self, preset: TextScalePreset) {
+        self.text_scale = preset;
+        self.large_text = preset == TextScalePreset::Scale200;
+    }
+
+    /// Toggles between `100%` and `200%` text scaling.
+    pub fn toggle_large_text(&mut self) {
+        if self.effective_text_scale() == TextScalePreset::Scale200 {
+            self.set_text_scale(TextScalePreset::Scale100);
+        } else {
+            self.set_text_scale(TextScalePreset::Scale200);
+        }
+    }
+
     /// Returns `true` when any simulation mode is currently enabled.
     pub fn is_any_active(&self) -> bool {
         self.screen_reader
             || self.reduced_motion
             || self.high_contrast
-            || self.large_text
+            || !self.effective_text_scale().is_default()
+            || !self.system_accent.is_default()
             || self.color_vision != ColorVisionMode::Normal
             || self.rtl_preview
             || self.preview_locale.is_some()
@@ -230,16 +409,17 @@ impl AccessibilitySimulation {
     /// Returns `true` when any canvas-applicable visual simulation is enabled.
     pub fn is_canvas_simulation_active(&self) -> bool {
         self.high_contrast
-            || self.large_text
+            || !self.effective_text_scale().is_default()
+            || !self.system_accent.is_default()
             || self.color_vision != ColorVisionMode::Normal
             || self.rtl_preview
             || self.preview_locale.is_some()
             || self.pseudolocalize
     }
 
-    /// Effective text scale factor (`2.0` when `large_text` is active, else `1.0`).
+    /// Effective text scale factor (`0.85`, `1.0`, `1.25`, `1.5`, or `2.0`).
     pub const fn font_scale(&self) -> f32 {
-        if self.large_text { 2.0 } else { 1.0 }
+        self.effective_text_scale().factor()
     }
 
     /// Short human-readable summary of active simulation modes for status badges.
@@ -254,8 +434,12 @@ impl AccessibilitySimulation {
         if self.high_contrast {
             parts.push("High Contrast".into());
         }
-        if self.large_text {
-            parts.push("200% Text".into());
+        let scale = self.effective_text_scale();
+        if !scale.is_default() {
+            parts.push(format!("{} Text", scale.label()));
+        }
+        if !self.system_accent.is_default() {
+            parts.push(format!("{} Accent", self.system_accent.short_label()));
         }
         if self.color_vision != ColorVisionMode::Normal {
             parts.push(self.color_vision.short_label().into());
@@ -274,8 +458,85 @@ impl AccessibilitySimulation {
     }
 }
 
+/// Applies a simulated OS accent color to a [`ThemeConfig`] snapshot, matching
+/// `lumina-ui`'s accent cascade while preserving the theme's polarity and
+/// surface language.
+fn apply_preview_accent_to_config(cfg: &mut ThemeConfig, base: &dyn Theme, accent: Color) {
+    let is_dark = ThemePolarity::from_background(base.colors().background) == ThemePolarity::Dark;
+    let on_accent = best_ink(accent);
+    let hover = if is_dark {
+        accent.lighten(0.08)
+    } else {
+        accent.darken(0.08)
+    };
+    let pressed = if is_dark {
+        accent.darken(0.08)
+    } else {
+        accent.darken(0.15)
+    };
+
+    cfg.colors.primary = accent;
+    cfg.colors.selection = accent.with_alpha(base.colors().selection.alpha());
+    cfg.colors.focus_ring = derive_focus_ring(accent, cfg.colors.surface);
+    cfg.focus_ring.color = accent.with_alpha(base.focus_ring().color.alpha());
+
+    if cfg.button.primary_surface.is_some() && cfg.button.primary_background.is_none() {
+        if let Some(ref mut surf) = cfg.button.primary_surface {
+            for (c, _) in &mut surf.fill {
+                *c = retint_hue(*c, accent);
+            }
+            if let Some(ref mut hf) = surf.hover_fill {
+                for (c, _) in hf {
+                    *c = retint_hue(*c, hover);
+                }
+            }
+            if let Some(ref mut pf) = surf.pressed_fill {
+                for (c, _) in pf {
+                    *c = retint_hue(*c, pressed);
+                }
+            }
+        }
+    } else {
+        cfg.button.primary_background = Some(accent);
+        cfg.button.primary_hover = Some(hover);
+        cfg.button.primary_pressed = Some(pressed);
+        cfg.button.primary_text = Some(on_accent);
+    }
+    cfg.button.secondary_text = Some(accent);
+
+    cfg.text_input.focus_border_color = Some(accent);
+    cfg.text_input.cursor_color = Some(accent);
+    cfg.text_input.selection_color = Some(cfg.colors.selection);
+
+    cfg.checkbox.checked_background = Some(accent);
+    cfg.checkbox.check_color = Some(on_accent);
+    cfg.slider.track_fill = Some(accent);
+
+    cfg.list.selected_background = Some(accent);
+    cfg.list.selected_text = Some(on_accent);
+    cfg.tabs.indicator_color = Some(accent);
+    cfg.tabs.active_text = Some(accent);
+    cfg.menu.hover_background = Some(accent);
+    cfg.menu.selected_background = Some(accent);
+    cfg.menu.selected_text = Some(on_accent);
+    cfg.menu.selected_shortcut_color = Some(on_accent.with_alpha(0.75));
+    cfg.menu.selected_chevron_color = Some(on_accent);
+
+    cfg.toggle.on_color = Some(accent);
+    cfg.toggle.on_hover_color = Some(hover);
+    cfg.toggle.on_knob_color = Some(on_accent);
+    cfg.radio.checked_border = Some(accent);
+    cfg.radio.dot_color = Some(accent);
+    cfg.progress.fill_color = Some(accent);
+    cfg.progress.spinner_color = Some(accent);
+
+    cfg.split_view.divider_hover_color = Some(accent.with_alpha(0.30));
+    cfg.split_view.divider_drag_color = Some(accent);
+    cfg.table.resize_handle_color = Some(accent.with_alpha(0.40));
+}
+
 /// Resolves the rendered app theme for `project` with active accessibility
-/// simulation modes (`high_contrast` and `large_text` 200% scale) applied.
+/// simulation modes (`high_contrast`, `system_accent`, and `text_scale`) applied.
 /// Color-vision deficiency simulation is applied at the compositor level via
 /// whole-artboard GPU [`Filter::ColorMatrix`] (`ColorVisionMode::to_filter_chain`).
 pub fn resolve_simulated_theme(
@@ -283,23 +544,54 @@ pub fn resolve_simulated_theme(
     dark: bool,
     sim: &AccessibilitySimulation,
 ) -> Rc<dyn Theme> {
-    let base: Rc<dyn Theme> = if sim.high_contrast {
-        crate::canvas::resolve_project_high_contrast_theme(project, dark)
+    let preview_accent = if sim.high_contrast {
+        None
     } else {
-        crate::canvas::resolve_project_theme_for_pole(project, dark)
+        sim.system_accent.color()
     };
 
-    if !sim.large_text {
+    let (base, accent_applied): (Rc<dyn Theme>, bool) = if sim.high_contrast {
+        (
+            crate::canvas::resolve_project_high_contrast_theme(project, dark),
+            true,
+        )
+    } else if let Some(accent) = preview_accent {
+        match crate::canvas::resolve_project_theme_with_accent(project, dark, accent) {
+            Some(tinted) => (tinted, true),
+            None => (
+                crate::canvas::resolve_project_theme_for_pole(project, dark),
+                false,
+            ),
+        }
+    } else {
+        (
+            crate::canvas::resolve_project_theme_for_pole(project, dark),
+            true,
+        )
+    };
+
+    let k = sim.font_scale();
+    let needs_scale = (k - 1.0).abs() > f32::EPSILON;
+    let needs_accent_fallback = preview_accent.is_some() && !accent_applied;
+
+    if !needs_scale && !needs_accent_fallback {
         return base;
     }
 
     let mut cfg = ThemeConfig::from_theme(base.as_ref());
-    let k = sim.font_scale();
-    cfg.type_scale.ramp = cfg.type_scale.ramp.scaled(k);
-    // Keep control heights comfortably legible while preserving layout stress so
-    // designers immediately spot fixed-height clipping at 200% text scale.
-    cfg.list.item_height *= 1.45;
-    cfg.menu.item_height *= 1.45;
+    if let Some(accent) = preview_accent.filter(|_| needs_accent_fallback) {
+        apply_preview_accent_to_config(&mut cfg, base.as_ref(), accent);
+    }
+    if needs_scale {
+        cfg.type_scale.ramp = cfg.type_scale.ramp.scaled(k);
+        if k > 1.0 {
+            // Keep control rows comfortably legible while preserving layout stress so
+            // designers immediately spot fixed-height clipping at larger text scales.
+            let row_mul = 1.0 + (k - 1.0) * 0.45;
+            cfg.list.item_height *= row_mul;
+            cfg.menu.item_height *= row_mul;
+        }
+    }
     Rc::new(cfg.into_theme())
 }
 

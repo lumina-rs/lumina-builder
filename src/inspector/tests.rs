@@ -2166,6 +2166,7 @@ fn screen_inspector_window_presentation_and_close_behavior_layout_cleanly() {
             min_height: Some(240.0),
             max_width: Some(960.0),
             max_height: Some(800.0),
+            chrome: crate::description::WindowChrome::default(),
         };
         proj.screens.push(win_screen);
 
@@ -2357,5 +2358,150 @@ fn style_inspector_3d_perspective_section_collapsed_by_default_and_layouts_clean
                 "width={inspector_width}: '{left_key}' ({lb:?}) overlapped '{right_key}' ({rb:?})"
             );
         }
+    }
+}
+
+#[test]
+fn window_chrome_inspector_controls_render_cleanly_on_primary_and_secondary_screens() {
+    use crate::description::{Screen, ScreenPresentation, WindowBackdrop, WindowChrome};
+
+    struct FlatMeasurer;
+    impl lumina::TextMeasurer for FlatMeasurer {
+        fn measure_text(
+            &mut self,
+            text: &str,
+            font_size: f32,
+            line_height: f32,
+            max_width: Option<f32>,
+            _font_weight: Option<u16>,
+            _font_family: Option<&str>,
+        ) -> (f32, f32) {
+            let w = (text.chars().count() as f32) * font_size * 0.55;
+            let lh = line_height.max(font_size * 1.3);
+            if let Some(mw) = max_width
+                && w > mw
+                && mw > 1.0
+            {
+                let lines = (w / mw).ceil().max(1.0);
+                (mw, lines * lh)
+            } else {
+                (w, lh)
+            }
+        }
+    }
+
+    for inspector_width in [260.0_f32, 300.0_f32] {
+        // 1. Primary screen with Window Chrome enabled (unified titlebar + inset + backdrop).
+        lumina_ui::reset_build_ids();
+        let mut proj = Project::new("Chrome App");
+        proj.window_chrome = WindowChrome {
+            unified_titlebar: true,
+            traffic_light_inset: Some([16.0, 14.0]),
+            backdrop: WindowBackdrop::UnderWindow,
+            floating_utility: false,
+        };
+        let mut win_screen = Screen::new("Utility");
+        win_screen.use_shell = false;
+        win_screen.presentation = ScreenPresentation::Window {
+            title: Some("Inspector".into()),
+            open_on_launch: true,
+            allow_multiple: false,
+            resizable: true,
+            decorations: true,
+            transparent: false,
+            min_width: None,
+            min_height: None,
+            max_width: None,
+            max_height: None,
+            chrome: WindowChrome {
+                unified_titlebar: true,
+                traffic_light_inset: Some([12.0, 12.0]),
+                backdrop: WindowBackdrop::Hud,
+                floating_utility: true,
+            },
+        };
+        proj.screens.push(win_screen);
+
+        let project = Signal::new(proj);
+        let active_screen = Signal::new(0);
+        let selection = Signal::new(HashSet::new());
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let toasts = ToastHost::new();
+        let inspector = InspectorState::new(
+            project.clone(),
+            active_screen.clone(),
+            selection.clone(),
+            undo.clone(),
+            toasts.clone(),
+        );
+
+        let root = View::new()
+            .style(Style::new().width(inspector_width).height(3000.0))
+            .child(inspector.build());
+        let mut tree = ViewTree::new(root).expect("primary chrome inspector view");
+        tree.compute_layout_with_text(inspector_width, 3000.0, &mut FlatMeasurer)
+            .expect("primary chrome layout");
+
+        for key in [
+            "inspector-window-chrome-unified",
+            "inspector-window-chrome-inset-x",
+            "inspector-window-chrome-inset-y",
+            "inspector-window-chrome-backdrop",
+        ] {
+            let (_, b) = tree
+                .view_by_key(key)
+                .unwrap_or_else(|| panic!("width={inspector_width}: missing '{key}'"));
+            assert!(
+                b.width > 16.0 && b.height >= 16.0,
+                "width={inspector_width}: '{key}' collapsed: {b:?}"
+            );
+            assert!(
+                b.x >= -0.5 && b.x + b.width <= inspector_width + 1.0,
+                "width={inspector_width}: '{key}' overflowed: {b:?}"
+            );
+        }
+        let (_, ix_b) = tree.view_by_key("inspector-window-chrome-inset-x").unwrap();
+        let (_, iy_b) = tree.view_by_key("inspector-window-chrome-inset-y").unwrap();
+        assert!(
+            ix_b.x + ix_b.width <= iy_b.x + 0.5,
+            "width={inspector_width}: primary inset X ({ix_b:?}) overlapped Y ({iy_b:?})"
+        );
+
+        // 2. Secondary Window screen controls including Floating Utility Window.
+        lumina_ui::reset_build_ids();
+        active_screen.set(1);
+        let root2 = View::new()
+            .style(Style::new().width(inspector_width).height(3000.0))
+            .child(inspector.build());
+        let mut tree2 = ViewTree::new(root2).expect("secondary chrome inspector view");
+        tree2
+            .compute_layout_with_text(inspector_width, 3000.0, &mut FlatMeasurer)
+            .expect("secondary chrome layout");
+
+        for key in [
+            "inspector-window-unified-titlebar",
+            "inspector-window-inset-x",
+            "inspector-window-inset-y",
+            "inspector-window-backdrop",
+            "inspector-window-floating-utility",
+        ] {
+            let (_, b) = tree2
+                .view_by_key(key)
+                .unwrap_or_else(|| panic!("width={inspector_width}: missing '{key}'"));
+            assert!(
+                b.width > 16.0 && b.height >= 16.0,
+                "width={inspector_width}: '{key}' collapsed: {b:?}"
+            );
+            assert!(
+                b.x >= -0.5 && b.x + b.width <= inspector_width + 1.0,
+                "width={inspector_width}: '{key}' overflowed: {b:?}"
+            );
+        }
+        let (_, wix_b) = tree2.view_by_key("inspector-window-inset-x").unwrap();
+        let (_, wiy_b) = tree2.view_by_key("inspector-window-inset-y").unwrap();
+        assert!(
+            wix_b.x + wix_b.width <= wiy_b.x + 0.5,
+            "width={inspector_width}: secondary inset X ({wix_b:?}) overlapped Y ({wiy_b:?})"
+        );
     }
 }
