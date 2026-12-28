@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
 ### Added
 - **Linux `.rpm` packaging in Distribute (`ship`):** bumped `cargo-ship-cli` to `0.2.3` and added `.rpm` as a selectable Linux format pill alongside `.deb`, `AppImage`, and `pacman` in the Distribute workspace (pure-Rust packaging, no `rpmbuild` or icon required).
 - **Cross-platform Window Chrome authoring, Canvas clearance guide, Live Preview, and codegen (`description`, `validation`, `inspector`, `canvas`, `preview`, `workspace`, `export`):**
