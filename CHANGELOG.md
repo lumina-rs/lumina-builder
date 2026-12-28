@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Expanded the Accessibility Simulation popover and Live Preview simulation bar with live **Text Scale** presets (`85%`, `100%`, `125%`, `150%`, `200%` via `TypeScale::scaled`) and **System Accent** preview presets (`Theme Default`, `Blue`, `Purple`, `Pink`, `Orange`, `Green`, `Graphite`, preserving High Contrast palettes under High Contrast mode) with toolbar status summaries and one-click **Reset**.
 
 ### Changed
+- **Bumped MSRV from Rust `1.94` to `1.96`** (matching `lumina-engine 0.4` / `lumina-ui 0.4`).
 - **Exported Rust codegen uses `0.4.0` `#[non_exhaustive]` builders (`export`, `materials`):** updated single-mode app export (`src/export/codegen.rs`) to construct `lumina::PreferenceOverrides` via `PreferenceOverrides::new().with_color_scheme(...)` and updated backdrop material codegen (`src/materials.rs`) to emit `AdaptiveVibrancyConfig::build(|a| ...)` instead of struct literals.
 - **Adapted `lumina-builder` to Wave 3 `#[non_exhaustive]` SemVer boundaries (`theme`, `theme_view`, `theme_editor`, `tokens`, `live_connect`):** migrated `StudioTheme`, design tokens, `ThemeSeed`, `TraceScopeCallbacks`, and trace capture test fixtures to `::build(|...| ...)` / `.with(|...| ...)` / `::new(...)` constructors.
 

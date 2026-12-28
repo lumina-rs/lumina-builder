@@ -6474,7 +6474,7 @@ mod tests {
                     .unwrap_or_else(|| panic!("{app_theme:?}: missing view {key}"));
                 tree.get_style(id)
                     .and_then(|s| s.inline_material.as_deref())
-                    .is_some_and(|m| m.quad().backdrop_blur_enabled != 0)
+                    .is_some_and(|m| m.quad().backdrop_blur_enabled())
             };
 
             // 1. Panel-rooted modal (TaskFlow's New Task): card wrapper stays

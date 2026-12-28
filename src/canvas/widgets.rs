@@ -1085,7 +1085,7 @@ pub(crate) fn apply_node_style(
             if let Some(widths) = border_widths {
                 mat = apply_mat_border(mat, widths);
             }
-            if mat.quad().backdrop_blur_enabled != 0 && background.is_none() {
+            if mat.quad().backdrop_blur_enabled() && background.is_none() {
                 s.background = Color::TRANSPARENT;
             }
             s = s.with_material(mat);

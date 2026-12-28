@@ -2096,7 +2096,7 @@ fn overlay_artboard_glass_themes_blur_without_glass_on_glass() {
                 && tree
                     .get_style(v.id())
                     .and_then(|s| s.inline_material.as_deref())
-                    .is_some_and(|m| m.quad().backdrop_blur_enabled != 0)
+                    .is_some_and(|m| m.quad().backdrop_blur_enabled())
             {
                 has_panel_blur = true;
             }
@@ -2122,7 +2122,7 @@ fn overlay_artboard_glass_themes_blur_without_glass_on_glass() {
             bare_chrome
                 .inline_material
                 .as_deref()
-                .is_some_and(|m| m.quad().backdrop_blur_enabled != 0),
+                .is_some_and(|m| m.quad().backdrop_blur_enabled()),
             "{app_theme:?}: bare modal overlay-chrome must carry backdrop blur"
         );
 
@@ -2141,7 +2141,7 @@ fn overlay_artboard_glass_themes_blur_without_glass_on_glass() {
             sheet_chrome
                 .inline_material
                 .as_deref()
-                .is_some_and(|m| m.quad().backdrop_blur_enabled != 0),
+                .is_some_and(|m| m.quad().backdrop_blur_enabled()),
             "{app_theme:?}: sheet overlay-chrome must carry backdrop blur"
         );
     }
