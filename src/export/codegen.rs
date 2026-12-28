@@ -3051,10 +3051,10 @@ fn main_rs(
             lumina::ColorScheme::Dark => "ColorScheme::Dark",
             lumina::ColorScheme::Light => "ColorScheme::Light",
         };
-        out.push_str("    set_preference_overrides(PreferenceOverrides {\n");
-        let _ = writeln!(out, "        color_scheme: Some({scheme}),");
-        out.push_str("        ..Default::default()\n");
-        out.push_str("    });\n");
+        let _ = writeln!(
+            out,
+            "    set_preference_overrides(PreferenceOverrides::new().with_color_scheme({scheme}));"
+        );
     }
     out.push_str("    let state = AppState::new();\n");
     let _ = writeln!(out, "    lumina_ui::app(\"{title}\")");
@@ -4152,7 +4152,9 @@ mod tests {
                 theme.name()
             );
             assert!(
-                main.contains("set_preference_overrides(PreferenceOverrides {"),
+                main.contains(
+                    "set_preference_overrides(PreferenceOverrides::new().with_color_scheme("
+                ),
                 "single-mode main.rs must pin renderer ColorScheme override for {}",
                 theme.name()
             );

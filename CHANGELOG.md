@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Linux `.rpm` packaging in Distribute (`ship`):** bumped `cargo-ship-cli` to `0.2.3` and added `.rpm` as a selectable Linux format pill alongside `.deb`, `AppImage`, and `pacman` in the Distribute workspace (pure-Rust packaging, no `rpmbuild` or icon required).
 
+### Changed
+- **Exported Rust codegen uses `PreferenceOverrides::new().with_color_scheme(...)`:** updated single-mode app export (`src/export/codegen.rs`) to construct `lumina::PreferenceOverrides` via its `0.4.0` `#[non_exhaustive]` fluent builder instead of struct-update syntax.
+
 ## [0.3.4] - 2026-12-27
 
 ### Added

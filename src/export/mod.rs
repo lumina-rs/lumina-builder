@@ -3440,11 +3440,9 @@ mod tests {
                 .main_rs
                 .contains("ThemeContext::set_current(ctx);")
         );
-        assert!(
-            generated
-                .main_rs
-                .contains("color_scheme: Some(ColorScheme::Light),")
-        );
+        assert!(generated.main_rs.contains(
+            "set_preference_overrides(PreferenceOverrides::new().with_color_scheme(ColorScheme::Light));"
+        ));
         assert!(
             !generated
                 .index_html
