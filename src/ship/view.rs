@@ -1025,6 +1025,7 @@ impl DistributeViewState {
                         FontWeight::Normal
                     })
                     .build()
+                    .key(format!("dist-fmt-{fmt}"))
                     .with_style(move |s| {
                         s.padding_vh(Space::Px(5.0), Space::Px(10.0))
                             .background(bg)
@@ -2512,6 +2513,7 @@ fn format_display_label(fmt: &str) -> &'static str {
         "app" => ".app",
         "dmg" => ".dmg",
         "deb" => ".deb",
+        "rpm" => ".rpm",
         "appimage" => "AppImage",
         "pacman" => "pacman",
         "exe" => "Portable (.exe)",
@@ -2884,5 +2886,54 @@ mod tests {
             merged_mac.api_issuer.as_deref(),
             Some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
         );
+    }
+
+    #[test]
+    fn linux_format_chips_include_rpm_lay_out_cleanly_and_toggle_on_click() {
+        let project = Signal::new(Project::new("LinuxRpmUiTest"));
+        let state = make_state(project.clone());
+        state.selected_platform.set(Platform::Linux);
+        let actions = make_actions(None);
+
+        let root = View::new()
+            .style(Style::new().size(1280.0, 900.0).column())
+            .child(state.build(&actions));
+        let mut tree = lumina::ViewTree::new(root).expect("view tree");
+        tree.compute_layout_with_text(1280.0, 900.0, &mut CharMeasurer)
+            .expect("layout");
+
+        let mut prev_right: Option<f32> = None;
+        for fmt in ["deb", "rpm", "appimage", "pacman"] {
+            let id = tree
+                .find_view_by_key(&format!("dist-fmt-{fmt}"))
+                .unwrap_or_else(|| panic!("missing format chip dist-fmt-{fmt}"));
+            let rect = tree.get_bounds(id).expect("chip bounds");
+            assert!(
+                rect.width > 24.0 && rect.height >= 20.0,
+                "chip {fmt} collapsed: {rect:?}"
+            );
+            if let Some(prev) = prev_right {
+                assert!(
+                    rect.x >= prev - 0.5 || rect.y >= rect.height,
+                    "chip {fmt} ({rect:?}) overlapped previous chip (right={prev})"
+                );
+            }
+            prev_right = Some(rect.x + rect.width);
+        }
+
+        // Clicking `.rpm` toggles it into `project.ship.formats["linux"]`.
+        let rpm_id = tree
+            .find_view_by_key("dist-fmt-rpm")
+            .expect("rpm format chip");
+        let rpm_rect = tree.get_bounds(rpm_id).expect("rpm bounds");
+        let cx = rpm_rect.x + rpm_rect.width * 0.5;
+        let cy = rpm_rect.y + rpm_rect.height * 0.5;
+        let mut ctx = lumina::InteractionContext::new();
+        let ev = lumina::PointerEvent::new(cx, cy);
+        tree.handle_pointer_event(&mut ctx, ev, lumina::PointerEventKind::Down);
+        tree.handle_pointer_event(&mut ctx, ev, lumina::PointerEventKind::Up);
+
+        let selected = selected_formats(&project.get_untracked(), Platform::Linux);
+        assert_eq!(selected, vec!["deb", "rpm"]);
     }
 }

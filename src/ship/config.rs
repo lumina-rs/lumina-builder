@@ -133,7 +133,7 @@ pub fn validate_identifier(raw: &str) -> Result<(), &'static str> {
 pub fn available_formats_for(platform: Platform) -> &'static [&'static str] {
     match platform {
         Platform::Macos => &["app", "dmg"],
-        Platform::Linux => &["deb", "appimage", "pacman"],
+        Platform::Linux => &["deb", "rpm", "appimage", "pacman"],
         Platform::Windows => &["exe", "nsis"],
         _ => &[],
     }
@@ -564,19 +564,30 @@ path = "src/main.rs"
         project.ship.identifier = Some("io.example.notes".into());
         project.ship.linux_category = Some("Development".into());
         project.ship.linux_desktop_entry = false;
-        project
-            .ship
-            .formats
-            .insert("linux".into(), vec!["deb".into(), "appimage".into()]);
+        project.ship.formats.insert(
+            "linux".into(),
+            vec!["deb".into(), "rpm".into(), "appimage".into()],
+        );
 
         let cfg = build_ship_config(&project, None, Platform::Linux, None);
         assert_eq!(cfg.package.name, "Notes Pad");
         assert_eq!(cfg.package.binary_name(), "notes-pad");
         assert_eq!(cfg.package.identifier.as_deref(), Some("io.example.notes"));
         let linux = cfg.linux.expect("linux section");
-        assert_eq!(linux.formats, vec!["deb", "appimage"]);
+        assert_eq!(linux.formats, vec!["deb", "rpm", "appimage"]);
         assert_eq!(linux.category.as_deref(), Some("Development"));
         assert!(!linux.desktop_entry);
+
+        // RPM alone does not require an app icon (unlike AppImage).
+        project
+            .ship
+            .formats
+            .insert("linux".into(), vec!["rpm".into()]);
+        assert_eq!(selected_formats(&project, Platform::Linux), vec!["rpm"]);
+        assert_eq!(
+            inspect_app_icon(&project, Platform::Linux, &ImageAssetStatus::Empty),
+            AppIconStatus::UnsetOptional
+        );
     }
 
     #[test]

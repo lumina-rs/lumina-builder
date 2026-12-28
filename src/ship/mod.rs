@@ -1,7 +1,7 @@
 //! Build & Distribute — `cargo-ship` integration (§1.9).
 //!
 //! Turns a designed project into native distributable packages (`.app`/`.dmg`,
-//! `.deb`/AppImage/pacman, NSIS/WiX) without leaving the builder:
+//! `.deb`/`.rpm`/AppImage/pacman, NSIS/WiX) without leaving the builder:
 //!
 //! - [`config`] — pure `Project` → `cargo_ship::config::ShipConfig` mapping and
 //!   user-owned `Cargo.toml` metadata reader (desktop only).

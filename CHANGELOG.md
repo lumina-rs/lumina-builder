@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Linux `.rpm` packaging in Distribute (`ship`):** bumped `cargo-ship-cli` to `0.2.3` and added `.rpm` as a selectable Linux format pill alongside `.deb`, `AppImage`, and `pacman` in the Distribute workspace (pure-Rust packaging, no `rpmbuild` or icon required).
+
 ## [0.3.4] - 2026-12-27
 
 ### Added
