@@ -858,6 +858,7 @@ fn tasks_screen() -> WidgetNode {
                     WidgetNode::new(Widget::TextInput {
                         placeholder: "Filter tasks...".into(),
                         value: String::new(),
+                        spellcheck: false,
                     })
                     .with_style(NodeStyle {
                         flex_grow: Some(1.0),
@@ -1301,6 +1302,7 @@ fn settings_screen() -> WidgetNode {
                                                     WidgetNode::new(Widget::TextInput {
                                                         placeholder: "Your name".into(),
                                                         value: "Alex Chen".into(),
+                                                        spellcheck: false,
                                                     })
                                                     .with_style(NodeStyle {
                                                         width: Some(Dimension::Percent(100.0)),
@@ -1337,6 +1339,7 @@ fn settings_screen() -> WidgetNode {
                                                     WidgetNode::new(Widget::TextInput {
                                                         placeholder: "you@company.com".into(),
                                                         value: "alex@taskflow.io".into(),
+                                                        spellcheck: false,
                                                     })
                                                     .with_style(NodeStyle {
                                                         width: Some(Dimension::Percent(100.0)),
@@ -1382,6 +1385,7 @@ fn settings_screen() -> WidgetNode {
                                                                 .into(),
                                                         value: String::new(),
                                                         rows: Some(3),
+                                                        spellcheck: false,
                                                     })
                                                     .with_style(NodeStyle {
                                                         width: Some(Dimension::Percent(100.0)),
@@ -1703,6 +1707,7 @@ fn new_task_overlay_screen() -> WidgetNode {
                     WidgetNode::new(Widget::TextInput {
                         placeholder: "e.g. Ship responsive layouts".into(),
                         value: String::new(),
+                        spellcheck: false,
                     })
                     .with_name("Title")
                     .with_style(NodeStyle {
@@ -1743,6 +1748,7 @@ fn new_task_overlay_screen() -> WidgetNode {
                         placeholder: "Add context or acceptance criteria...".into(),
                         value: String::new(),
                         rows: Some(3),
+                        spellcheck: false,
                     })
                     .with_name("Notes")
                     .with_style(NodeStyle {

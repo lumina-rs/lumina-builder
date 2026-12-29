@@ -246,6 +246,9 @@ pub enum Widget {
         placeholder: String,
         #[serde(default)]
         value: String,
+        /// Enables native OS spell checking and right-click suggestions.
+        #[serde(default, skip_serializing_if = "is_false")]
+        spellcheck: bool,
     },
     /// Multi-line text area.
     TextArea {
@@ -255,6 +258,9 @@ pub enum Widget {
         value: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rows: Option<usize>,
+        /// Enables native OS spell checking and right-click suggestions.
+        #[serde(default, skip_serializing_if = "is_false")]
+        spellcheck: bool,
     },
     /// Numeric input with stepper.
     NumberInput {
@@ -1191,11 +1197,13 @@ impl Widget {
             "TextInput" => Widget::TextInput {
                 placeholder: "Enter text\u{2026}".to_string(),
                 value: String::new(),
+                spellcheck: false,
             },
             "TextArea" => Widget::TextArea {
                 placeholder: "Enter text\u{2026}".to_string(),
                 value: String::new(),
                 rows: Some(3),
+                spellcheck: false,
             },
             "NumberInput" => Widget::NumberInput {
                 value: 0.0,
@@ -1400,7 +1408,9 @@ impl Widget {
                     parts.push(o);
                 }
             }
-            Widget::TextInput { placeholder, value } => {
+            Widget::TextInput {
+                placeholder, value, ..
+            } => {
                 parts.push(placeholder);
                 parts.push(value);
             }

@@ -584,7 +584,9 @@ fn render_input_widget(
             }
             s.build()
         }
-        Widget::TextInput { placeholder, value } => {
+        Widget::TextInput {
+            placeholder, value, ..
+        } => {
             let state = TextFieldState::new(value);
             let mut ti = widgets::text_input(&state).theme(theme);
             if !placeholder.is_empty() {
@@ -592,6 +594,9 @@ fn render_input_widget(
             }
             if style.monospace == Some(true) {
                 ti = ti.monospace();
+            }
+            if let Some(vars) = style.resolved_font_variations() {
+                ti = ti.font_variations(vars);
             }
             if let Some(v) = validation {
                 ti = ti.validation(v);
@@ -602,6 +607,7 @@ fn render_input_widget(
             placeholder,
             value,
             rows,
+            ..
         } => {
             let state = TextFieldState::new(value);
             let mut ta = widgets::text_area(&state).theme(theme);
@@ -613,6 +619,9 @@ fn render_input_widget(
             }
             if style.monospace == Some(true) {
                 ta = ta.monospace();
+            }
+            if let Some(vars) = style.resolved_font_variations() {
+                ta = ta.font_variations(vars);
             }
             if let Some(v) = validation {
                 ta = ta.validation(v);

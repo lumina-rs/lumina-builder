@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Spell Check toggle for `TextInput` and `TextArea` (`description`, `inspector`, `preview`, `export`):** added backwards-compatible `spellcheck: bool` (omitted from `.lumina` JSON when `false`), a plain-language **Spell Check** checkbox in the Properties inspector, live `.spellcheck(true)` preview wiring, and `.spellcheck(true)` Rust export codegen with zero default boilerplate.
+- **Variable Font Axes authoring (`description`, `validation`, `inspector`, `widget_render`, `canvas`, `preview`, `export`):** added `NodeStyle::font_variations: Option<BTreeMap<String, f32>>` (validated for 4-byte ASCII tags and finite axis values, merged tag-by-tag across responsive breakpoints, omitted from JSON when unset), a plain-language **Variable Font Axes** editor in the Style Inspector (`Weight`, `Width`, `Slant`, `Optical Size`, `Grade`), live WYSIWYG rendering across Canvas and Live Preview, and `rustfmt`-clean `.font_variations(FontVariations::new()...)` codegen on `Label`, `RichLabel`, `TextInput`, and `TextArea`.
+
 ## [0.4.0] - 2026-12-28
 
 ### Added

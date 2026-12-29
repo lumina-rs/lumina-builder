@@ -270,7 +270,9 @@ pub fn resolve_bound_widget(
                 *step = Some(v);
             }
         }
-        Widget::TextInput { placeholder, value }
+        Widget::TextInput {
+            placeholder, value, ..
+        }
         | Widget::TextArea {
             placeholder, value, ..
         } => {

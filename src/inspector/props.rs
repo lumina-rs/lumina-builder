@@ -864,7 +864,11 @@ pub(super) fn build_property_editors(
                 }),
             ]
         }
-        Widget::TextInput { placeholder, value } => {
+        Widget::TextInput {
+            placeholder,
+            value,
+            spellcheck,
+        } => {
             vec![
                 bindable_prop(ctx, "value", "Value", bctx, || {
                     text_editor(ctx, "Value", value, |w, val| {
@@ -880,12 +884,18 @@ pub(super) fn build_property_editors(
                         }
                     })
                 }),
+                bool_editor(ctx, "Spell Check", *spellcheck, |w, val| {
+                    if let Widget::TextInput { spellcheck, .. } = w {
+                        *spellcheck = val;
+                    }
+                }),
             ]
         }
         Widget::TextArea {
             placeholder,
             value,
             rows,
+            spellcheck,
         } => {
             vec![
                 bindable_prop(ctx, "value", "Value", bctx, || {
@@ -915,6 +925,11 @@ pub(super) fn build_property_editors(
                         }
                     },
                 ),
+                bool_editor(ctx, "Spell Check", *spellcheck, |w, val| {
+                    if let Widget::TextArea { spellcheck, .. } = w {
+                        *spellcheck = val;
+                    }
+                }),
             ]
         }
         Widget::NumberInput {

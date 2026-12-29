@@ -1737,6 +1737,7 @@ mod tests {
         let input = WidgetNode::new(Widget::TextInput {
             placeholder: "Email".into(),
             value: String::new(),
+            spellcheck: false,
         });
         let input_id = input.id.0.clone();
 
@@ -1961,6 +1962,7 @@ mod tests {
         let ti = WidgetNode::new(Widget::TextInput {
             placeholder: "Name".into(),
             value: String::new(),
+            spellcheck: false,
         });
         let cb = WidgetNode::new(Widget::Checkbox {
             label: "Accept".into(),

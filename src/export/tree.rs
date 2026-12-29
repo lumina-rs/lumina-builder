@@ -2391,7 +2391,11 @@ impl<'a> Lowerer<'a> {
                 }
                 e.method0("build")
             }
-            Widget::TextInput { placeholder, value } => {
+            Widget::TextInput {
+                placeholder,
+                value,
+                spellcheck,
+            } => {
                 let field = if let Some((p, _)) = resolve_prop_param(node, "value", ctx) {
                     format!("TextFieldState::new({p})")
                 } else if let Some(expr) = bound_expr(node, "value") {
@@ -2415,6 +2419,16 @@ impl<'a> Lowerer<'a> {
                 }
                 if style.monospace == Some(true) {
                     e = e.method0("monospace");
+                }
+                if let Some(vars_expr) = style
+                    .font_variations
+                    .as_ref()
+                    .and_then(font_variations_expr)
+                {
+                    e = e.method("font_variations", vec![vars_expr]);
+                }
+                if *spellcheck {
+                    e = e.method("spellcheck", vec![Expr::atom("true")]);
                 }
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
@@ -2444,6 +2458,7 @@ impl<'a> Lowerer<'a> {
                 placeholder,
                 value,
                 rows,
+                spellcheck,
             } => {
                 let field = if let Some((p, _)) = resolve_prop_param(node, "value", ctx) {
                     format!("TextFieldState::new({p})")
@@ -2471,6 +2486,16 @@ impl<'a> Lowerer<'a> {
                 }
                 if style.monospace == Some(true) {
                     e = e.method0("monospace");
+                }
+                if let Some(vars_expr) = style
+                    .font_variations
+                    .as_ref()
+                    .and_then(font_variations_expr)
+                {
+                    e = e.method("font_variations", vec![vars_expr]);
+                }
+                if *spellcheck {
+                    e = e.method("spellcheck", vec![Expr::atom("true")]);
                 }
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
@@ -2933,6 +2958,13 @@ impl<'a> Lowerer<'a> {
                 if style.tabular_nums == Some(true) {
                     e = e.method0("tabular_nums");
                 }
+                if let Some(vars_expr) = style
+                    .font_variations
+                    .as_ref()
+                    .and_then(font_variations_expr)
+                {
+                    e = e.method("font_variations", vec![vars_expr]);
+                }
                 if let Some(color) =
                     self.bound_color_expr(node, "style.text_color", style.text_color.as_ref(), ctx)
                 {
@@ -3285,6 +3317,13 @@ impl<'a> Lowerer<'a> {
                 }
                 if style.tabular_nums == Some(true) {
                     e = e.method0("tabular_nums");
+                }
+                if let Some(vars_expr) = style
+                    .font_variations
+                    .as_ref()
+                    .and_then(font_variations_expr)
+                {
+                    e = e.method("font_variations", vec![vars_expr]);
                 }
                 if let Some(color) =
                     self.bound_color_expr(node, "style.text_color", style.text_color.as_ref(), ctx)
@@ -4867,6 +4906,35 @@ fn visibility_condition(node: &WidgetNode) -> Option<String> {
 
 /// Returns `true` when any responsive override on `node` touches style fields
 /// consumed directly by the widget builder (rather than `.with_style(...)`).
+/// Builds a `FontVariations::new()...` builder expression for valid 4-byte
+/// ASCII axis entries in `vars`.
+fn font_variations_expr(vars: &std::collections::BTreeMap<String, f32>) -> Option<Expr> {
+    let mut expr = Expr::call0("FontVariations::new");
+    let mut any = false;
+    for (tag, &val) in vars {
+        let bytes = tag.as_bytes();
+        if bytes.len() != 4
+            || !val.is_finite()
+            || !bytes.iter().all(|b| b.is_ascii_graphic() || *b == b' ')
+        {
+            continue;
+        }
+        any = true;
+        expr = match tag.as_str() {
+            "wght" => expr.method("weight", vec![num(val)]),
+            "wdth" => expr.method("width", vec![num(val)]),
+            "slnt" => expr.method("slant", vec![num(val)]),
+            "opsz" => expr.method("optical_size", vec![num(val)]),
+            "GRAD" => expr.method("grade", vec![num(val)]),
+            other => expr.method(
+                "set",
+                vec![Expr::atom(format!("b\"{}\"", escape_str(other))), num(val)],
+            ),
+        };
+    }
+    any.then_some(expr)
+}
+
 fn responsive_touches_widget_builder(node: &WidgetNode) -> bool {
     node.responsive.values().any(|ov| {
         let s = &ov.style;
@@ -4891,7 +4959,8 @@ fn responsive_touches_widget_builder(node: &WidgetNode) -> bool {
                 || s.font_weight.is_some()
                 || s.letter_spacing.is_some()
                 || s.monospace.is_some()
-                || s.tabular_nums.is_some()))
+                || s.tabular_nums.is_some()
+                || s.font_variations.is_some()))
             || (matches!(node.widget, Widget::Label { .. } | Widget::RichLabel { .. })
                 && s.text_color.is_some())
             || (takes_disabled(&node.widget) && s.disabled.is_some())
@@ -5811,6 +5880,7 @@ mod tests {
             placeholder: String::new(),
             value: String::new(),
             rows: None,
+            spellcheck: false,
         });
         node.events
             .insert("on_submit".to_string(), EventAction::handler("Sent"));
@@ -6086,6 +6156,7 @@ mod tests {
         let input = WidgetNode::new(Widget::TextInput {
             placeholder: "API key".into(),
             value: String::new(),
+            spellcheck: false,
         })
         .with_style(NodeStyle {
             monospace: Some(true),
@@ -6095,6 +6166,7 @@ mod tests {
             placeholder: "Code".into(),
             value: String::new(),
             rows: Some(4),
+            spellcheck: false,
         })
         .with_style(NodeStyle {
             monospace: Some(true),
@@ -6128,6 +6200,71 @@ mod tests {
         assert!(
             generated.ui_rs.matches(".tabular_nums()").count() >= 2,
             "Expected .tabular_nums() on Label and RichLabel:\n{}",
+            generated.ui_rs
+        );
+    }
+
+    #[test]
+    fn spellcheck_and_font_variations_roundtrip_and_codegen() {
+        let mut proj = Project::new("VarSpell");
+        let default_json = serde_json::to_string(&proj).expect("serialize default");
+        assert!(!default_json.contains("spellcheck"));
+        assert!(!default_json.contains("font_variations"));
+
+        let mut vars = std::collections::BTreeMap::new();
+        vars.insert("wght".to_string(), 560.0);
+        vars.insert("wdth".to_string(), 90.0);
+
+        let lbl = WidgetNode::new(Widget::Label {
+            text: "Display".into(),
+        })
+        .with_style(NodeStyle {
+            font_variations: Some(vars.clone()),
+            ..Default::default()
+        });
+        let input = WidgetNode::new(Widget::TextInput {
+            placeholder: "Subject".into(),
+            value: String::new(),
+            spellcheck: true,
+        })
+        .with_style(NodeStyle {
+            font_variations: Some(std::collections::BTreeMap::from([(
+                "GRAD".to_string(),
+                25.0,
+            )])),
+            ..Default::default()
+        });
+        let area = WidgetNode::new(Widget::TextArea {
+            placeholder: "Message".into(),
+            value: String::new(),
+            rows: Some(4),
+            spellcheck: true,
+        });
+        proj.screens[0].root.children.extend([lbl, input, area]);
+
+        let json = serde_json::to_string(&proj).expect("serialize");
+        let decoded: Project = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(decoded, proj);
+
+        let generated = crate::export::generate(&proj).expect("generate crate");
+        assert!(
+            generated
+                .ui_rs
+                .contains(".font_variations(FontVariations::new().width(90.0).weight(560.0))"),
+            "Label missing fluent FontVariations codegen:\n{}",
+            generated.ui_rs
+        );
+        assert!(
+            generated
+                .ui_rs
+                .contains(".font_variations(FontVariations::new().grade(25.0))"),
+            "TextInput missing fluent FontVariations codegen:\n{}",
+            generated.ui_rs
+        );
+        assert_eq!(
+            generated.ui_rs.matches(".spellcheck(true)").count(),
+            2,
+            "Expected .spellcheck(true) on TextInput and TextArea:\n{}",
             generated.ui_rs
         );
     }

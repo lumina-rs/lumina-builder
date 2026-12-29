@@ -457,11 +457,13 @@ fn all_27_type_names_unique() {
         Widget::TextInput {
             placeholder: String::new(),
             value: String::new(),
+            spellcheck: false,
         },
         Widget::TextArea {
             placeholder: String::new(),
             value: String::new(),
             rows: None,
+            spellcheck: false,
         },
         Widget::NumberInput {
             value: 0.0,
@@ -1348,6 +1350,7 @@ fn tooltip_and_validation_serde_roundtrip() {
     let node = WidgetNode::new(Widget::TextInput {
         placeholder: "Email".into(),
         value: String::new(),
+        spellcheck: false,
     })
     .with_tooltip(TooltipConfig {
         text: "Enter your work email".into(),

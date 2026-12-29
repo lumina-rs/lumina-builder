@@ -1881,6 +1881,7 @@ mod tests {
             Widget::TextInput {
                 placeholder: "sk-\u{2026}".to_string(),
                 value: String::new(),
+                spellcheck: false,
             },
         );
         disabled_field.style.disabled = Some(true);
@@ -1951,6 +1952,7 @@ mod tests {
                     Widget::TextInput {
                         placeholder: "Search".to_string(),
                         value: "draft".to_string(),
+                        spellcheck: false,
                     },
                 )
                 .with_tooltip(crate::description::TooltipConfig {
@@ -1978,6 +1980,7 @@ mod tests {
                     placeholder: "Anything else?".to_string(),
                     value: String::new(),
                     rows: Some(4),
+                    spellcheck: false,
                 },
             )
             .with_validation(vec![crate::description::ValidationRule::new(
@@ -3709,6 +3712,7 @@ mod tests {
                     Widget::TextInput {
                         placeholder: "you@example.com".into(),
                         value: String::new(),
+                        spellcheck: false,
                     },
                 )
                 .with_tooltip(TooltipConfig {
@@ -3732,6 +3736,7 @@ mod tests {
                     Widget::TextInput {
                         placeholder: "https://".into(),
                         value: String::new(),
+                        spellcheck: false,
                     },
                 )
                 .with_validation(vec![ValidationRule::new(

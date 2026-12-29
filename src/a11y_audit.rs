@@ -760,7 +760,9 @@ pub fn synthesize_announcement(
             states.push(format!("{pct}% ({value:.0} of {min:.0}..{max:.0})"));
             adjacent_label.map(str::to_string)
         }
-        Widget::TextInput { placeholder, value } => {
+        Widget::TextInput {
+            placeholder, value, ..
+        } => {
             if !value.trim().is_empty() {
                 states.push(format!("value \"{}\"", value.trim()));
             }

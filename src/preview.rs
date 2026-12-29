@@ -4156,7 +4156,11 @@ impl PreviewState {
                 }
                 s.build()
             }
-            Widget::TextInput { placeholder, value } => {
+            Widget::TextInput {
+                placeholder,
+                value,
+                spellcheck,
+            } => {
                 let state = self.widget_state.text_draft(id, value);
                 let mut ti = widgets::text_input(&state).theme(theme);
                 if !placeholder.is_empty() {
@@ -4164,6 +4168,12 @@ impl PreviewState {
                 }
                 if style.monospace == Some(true) {
                     ti = ti.monospace();
+                }
+                if let Some(vars) = style.resolved_font_variations() {
+                    ti = ti.font_variations(vars);
+                }
+                if *spellcheck {
+                    ti = ti.spellcheck(true);
                 }
                 let has_val = node.has_validation();
                 let rules: Rc<Vec<FieldRule>> = Rc::new(
@@ -4221,6 +4231,7 @@ impl PreviewState {
                 placeholder,
                 value,
                 rows,
+                spellcheck,
             } => {
                 let state = self.widget_state.text_draft(id, value);
                 let mut ta = widgets::text_area(&state).theme(theme);
@@ -4232,6 +4243,12 @@ impl PreviewState {
                 }
                 if style.monospace == Some(true) {
                     ta = ta.monospace();
+                }
+                if let Some(vars) = style.resolved_font_variations() {
+                    ta = ta.font_variations(vars);
+                }
+                if *spellcheck {
+                    ta = ta.spellcheck(true);
                 }
                 let has_val = node.has_validation();
                 let rules: Rc<Vec<FieldRule>> = Rc::new(
@@ -5336,6 +5353,7 @@ mod tests {
         let email = WidgetNode::new(Widget::TextInput {
             placeholder: "you@example.com".into(),
             value: "bad".into(),
+            spellcheck: false,
         })
         .with_tooltip(TooltipConfig {
             text: "Work email".into(),

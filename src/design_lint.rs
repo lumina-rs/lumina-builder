@@ -3532,7 +3532,9 @@ fn extract_widget_text(node: &WidgetNode, repeater: Option<&RepeaterBinding>) ->
         | Widget::Badge { text, .. }
         | Widget::Chip { text, .. } => Some(text.clone()),
         Widget::Checkbox { label, .. } | Widget::Toggle { label, .. } => Some(label.clone()),
-        Widget::TextInput { value, placeholder }
+        Widget::TextInput {
+            value, placeholder, ..
+        }
         | Widget::TextArea {
             value, placeholder, ..
         } => {
@@ -4172,6 +4174,7 @@ mod tests {
         let email_input = WidgetNode::new(Widget::TextInput {
             placeholder: "Enter your email".into(),
             value: String::new(),
+            spellcheck: false,
         })
         .with_name("Email Field");
         // Nested backdrop blur (§1.15)
@@ -4714,6 +4717,7 @@ mod tests {
         let phone_input = WidgetNode::new(Widget::TextInput {
             placeholder: "+1 555-0100".into(),
             value: String::new(),
+            spellcheck: false,
         })
         .with_name("Phone")
         .with_style(NodeStyle {

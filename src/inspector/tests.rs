@@ -860,6 +860,7 @@ fn tooltip_and_validation_sections_render_and_preview_cleanly() {
     let inspecting = Inspecting::new(Widget::TextInput {
         placeholder: "you@example.com".into(),
         value: String::new(),
+        spellcheck: false,
     });
     let node_id = inspecting.id.clone();
     inspecting.project.update(|proj| {
@@ -1835,6 +1836,62 @@ fn inspector_text_section_exposes_tracking_monospace_and_tabular_nums() {
             .iter()
             .any(|(lbl, b)| lbl.contains("Tabular Numbers") && b.height > 12.0),
         "Text section should render Tabular Numbers checkbox: {checkboxes:?}"
+    );
+    assert!(
+        labels.iter().any(|t| t == "Variable Font Axes"),
+        "Text section should render Variable Font Axes header: {labels:?}"
+    );
+}
+
+#[test]
+fn inspector_exposes_spellcheck_and_populated_variable_font_axes_layout() {
+    let inspecting = Inspecting::new(Widget::TextInput {
+        placeholder: "Write notes".into(),
+        value: String::new(),
+        spellcheck: true,
+    });
+    let node_id = inspecting.id.clone();
+    inspecting.project.update(|proj| {
+        if let Some(node) = proj.screens[0].root.find_node_mut(&node_id) {
+            node.style.font_variations = Some(std::collections::BTreeMap::from([
+                ("wght".to_string(), 560.0),
+                ("wdth".to_string(), 92.0),
+            ]));
+        }
+    });
+    inspecting.inspector.expanded_style_sections.update(|s| {
+        s.insert("Text");
+    });
+
+    let root = View::new()
+        .style(Style::new().width(320.0).height(4000.0))
+        .child(inspecting.inspector.build());
+    let mut tree = ViewTree::new(root).expect("inspector view");
+    tree.compute_layout_with_text(320.0, 4000.0, &mut FlatMeasurer)
+        .expect("layout");
+
+    let mut labels = Vec::new();
+    let mut checkboxes = Vec::new();
+    tree.for_each_view(|v| {
+        if let Some(t) = v.text_content() {
+            labels.push(t.text.clone());
+        }
+        if v.a11y().role == Role::Checkbox
+            && let Some(bounds) = tree.get_bounds(v.id())
+        {
+            checkboxes.push((v.a11y().label.clone().unwrap_or_default(), bounds));
+        }
+    });
+
+    assert!(
+        checkboxes
+            .iter()
+            .any(|(lbl, b)| lbl == "Spell Check" && b.height > 12.0),
+        "TextInput Properties should render Spell Check checkbox: {checkboxes:?}"
+    );
+    assert!(
+        labels.iter().any(|t| t == "Weight") && labels.iter().any(|t| t == "Width"),
+        "Populated variable font axes should render plain-language Weight and Width rows: {labels:?}"
     );
 }
 

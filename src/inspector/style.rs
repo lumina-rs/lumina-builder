@@ -956,6 +956,10 @@ pub(super) fn style_override_counts(style: &NodeStyle) -> [(&'static str, usize)
         style.letter_spacing.is_some(),
         style.monospace.is_some(),
         style.tabular_nums.is_some(),
+        style
+            .font_variations
+            .as_ref()
+            .is_some_and(|m| !m.is_empty()),
     ]
     .into_iter()
     .filter(|&b| b)
@@ -2566,6 +2570,124 @@ pub(super) fn build_style_editors(
                                     EventResult::Consume
                                 }
                             }),
+                    );
+                }
+
+                let supports_variations = matches!(
+                    widget,
+                    Widget::Label { .. }
+                        | Widget::RichLabel { .. }
+                        | Widget::TextInput { .. }
+                        | Widget::TextArea { .. }
+                ) || style
+                    .font_variations
+                    .as_ref()
+                    .is_some_and(|m| !m.is_empty());
+                if supports_variations {
+                    const STANDARD_AXES: &[(&str, &str, f32, f32, f32, f32, usize)] = &[
+                        ("wght", "Weight", 400.0, 100.0, 900.0, 10.0, 0),
+                        ("wdth", "Width", 100.0, 50.0, 200.0, 2.0, 0),
+                        ("slnt", "Slant", 0.0, -20.0, 20.0, 0.5, 1),
+                        ("opsz", "Optical Size", 14.0, 6.0, 144.0, 1.0, 1),
+                        ("GRAD", "Grade", 0.0, -200.0, 200.0, 5.0, 0),
+                    ];
+                    let active_map = style.font_variations.as_ref();
+                    let mut axis_rows: Vec<View> = Vec::new();
+                    if let Some(vars) = active_map {
+                        for (tag, &val) in vars {
+                            let (axis_label, min_v, max_v, step_v, prec) =
+                                STANDARD_AXES.iter().find(|(t, ..)| t == tag).map_or(
+                                    (tag.as_str(), -1000.0, 1000.0, 1.0, 1),
+                                    |(_, lbl, _, lo, hi, st, p)| (*lbl, *lo, *hi, *st, *p),
+                                );
+                            let num_state =
+                                ctx.number_state(&format!("__style_font_var_{tag}__"), val);
+                            let tag_for_change = tag.clone();
+                            let tag_for_remove = tag.clone();
+                            axis_rows.push(
+                                vstack(vec![
+                                    hstack(vec![
+                                        label(axis_label).caption().build(),
+                                        spacer().into(),
+                                        close_icon_btn(format!("Remove {axis_label} Axis"), theme)
+                                            .on_click_event({
+                                                let handle = ctx.handle();
+                                                move |_| {
+                                                    let key = tag_for_remove.clone();
+                                                    handle.update_style(move |s| {
+                                                        if let Some(ref mut map) = s.font_variations
+                                                        {
+                                                            map.remove(&key);
+                                                            if map.is_empty() {
+                                                                s.font_variations = None;
+                                                            }
+                                                        }
+                                                    });
+                                                    EventResult::Consume
+                                                }
+                                            }),
+                                    ])
+                                    .gap(Space::Xs)
+                                    .build()
+                                    .fill_width(),
+                                    widgets::number_input(&num_state)
+                                        .range(min_v, max_v)
+                                        .step(step_v)
+                                        .precision(prec)
+                                        .on_change({
+                                            let handle = ctx.handle();
+                                            move |new_val: f32| {
+                                                let key = tag_for_change.clone();
+                                                handle.update_style(move |s| {
+                                                    s.font_variations
+                                                        .get_or_insert_with(
+                                                            std::collections::BTreeMap::new,
+                                                        )
+                                                        .insert(key, new_val);
+                                                });
+                                            }
+                                        })
+                                        .build(),
+                                ])
+                                .gap(Space::Xs)
+                                .build(),
+                            );
+                        }
+                    }
+
+                    let remaining: Vec<_> = STANDARD_AXES
+                        .iter()
+                        .filter(|(tag, ..)| !active_map.is_some_and(|m| m.contains_key(*tag)))
+                        .collect();
+                    if !remaining.is_empty() {
+                        let mut opts = vec![select_option("Add Axis\u{2026}")];
+                        for &&(tag, axis_label, default_val, ..) in &remaining {
+                            let handle = ctx.handle();
+                            opts.push(select_option(axis_label).on_select(move || {
+                                handle.update_style(move |s| {
+                                    s.font_variations
+                                        .get_or_insert_with(std::collections::BTreeMap::new)
+                                        .insert(tag.to_string(), default_val);
+                                });
+                            }));
+                        }
+                        let sel_state = ctx.select_state("__style_font_var_add__", 0);
+                        axis_rows.push(
+                            select_items_with_state(&opts, &sel_state)
+                                .theme(theme)
+                                .build()
+                                .fill_width(),
+                        );
+                    }
+
+                    text_rows.push(
+                        vstack(
+                            std::iter::once(label("Variable Font Axes").caption().build())
+                                .chain(axis_rows)
+                                .collect::<Vec<_>>(),
+                        )
+                        .gap(Space::Xs)
+                        .build(),
                     );
                 }
 

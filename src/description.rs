@@ -920,6 +920,10 @@ pub struct NodeStyle {
     /// Enable tabular numerals (`tnum`) on display text (`Label`, `RichLabel`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tabular_nums: Option<bool>,
+    /// OpenType variable font axis settings (4-byte ASCII tag → design-space value)
+    /// applied to `Label`, `RichLabel`, `TextInput`, and `TextArea`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_variations: Option<std::collections::BTreeMap<String, f32>>,
 
     // ── Container alignment ─────────────────────────────────────────────
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1027,6 +1031,18 @@ impl NodeStyle {
             letter_spacing: override_style.letter_spacing.or(self.letter_spacing),
             monospace: override_style.monospace.or(self.monospace),
             tabular_nums: override_style.tabular_nums.or(self.tabular_nums),
+            font_variations: match (&self.font_variations, &override_style.font_variations) {
+                (None, None) => None,
+                (Some(base), None) => Some(base.clone()),
+                (None, Some(ov)) => Some(ov.clone()),
+                (Some(base), Some(ov)) => {
+                    let mut merged = base.clone();
+                    for (k, &v) in ov {
+                        merged.insert(k.clone(), v);
+                    }
+                    Some(merged)
+                }
+            },
             align_items: override_style.align_items.or(self.align_items),
             justify_content: override_style.justify_content.or(self.justify_content),
             disabled: override_style.disabled.or(self.disabled),
@@ -1045,6 +1061,21 @@ impl NodeStyle {
                 .backface_visibility
                 .or(self.backface_visibility),
         }
+    }
+
+    /// Builds a [`lumina::FontVariations`] from valid 4-byte ASCII axis entries
+    /// in `self.font_variations`, returning `None` when empty.
+    pub fn resolved_font_variations(&self) -> Option<lumina::FontVariations> {
+        let map = self.font_variations.as_ref()?;
+        let mut vars = lumina::FontVariations::new();
+        for (tag, &val) in map {
+            if let Ok(bytes) = <[u8; 4]>::try_from(tag.as_bytes())
+                && val.is_finite()
+            {
+                vars = vars.set(&bytes, val);
+            }
+        }
+        (!vars.is_empty()).then_some(vars)
     }
 
     /// Returns `true` when any 3D Euler rotation angle is non-zero.

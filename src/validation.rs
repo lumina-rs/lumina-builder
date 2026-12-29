@@ -980,6 +980,17 @@ impl Checker<'_> {
             );
         }
         self.optional("font_size", style.font_size, FONT_SIZE);
+        if let Some(vars) = &style.font_variations {
+            for (tag, &val) in vars {
+                let bytes = tag.as_bytes();
+                if bytes.len() != 4 || !bytes.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
+                    self.report(format!(
+                        "font_variations tag \"{tag}\" must be 4 ASCII characters"
+                    ));
+                }
+                self.number(&format!("font_variations.{tag}"), val, NUMBER);
+            }
+        }
         self.color("text_color", style.text_color.as_ref());
         self.optional("perspective", style.perspective, PERSPECTIVE);
         if let Some([ox, oy]) = style.perspective_origin {

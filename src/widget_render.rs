@@ -882,6 +882,9 @@ pub(crate) fn render_label(
     if style.tabular_nums == Some(true) {
         l = l.tabular_nums();
     }
+    if let Some(vars) = style.resolved_font_variations() {
+        l = l.font_variations(vars);
+    }
     let color = style
         .text_color
         .as_ref()
@@ -973,6 +976,9 @@ pub(crate) fn render_rich_label(
     }
     if style.tabular_nums == Some(true) {
         rl = rl.tabular_nums();
+    }
+    if let Some(vars) = style.resolved_font_variations() {
+        rl = rl.font_variations(vars);
     }
     if let Some(color) = style.text_color.as_ref().and_then(|c| c.resolve(tokens)) {
         rl = rl.color(color);
@@ -1204,11 +1210,13 @@ mod tests {
             Widget::TextInput {
                 placeholder: "Name".into(),
                 value: String::new(),
+                spellcheck: false,
             },
             Widget::TextArea {
                 placeholder: "Notes".into(),
                 value: String::new(),
                 rows: Some(3),
+                spellcheck: false,
             },
             Widget::NumberInput {
                 value: 1.0,

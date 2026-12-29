@@ -1289,6 +1289,7 @@ fn canvas_wrapper_forwards_spacer_percent_width_and_flex_grow() {
                     WidgetNode::new(Widget::TextInput {
                         placeholder: String::new(),
                         value: "Hi".into(),
+                        spellcheck: false,
                     })
                     .with_style(NodeStyle {
                         width: Some(Dimension::Percent(100.0)),
@@ -1439,6 +1440,7 @@ fn selection_frame_adds_uniform_padding_around_text_area_and_handles_clear_conte
         placeholder: "Notes".into(),
         value: "Hello world".into(),
         rows: Some(3),
+        spellcheck: false,
     });
     let ta_id = text_area.id.0.clone();
     let root = WidgetNode::new(Widget::VStack { gap: Some(8.0) })
@@ -1686,6 +1688,7 @@ fn canvas_leaf_widgets_are_inert_so_internal_children_never_intercept_hit_tests(
             placeholder: "Notes".into(),
             value: "Hello".into(),
             rows: Some(2),
+            spellcheck: false,
         }),
         WidgetNode::new(Widget::Select {
             options: vec!["One".into(), "Two".into()],
@@ -1771,6 +1774,7 @@ fn selection_overlay_shows_tooltip_and_validation_badges_and_error_preview() {
     let input = WidgetNode::new(Widget::TextInput {
         placeholder: "Email".into(),
         value: String::new(),
+        spellcheck: false,
     })
     .with_tooltip(TooltipConfig::new("Enter email"))
     .with_validation(vec![ValidationRule::new(
@@ -2607,6 +2611,7 @@ fn focus_overlay_syncs_badges_steps_selection_and_clears_when_toggled_off() {
     let input = WidgetNode::new(Widget::TextInput {
         placeholder: "Search".into(),
         value: String::new(),
+        spellcheck: false,
     });
     let input_id = input.id.0.clone();
     let second_btn = WidgetNode::new(Widget::Button {
