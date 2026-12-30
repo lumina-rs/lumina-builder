@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-29
+
 ### Added
 - **Pure-Rust Vector PDF 1.7 Prototype Deck Export (`File → Export Vector PDF…`, `lumina-builder export-pdf`, Desktop + WebAssembly):**
   - Added a dedicated **Export Vector PDF** modal (`src/pdf_export.rs`, `src/pdf_export_dialog.rs`) powered by `lumina::pdf::PdfDocument` (zero GPU, `unsafe_code = "forbid"`) supporting **All Screens** or **Current Screen**, **Artboard Size (1:1)** / **US Letter** / **A4** + landscape orientation, optional screen title headers & page numbers, and Light/Dark appearance selection — saving via native file dialog on desktop and triggering instant browser Blob downloads on WebAssembly.
