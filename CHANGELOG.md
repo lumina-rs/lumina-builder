@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-30
+
 ### Added
 - **Unified `Cmd+K` / `Ctrl+K` Command Palette (`workspace`, `workspace/chrome`, `keybindings`, `shortcuts`, `lib`):**
   - Added a remappable `APP_COMMAND_PALETTE` (`Cmd+K` / `Ctrl+K`) shortcut and **View → Command Palette…** menu entry backed by `lumina_ui::widgets::command_palette`, `CommandItem::from_registry`, and `lumina_ui::dispatch_action`.
