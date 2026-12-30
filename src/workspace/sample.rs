@@ -1935,6 +1935,7 @@ fn app_shell_screen() -> WidgetNode {
             .with_highlight_active_route(true)
             .with_style(NodeStyle {
                 width: Some(Dimension::Percent(100.0)),
+                justify_content: Some(JustifyContent::Start),
                 ..Default::default()
             }),
             "on_click",

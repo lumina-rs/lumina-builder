@@ -5,10 +5,11 @@
 //! customize and export to standalone Rust.
 
 use crate::description::{
-    AlertVariant, AlignItems, AppTheme, AppearanceMode, BadgeVariant, ButtonVariant, Dimension,
-    Edges, EventAction, JustifyContent, NavMode, NodeStyle, Project, Screen, ScreenPresentation,
-    SkeletonShape, TableColumnDef, TextTier, ValidationRule, ValidationTrigger, ValidationType,
-    Widget, WidgetNode, WindowBackdrop, WindowChrome,
+    AlertVariant, AlignItems, AppTheme, AppearanceMode, BadgeVariant, ButtonVariant,
+    ConfirmationGuard, Dimension, Edges, EventAction, GuardVariant, JustifyContent, NavMode,
+    NodeStyle, Project, Screen, ScreenPresentation, SkeletonShape, TableColumnDef, TextTier,
+    ToastActionConfig, ToastReaction, ToastVariant, ValidationRule, ValidationTrigger,
+    ValidationType, Widget, WidgetNode, WindowBackdrop, WindowChrome,
 };
 
 /// Metadata describing a built-in starter project template.
@@ -114,7 +115,12 @@ fn desktop_sidebar_template() -> Project {
                 .with_style(NodeStyle {
                     width: Some(Dimension::Px(220.0)),
                     height: Some(Dimension::Percent(100.0)),
-                    padding: Some(Edges::Uniform(16.0)),
+                    padding: Some(Edges::Individual {
+                        top: 44.0,
+                        right: 16.0,
+                        bottom: 16.0,
+                        left: 16.0,
+                    }),
                     flex_shrink: Some(0.0),
                     ..Default::default()
                 })
@@ -146,7 +152,12 @@ fn desktop_sidebar_template() -> Project {
                                     variant: ButtonVariant::Ghost,
                                     icon: Some("lucide:home".into()),
                                 })
-                                .with_name("Nav Overview"),
+                                .with_name("Nav Overview")
+                                .with_style(NodeStyle {
+                                    width: Some(Dimension::Percent(100.0)),
+                                    justify_content: Some(JustifyContent::Start),
+                                    ..Default::default()
+                                }),
                                 "on_click",
                                 EventAction::NavigateTo {
                                     screen: "Overview".into(),
@@ -160,7 +171,12 @@ fn desktop_sidebar_template() -> Project {
                                     variant: ButtonVariant::Ghost,
                                     icon: Some("lucide:folder".into()),
                                 })
-                                .with_name("Nav Projects"),
+                                .with_name("Nav Projects")
+                                .with_style(NodeStyle {
+                                    width: Some(Dimension::Percent(100.0)),
+                                    justify_content: Some(JustifyContent::Start),
+                                    ..Default::default()
+                                }),
                                 "on_click",
                                 EventAction::NavigateTo {
                                     screen: "Projects".into(),
@@ -281,6 +297,30 @@ fn settings_template() -> Project {
     project.appearance_mode = AppearanceMode::Adaptive;
     project.app_theme = AppTheme::Frosted;
     project.dark_app_theme = Some(AppTheme::Obsidian);
+    project.toast_reactions.insert(
+        "reset_preferences".into(),
+        ToastReaction {
+            text: "Preferences reset to defaults".into(),
+            variant: ToastVariant::Warning,
+            duration_secs: 4.0,
+            action: Some(ToastActionConfig {
+                label: "Undo".into(),
+                event: "undo_reset_preferences".into(),
+            }),
+        },
+    );
+    project.confirmation_guards.insert(
+        "reset_preferences".into(),
+        ConfirmationGuard {
+            title: "Reset Preferences?".into(),
+            message: "Restore all settings to their factory defaults.".into(),
+            variant: GuardVariant::Confirm,
+            confirm_label: Some("Reset".into()),
+            cancel_label: Some("Cancel".into()),
+            destructive: true,
+            cancel_event: None,
+        },
+    );
 
     let root = WidgetNode::new(Widget::VStack { gap: Some(20.0) })
         .with_name("Settings Root")
@@ -372,7 +412,11 @@ fn settings_template() -> Project {
                                 value: 14.0,
                                 step: Some(1.0),
                             })
-                            .with_name("Font Size Slider"),
+                            .with_name("Font Size Slider")
+                            .with_style(NodeStyle {
+                                min_height: Some(Dimension::Px(24.0)),
+                                ..Default::default()
+                            }),
                         ]),
                 ]),
             WidgetNode::new(Widget::HStack { gap: Some(8.0) })
@@ -551,7 +595,18 @@ fn auth_flow_template() -> Project {
                 text_tier: Some(TextTier::Heading),
                 ..Default::default()
             }),
-            WidgetNode::new(plain_text_input("Account email", "")).with_name("Recovery Email"),
+            WidgetNode::new(plain_text_input("Account email", ""))
+                .with_name("Recovery Email")
+                .with_validation(vec![
+                    ValidationRule {
+                        rule: ValidationType::Required,
+                        message: "Enter your account email.".into(),
+                    },
+                    ValidationRule {
+                        rule: ValidationType::Email,
+                        message: "Enter a valid email address.".into(),
+                    },
+                ]),
             WidgetNode::new(Widget::HStack { gap: Some(8.0) })
                 .with_name("Reset Buttons")
                 .with_style(NodeStyle {
@@ -803,6 +858,23 @@ mod tests {
                 "template '{}' referenced an unbundled icon name:\n{}",
                 info.id,
                 exported.ui_rs
+            );
+            let lint = crate::design_lint::evaluate_project(&proj, None);
+            let problems: Vec<_> = lint
+                .active_issues()
+                .map(|i| {
+                    format!(
+                        "{:?}: {} ({})",
+                        i.severity,
+                        i.summary,
+                        i.target.display_location()
+                    )
+                })
+                .collect();
+            assert!(
+                problems.is_empty(),
+                "template '{}' has design lint issues: {problems:#?}",
+                info.id
             );
         }
     }
