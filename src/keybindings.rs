@@ -23,6 +23,7 @@ pub const FILE_OPEN: ActionId = ActionId("file.open");
 pub const FILE_SAVE: ActionId = ActionId("file.save");
 pub const FILE_SAVE_AS: ActionId = ActionId("file.save_as");
 pub const FILE_EXPORT: ActionId = ActionId("file.export");
+pub const FILE_EXPORT_PDF: ActionId = ActionId("file.export_pdf");
 pub const FILE_VERSION_HISTORY: ActionId = ActionId("file.version_history");
 
 pub const EDIT_UNDO: ActionId = ActionId("edit.undo");
@@ -106,6 +107,9 @@ pub fn spec_for(id: ActionId) -> ActionSpec {
         "file.export" => ActionSpec::new(FILE_EXPORT, "Export Rust project")
             .category("File")
             .default_shortcut(shortcuts::export()),
+        "file.export_pdf" => ActionSpec::new(FILE_EXPORT_PDF, "Export Vector PDF deck")
+            .category("File")
+            .default_shortcut(shortcuts::export_pdf()),
         "file.version_history" => ActionSpec::new(FILE_VERSION_HISTORY, "Version history")
             .category("File")
             .default_shortcut(shortcuts::version_history()),
@@ -303,6 +307,7 @@ pub const ALL_ACTION_IDS: &[ActionId] = &[
     FILE_SAVE,
     FILE_SAVE_AS,
     FILE_EXPORT,
+    FILE_EXPORT_PDF,
     FILE_VERSION_HISTORY,
     EDIT_UNDO,
     EDIT_REDO,

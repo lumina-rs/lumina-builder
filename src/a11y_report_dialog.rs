@@ -22,11 +22,10 @@ use lumina_ui::widgets::{
     with_control_size,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::a11y_audit::render_pdf_report;
 use crate::a11y_audit::{
     AccessibilityAuditReport, AccessibilitySimulation, AuditReportOptions, AuditStatus, WcagLevel,
     WidgetAuditEntry, generate_audit_report, render_html_report, render_json_report,
+    render_pdf_report,
 };
 use crate::description::Project;
 use crate::design_lint::LayoutGeometry;
@@ -555,6 +554,28 @@ fn build_dialog_content_inner(
                 .on_click(clone!([report, toasts], move || {
                     let html = render_html_report(&report);
                     copy_report_text(&html, &toasts, "HTML audit report");
+                }))
+                .build(),
+        );
+        footer_items.push(
+            button("Download PDF")
+                .key("a11y-report-export-pdf")
+                .variant(ButtonVariant::Secondary)
+                .on_click(clone!([report, toasts], move || {
+                    let default_name = format!(
+                        "{}-a11y-report.pdf",
+                        crate::pdf_export::sanitize_pdf_filename(&report.project_name)
+                    );
+                    let pdf_bytes = render_pdf_report(&report);
+                    match crate::pdf_export::trigger_browser_download_pdf(&default_name, &pdf_bytes)
+                    {
+                        Ok(()) => {
+                            toasts.success(format!("Downloaded {default_name}"));
+                        }
+                        Err(e) => {
+                            toasts.error(format!("Failed to download PDF report: {e}"));
+                        }
+                    }
                 }))
                 .build(),
         );

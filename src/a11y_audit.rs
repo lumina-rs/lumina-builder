@@ -11,7 +11,7 @@
 //!   (Screen Reader, Reduced Motion, High Contrast, 200% Large Text, CVD).
 //! - Full per-widget WCAG AA/AAA audit reports with concrete remediation steps,
 //!   baseline regression comparison for CI, and zero-dependency Text, JSON,
-//!   self-contained HTML5, and standards-compliant PDF 1.4 exporters.
+//!   self-contained HTML5, and pure-Rust vector PDF 1.7 exporters.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -2261,299 +2261,69 @@ tr:last-child td { border-bottom:none; }\n\
 }
 
 // =============================================================================
-// Standards-Compliant Pure-Rust PDF 1.4 Exporter (§4.4)
+// Pure-Rust Vector PDF 1.7 Accessibility Report Exporter (§4.4)
 // =============================================================================
 
-/// Sanitizes Unicode text to printable WinAnsi / ASCII and escapes PDF string
-/// literals (`\`, `(`, `)`).
-#[cfg(not(target_arch = "wasm32"))]
-fn escape_pdf_text(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        let mapped: &str = match ch {
-            '\\' => "\\\\",
-            '(' => "\\(",
-            ')' => "\\)",
-            '\u{2014}' | '\u{2013}' => "-",
-            '\u{00B7}' => " - ",
-            '\u{00D7}' => "x",
-            '\u{203A}' => ">",
-            '\u{2026}' => "...",
-            '\u{2018}' | '\u{2019}' => "'",
-            '\u{201C}' | '\u{201D}' => "\"",
-            '\u{2190}' => "<-",
-            '\u{2192}' => "->",
-            '\u{2191}' => "^",
-            '\u{2193}' => "v",
-            '\u{2194}' => "<->",
-            '\u{2195}' => "^v",
-            '\u{2265}' => ">=",
-            '\u{2264}' => "<=",
-            c if c.is_ascii() && (c as u32) >= 0x20 && (c as u32) <= 0x7E => {
-                out.push(c);
-                continue;
-            }
-            '\n' | '\r' | '\t' => " ",
-            _ => "?",
-        };
-        out.push_str(mapped);
-    }
-    out
-}
-
-/// Word-wraps `text` into lines of at most `max_chars` characters.
-#[cfg(not(target_arch = "wasm32"))]
-fn wrap_pdf_lines(text: &str, max_chars: usize) -> Vec<String> {
-    let limit = max_chars.max(16);
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in text.split_whitespace() {
-        if current.is_empty() {
-            current.push_str(word);
-        } else if current.chars().count() + 1 + word.chars().count() <= limit {
-            current.push(' ');
-            current.push_str(word);
-        } else {
-            lines.push(current);
-            current = word.to_string();
-        }
-    }
-    if !current.is_empty() {
-        lines.push(current);
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
-    }
-    lines
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-struct PdfBuilder {
-    pages: Vec<String>,
-    current: String,
-    y: f32,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl PdfBuilder {
-    const PAGE_W: f32 = 612.0;
-    const PAGE_H: f32 = 792.0;
-    const MARGIN_X: f32 = 44.0;
-    const TOP_Y: f32 = 748.0;
-    const BOTTOM_Y: f32 = 54.0;
-
-    fn new() -> Self {
-        Self {
-            pages: Vec::new(),
-            current: String::new(),
-            y: Self::TOP_Y,
-        }
-    }
-
-    fn ensure_space(&mut self, needed: f32) {
-        if self.y - needed < Self::BOTTOM_Y {
-            let finished = std::mem::take(&mut self.current);
-            self.pages.push(finished);
-            self.y = Self::TOP_Y;
-        }
-    }
-
-    fn draw_rect(&mut self, x: f32, y: f32, w: f32, h: f32, rgb: (f32, f32, f32)) {
-        let _ = writeln!(
-            self.current,
-            "{:.3} {:.3} {:.3} rg {:.1} {:.1} {:.1} {:.1} re f",
-            rgb.0, rgb.1, rgb.2, x, y, w, h
-        );
-    }
-
-    fn draw_text(
-        &mut self,
-        x: f32,
-        y: f32,
-        font: &str,
-        size: f32,
-        rgb: (f32, f32, f32),
-        text: &str,
-    ) {
-        let escaped = escape_pdf_text(text);
-        let _ = writeln!(
-            self.current,
-            "BT /{font} {size:.1} Tf {:.3} {:.3} {:.3} rg 1 0 0 1 {x:.1} {y:.1} Tm ({escaped}) Tj ET",
-            rgb.0, rgb.1, rgb.2
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn write_wrapped(
-        &mut self,
-        x: f32,
-        font: &str,
-        size: f32,
-        leading: f32,
-        max_chars: usize,
-        rgb: (f32, f32, f32),
-        text: &str,
-    ) {
-        for line in wrap_pdf_lines(text, max_chars) {
-            self.ensure_space(leading);
-            self.draw_text(x, self.y, font, size, rgb, &line);
-            self.y -= leading;
-        }
-    }
-
-    fn finish(mut self, project_name: &str) -> Vec<u8> {
-        if !self.current.is_empty() || self.pages.is_empty() {
-            self.pages.push(self.current);
-        }
-        let page_count = self.pages.len();
-        for (i, stream) in self.pages.iter_mut().enumerate() {
-            let footer = format!(
-                "Lumina Builder Accessibility Audit - {}   |   Page {} of {}",
-                project_name,
-                i + 1,
-                page_count
-            );
-            let escaped = escape_pdf_text(&footer);
-            let _ = writeln!(
-                stream,
-                "0.84 0.83 0.80 rg {:.1} 38.0 {:.1} 0.7 re f",
-                Self::MARGIN_X,
-                Self::PAGE_W - Self::MARGIN_X * 2.0
-            );
-            let _ = writeln!(
-                stream,
-                "BT /F1 8.5 Tf 0.42 0.41 0.39 rg 1 0 0 1 {:.1} 24.0 Tm ({escaped}) Tj ET",
-                Self::MARGIN_X
-            );
-        }
-
-        // Object layout:
-        // 1: Catalog, 2: Pages, 3: Helvetica (/F1), 4: Helvetica-Bold (/F2),
-        // then pairs of (Page obj, Content stream obj) starting at 5.
-        let mut pdf = Vec::<u8>::with_capacity(8192);
-        pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
-
-        let total_objs = 4 + page_count * 2;
-        let mut offsets: Vec<usize> = vec![0; total_objs + 1];
-
-        let push_obj = |pdf: &mut Vec<u8>, offsets: &mut [usize], id: usize, body: &[u8]| {
-            offsets[id] = pdf.len();
-            let header = format!("{id} 0 obj\n");
-            pdf.extend_from_slice(header.as_bytes());
-            pdf.extend_from_slice(body);
-            pdf.extend_from_slice(b"\nendobj\n");
-        };
-
-        push_obj(
-            &mut pdf,
-            &mut offsets,
-            1,
-            b"<< /Type /Catalog /Pages 2 0 R >>",
-        );
-
-        let kids: Vec<String> = (0..page_count)
-            .map(|i| format!("{} 0 R", 5 + i * 2))
-            .collect();
-        let pages_obj = format!(
-            "<< /Type /Pages /Kids [{}] /Count {} >>",
-            kids.join(" "),
-            page_count
-        );
-        push_obj(&mut pdf, &mut offsets, 2, pages_obj.as_bytes());
-
-        push_obj(
-            &mut pdf,
-            &mut offsets,
-            3,
-            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-        );
-        push_obj(
-            &mut pdf,
-            &mut offsets,
-            4,
-            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
-        );
-
-        for (i, stream) in self.pages.iter().enumerate() {
-            let page_id = 5 + i * 2;
-            let content_id = page_id + 1;
-            let page_dict = format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.0} {:.0}] \
-                 /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {} 0 R >>",
-                Self::PAGE_W,
-                Self::PAGE_H,
-                content_id
-            );
-            push_obj(&mut pdf, &mut offsets, page_id, page_dict.as_bytes());
-
-            let content_bytes = stream.as_bytes();
-            let mut stream_obj = Vec::with_capacity(content_bytes.len() + 64);
-            stream_obj.extend_from_slice(
-                format!("<< /Length {} >>\nstream\n", content_bytes.len()).as_bytes(),
-            );
-            stream_obj.extend_from_slice(content_bytes);
-            stream_obj.extend_from_slice(b"endstream");
-            push_obj(&mut pdf, &mut offsets, content_id, &stream_obj);
-        }
-
-        let xref_offset = pdf.len();
-        pdf.extend_from_slice(format!("xref\n0 {}\n", total_objs + 1).as_bytes());
-        pdf.extend_from_slice(b"0000000000 65535 f \n");
-        for offset in offsets.iter().skip(1) {
-            pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
-        }
-        pdf.extend_from_slice(
-            format!(
-                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
-                total_objs + 1,
-                xref_offset
-            )
-            .as_bytes(),
-        );
-        pdf
-    }
-}
-
-/// Renders a standards-compliant multi-page PDF 1.4 accessibility audit report.
-#[cfg(not(target_arch = "wasm32"))]
+/// Renders a multi-page compressed vector PDF 1.7 accessibility audit report
+/// via [`lumina::pdf::PdfDocument::add_paginated_view_tree`] (full Unicode,
+/// searchable text layer, works on desktop, headless CI, and WebAssembly).
 pub fn render_pdf_report(report: &AccessibilityAuditReport) -> Vec<u8> {
-    let mut pdf = PdfBuilder::new();
-    let ink = (0.11, 0.11, 0.10);
-    let muted = (0.38, 0.37, 0.35);
-    let pass_c = (0.12, 0.44, 0.23);
-    let warn_c = (0.60, 0.40, 0.0);
-    let fail_c = (0.70, 0.14, 0.10);
+    use lumina::pdf::{PdfDocument, PdfExportOptions, PdfMargins, PdfMetadata, PdfPageSize};
+    use lumina::{
+        AlignItems, FontFeatures, FontWeight, JustifyContent, Space, Style, View, ViewTree,
+    };
+
+    const CONTENT_W: f32 = 720.0;
+
+    let ink = Color::rgb(28, 28, 26);
+    let muted = Color::rgb(97, 94, 89);
+    let banner_bg = Color::rgb(245, 242, 237);
+    let card_bg = Color::rgb(250, 250, 247);
+    let border_c = Color::rgb(224, 220, 214);
+    let screen_hdr_bg = Color::rgb(240, 237, 232);
+    let pass_c = Color::rgb(31, 112, 59);
+    let warn_c = Color::rgb(153, 102, 0);
+    let fail_c = Color::rgb(178, 36, 26);
+    let tnum = FontFeatures::new().tabular_figures();
+
+    let mut sections: Vec<View> = Vec::new();
 
     // Header banner
-    pdf.draw_rect(
-        PdfBuilder::MARGIN_X,
-        pdf.y - 38.0,
-        PdfBuilder::PAGE_W - PdfBuilder::MARGIN_X * 2.0,
-        46.0,
-        (0.96, 0.95, 0.93),
+    sections.push(
+        View::new()
+            .style(
+                Style::new()
+                    .width_percent(100.0)
+                    .padding_vh(Space::Px(14.0), Space::Px(16.0))
+                    .corner_radius(lumina::Radius::Px(6.0))
+                    .background(banner_bg)
+                    .border(1.0, border_c)
+                    .column()
+                    .gap(Space::Px(4.0)),
+            )
+            .child(
+                View::new()
+                    .text(format!(
+                        "Accessibility Audit Report: {}",
+                        report.project_name
+                    ))
+                    .font_size(18.0)
+                    .style(Style::new().font_weight(FontWeight::Bold))
+                    .text_color(ink),
+            )
+            .child(
+                View::new()
+                    .text(format!(
+                        "Theme: {}  \u{00B7}  Target: {}  \u{00B7}  Score: {}%",
+                        report.theme_name,
+                        report.wcag_level.label(),
+                        report.score_percent
+                    ))
+                    .font_size(11.0)
+                    .font_features(tnum.clone())
+                    .text_color(muted),
+            ),
     );
-    pdf.draw_text(
-        PdfBuilder::MARGIN_X + 12.0,
-        pdf.y - 12.0,
-        "F2",
-        16.0,
-        ink,
-        &format!("Accessibility Audit Report: {}", report.project_name),
-    );
-    pdf.draw_text(
-        PdfBuilder::MARGIN_X + 12.0,
-        pdf.y - 28.0,
-        "F1",
-        9.5,
-        muted,
-        &format!(
-            "Theme: {}   |   Target: {}   |   Score: {}%",
-            report.theme_name,
-            report.wcag_level.label(),
-            report.score_percent
-        ),
-    );
-    pdf.y -= 54.0;
 
     // KPI Summary Strip
     let kpis = [
@@ -2567,98 +2337,153 @@ pub fn render_pdf_report(report: &AccessibilityAuditReport) -> Vec<u8> {
         ("FAILURES", report.total_failures.to_string(), fail_c),
         ("TAB STOPS", report.focusable_widgets.to_string(), ink),
     ];
-    let strip_w = PdfBuilder::PAGE_W - PdfBuilder::MARGIN_X * 2.0;
-    let card_gap = 8.0;
-    let card_w = (strip_w - card_gap * (kpis.len() as f32 - 1.0)) / kpis.len() as f32;
-    for (idx, (lbl, val, col)) in kpis.iter().enumerate() {
-        let x = PdfBuilder::MARGIN_X + idx as f32 * (card_w + card_gap);
-        pdf.draw_rect(x, pdf.y - 34.0, card_w, 38.0, (0.98, 0.98, 0.97));
-        pdf.draw_text(x + 8.0, pdf.y - 10.0, "F2", 7.5, muted, lbl);
-        pdf.draw_text(x + 8.0, pdf.y - 26.0, "F2", 14.0, *col, val);
-    }
-    pdf.y -= 52.0;
+    let kpi_cards: Vec<View> = kpis
+        .into_iter()
+        .map(|(lbl, val, col)| {
+            View::new()
+                .style(
+                    Style::new()
+                        .flex_grow(1.0)
+                        .padding_vh(Space::Px(8.0), Space::Px(10.0))
+                        .corner_radius(lumina::Radius::Px(5.0))
+                        .background(card_bg)
+                        .border(1.0, border_c)
+                        .column()
+                        .gap(Space::Px(3.0)),
+                )
+                .child(
+                    View::new()
+                        .text(lbl)
+                        .font_size(9.0)
+                        .style(Style::new().font_weight(FontWeight::SemiBold))
+                        .text_color(muted),
+                )
+                .child(
+                    View::new()
+                        .text(val)
+                        .font_size(16.0)
+                        .style(Style::new().font_weight(FontWeight::Bold))
+                        .font_features(tnum.clone())
+                        .text_color(col),
+                )
+        })
+        .collect();
+    sections.push(
+        View::new()
+            .style(
+                Style::new()
+                    .width_percent(100.0)
+                    .row()
+                    .gap(Space::Px(8.0))
+                    .align(AlignItems::Stretch),
+            )
+            .children(kpi_cards),
+    );
 
     // Global Findings
     if !report.global_findings.is_empty() {
-        pdf.ensure_space(28.0);
-        pdf.draw_text(
-            PdfBuilder::MARGIN_X,
-            pdf.y,
-            "F2",
-            12.0,
-            ink,
-            "Project, Theme & Screen Findings",
-        );
-        pdf.y -= 16.0;
+        let mut global_rows = vec![
+            View::new()
+                .text("Project, Theme & Screen Findings")
+                .font_size(14.0)
+                .style(Style::new().font_weight(FontWeight::Bold))
+                .text_color(ink),
+        ];
         for f in &report.global_findings {
             let col = if f.status == AuditStatus::Fail {
                 fail_c
             } else {
                 warn_c
             };
-            pdf.write_wrapped(
-                PdfBuilder::MARGIN_X + 6.0,
-                "F2",
-                9.5,
-                13.0,
-                88,
-                col,
-                &format!(
-                    "[{}] {} ({})",
-                    f.status.label().to_uppercase(),
-                    f.summary,
-                    f.wcag_criterion
-                ),
+            global_rows.push(
+                View::new()
+                    .style(
+                        Style::new()
+                            .width_percent(100.0)
+                            .padding_vh(Space::Px(6.0), Space::Px(10.0))
+                            .corner_radius(lumina::Radius::Px(4.0))
+                            .background(card_bg)
+                            .border(1.0, border_c)
+                            .column()
+                            .gap(Space::Px(2.0)),
+                    )
+                    .child(
+                        View::new()
+                            .text(format!(
+                                "[{}] {} ({})",
+                                f.status.label().to_uppercase(),
+                                f.summary,
+                                f.wcag_criterion
+                            ))
+                            .font_size(11.0)
+                            .style(Style::new().font_weight(FontWeight::SemiBold))
+                            .text_color(col),
+                    )
+                    .child(
+                        View::new()
+                            .text(format!("Fix: {}", f.remediation))
+                            .font_size(10.0)
+                            .text_color(muted),
+                    ),
             );
-            pdf.write_wrapped(
-                PdfBuilder::MARGIN_X + 14.0,
-                "F1",
-                8.8,
-                12.0,
-                92,
-                muted,
-                &format!("Fix: {}", f.remediation),
-            );
-            pdf.y -= 4.0;
         }
-        pdf.y -= 8.0;
+        sections.push(
+            View::new()
+                .style(
+                    Style::new()
+                        .width_percent(100.0)
+                        .column()
+                        .gap(Space::Px(6.0)),
+                )
+                .children(global_rows),
+        );
     }
 
     // Per-screen widget sections
     for screen in &report.screens {
-        pdf.ensure_space(40.0);
-        pdf.draw_rect(
-            PdfBuilder::MARGIN_X,
-            pdf.y - 14.0,
-            strip_w,
-            20.0,
-            (0.94, 0.93, 0.91),
+        let mut screen_rows: Vec<View> = Vec::new();
+        screen_rows.push(
+            View::new()
+                .style(
+                    Style::new()
+                        .width_percent(100.0)
+                        .padding_vh(Space::Px(6.0), Space::Px(10.0))
+                        .corner_radius(lumina::Radius::Px(4.0))
+                        .background(screen_hdr_bg)
+                        .row()
+                        .justify(JustifyContent::SpaceBetween)
+                        .align(AlignItems::Center),
+                )
+                .child(
+                    View::new()
+                        .text(format!(
+                            "Screen: {} ({}, {})",
+                            screen.screen_name, screen.presentation, screen.viewport
+                        ))
+                        .font_size(12.0)
+                        .style(Style::new().font_weight(FontWeight::Bold))
+                        .text_color(ink),
+                )
+                .child(
+                    View::new()
+                        .text(format!(
+                            "{} Tab stops  \u{00B7}  {} pass / {} warn / {} fail",
+                            screen.focus_stop_count,
+                            screen.pass_count,
+                            screen.warning_count,
+                            screen.fail_count
+                        ))
+                        .font_size(10.0)
+                        .font_features(tnum.clone())
+                        .text_color(muted),
+                ),
         );
-        pdf.draw_text(
-            PdfBuilder::MARGIN_X + 8.0,
-            pdf.y - 8.0,
-            "F2",
-            10.5,
-            ink,
-            &format!(
-                "Screen: {} ({}, {}) - {} Tab stops, {} pass / {} warn / {} fail",
-                screen.screen_name,
-                screen.presentation,
-                screen.viewport,
-                screen.focus_stop_count,
-                screen.pass_count,
-                screen.warning_count,
-                screen.fail_count
-            ),
-        );
-        pdf.y -= 26.0;
 
         for w in report
             .widgets
             .iter()
             .filter(|w| w.screen_idx == screen.screen_idx)
         {
-            pdf.ensure_space(36.0);
             let status_col = match w.status {
                 AuditStatus::Pass => pass_c,
                 AuditStatus::Warning => warn_c,
@@ -2669,46 +2494,37 @@ pub fn render_pdf_report(report: &AccessibilityAuditReport) -> Vec<u8> {
                 None if !w.keyboard_reachable => "Mouse-only".to_string(),
                 None => "Non-focusable".to_string(),
             };
-            pdf.write_wrapped(
-                PdfBuilder::MARGIN_X + 4.0,
-                "F2",
-                9.2,
-                12.5,
-                90,
-                status_col,
-                &format!(
-                    "[{}] {} ({}) - role: {} - {}",
-                    w.status.label().to_uppercase(),
-                    w.node_name,
-                    w.widget_type,
-                    w.semantic_role,
-                    focus_tag
-                ),
-            );
-            pdf.write_wrapped(
-                PdfBuilder::MARGIN_X + 12.0,
-                "F1",
-                8.5,
-                11.5,
-                94,
-                muted,
-                &format!("Screen reader: \"{}\"", w.announcement),
-            );
+            let mut widget_lines = vec![
+                View::new()
+                    .text(format!(
+                        "[{}] {} ({}) \u{2014} role: {} \u{2014} {}",
+                        w.status.label().to_uppercase(),
+                        w.node_name,
+                        w.widget_type,
+                        w.semantic_role,
+                        focus_tag
+                    ))
+                    .font_size(10.5)
+                    .style(Style::new().font_weight(FontWeight::SemiBold))
+                    .text_color(status_col),
+                View::new()
+                    .text(format!("Screen reader: \"{}\"", w.announcement))
+                    .font_size(9.5)
+                    .text_color(muted),
+            ];
             if let Some(c) = &w.contrast {
-                pdf.write_wrapped(
-                    PdfBuilder::MARGIN_X + 12.0,
-                    "F1",
-                    8.3,
-                    11.0,
-                    94,
-                    muted,
-                    &format!(
-                        "Contrast: {:.2}:1 (Deutan {:.2}:1, Protan {:.2}:1, Tritan {:.2}:1)",
-                        c.normal_ratio,
-                        c.deuteranopia_ratio,
-                        c.protanopia_ratio,
-                        c.tritanopia_ratio
-                    ),
+                widget_lines.push(
+                    View::new()
+                        .text(format!(
+                            "Contrast: {:.2}:1 (Deutan {:.2}:1, Protan {:.2}:1, Tritan {:.2}:1)",
+                            c.normal_ratio,
+                            c.deuteranopia_ratio,
+                            c.protanopia_ratio,
+                            c.tritanopia_ratio
+                        ))
+                        .font_size(9.5)
+                        .font_features(tnum.clone())
+                        .text_color(muted),
                 );
             }
             for f in &w.findings {
@@ -2717,31 +2533,84 @@ pub fn render_pdf_report(report: &AccessibilityAuditReport) -> Vec<u8> {
                 } else {
                     warn_c
                 };
-                pdf.write_wrapped(
-                    PdfBuilder::MARGIN_X + 12.0,
-                    "F2",
-                    8.5,
-                    11.5,
-                    92,
-                    fcol,
-                    &format!("* {} ({})", f.summary, f.wcag_criterion),
+                widget_lines.push(
+                    View::new()
+                        .text(format!("\u{2022} {} ({})", f.summary, f.wcag_criterion))
+                        .font_size(9.5)
+                        .style(Style::new().font_weight(FontWeight::SemiBold))
+                        .text_color(fcol),
                 );
-                pdf.write_wrapped(
-                    PdfBuilder::MARGIN_X + 20.0,
-                    "F1",
-                    8.3,
-                    11.2,
-                    90,
-                    ink,
-                    &format!("Remediation: {}", f.remediation),
+                widget_lines.push(
+                    View::new()
+                        .text(format!("Remediation: {}", f.remediation))
+                        .font_size(9.5)
+                        .text_color(ink),
                 );
             }
-            pdf.y -= 5.0;
+            screen_rows.push(
+                View::new()
+                    .style(
+                        Style::new()
+                            .width_percent(100.0)
+                            .padding_vh(Space::Px(4.0), Space::Px(8.0))
+                            .column()
+                            .gap(Space::Px(2.0)),
+                    )
+                    .children(widget_lines),
+            );
         }
-        pdf.y -= 6.0;
+
+        sections.push(
+            View::new()
+                .style(
+                    Style::new()
+                        .width_percent(100.0)
+                        .column()
+                        .gap(Space::Px(4.0)),
+                )
+                .children(screen_rows),
+        );
     }
 
-    pdf.finish(&report.project_name)
+    let root = View::new()
+        .style(
+            Style::new()
+                .width(CONTENT_W)
+                .column()
+                .gap(Space::Px(14.0))
+                .background(Color::WHITE),
+        )
+        .children(sections);
+
+    let opts = PdfExportOptions::build(|o| {
+        o.page_size = PdfPageSize::Letter;
+        o.margins = PdfMargins::uniform(36.0);
+        o.background = Some(Color::WHITE);
+        o.compress = true;
+        o.searchable_text = true;
+        o.metadata = PdfMetadata::build(|m| {
+            m.title = Some(format!(
+                "Accessibility Audit Report: {}",
+                report.project_name
+            ));
+            m.creator = Some("Lumina Builder".to_string());
+        });
+    });
+
+    let Ok(mut tree) = ViewTree::new(root) else {
+        return Vec::new();
+    };
+    if tree.compute_layout(CONTENT_W, 100_000.0).is_err() {
+        return Vec::new();
+    }
+    let mut doc = PdfDocument::new(opts);
+    if doc
+        .add_paginated_view_tree(&tree, PdfPageSize::Letter, PdfMargins::uniform(36.0))
+        .is_err()
+    {
+        return Vec::new();
+    }
+    doc.finish().unwrap_or_default()
 }
 
 /// Unique set of all node IDs in `report` that have at least one finding.
@@ -2904,16 +2773,13 @@ mod tests {
         assert!(html.contains("Audit Demo &lt;Beta&gt;"));
         assert!(html.contains("Remediation") || html.contains("Fix:"));
 
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let pdf = render_pdf_report(&report);
-            let pdf_str = String::from_utf8_lossy(&pdf);
-            assert!(pdf_str.starts_with("%PDF-1.4\n"));
-            assert!(pdf_str.contains("xref\n"));
-            assert!(pdf_str.contains("%%EOF\n"));
-            assert!(pdf_str.contains("Audit Demo <Beta>"));
-            assert!(pdf_str.contains("Page 1 of"));
-        }
+        let pdf = render_pdf_report(&report);
+        let pdf_str = String::from_utf8_lossy(&pdf);
+        assert!(pdf_str.starts_with("%PDF-1.7\n"));
+        assert!(pdf_str.contains("xref\n"));
+        assert!(pdf_str.contains("%%EOF\n"));
+        assert!(pdf_str.contains("/FlateDecode"));
+        assert!(pdf_str.contains("/Title (Accessibility Audit Report: Audit Demo <Beta>)"));
     }
 
     #[cfg(not(target_arch = "wasm32"))]

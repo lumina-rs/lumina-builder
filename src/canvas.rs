@@ -35,6 +35,7 @@ pub(crate) use artboard::build_transparent_checkerboard;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) use render::measure_screen_bounds_headless;
 pub use render::render_screen_backdrop;
+pub(crate) use render::render_screen_for_export;
 pub(crate) use render::render_screen_with_theme;
 pub(crate) use widgets::apply_node_style;
 

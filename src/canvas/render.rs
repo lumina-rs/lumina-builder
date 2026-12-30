@@ -995,6 +995,76 @@ pub(super) fn render_screen_with_theme_at_class(
     View::new().style(root_style).child(content)
 }
 
+/// Renders a single project screen as a self-contained, themed, non-interactive
+/// [`View`] for vector PDF export using the project's active `assets`, optional
+/// `custom_widgets`, and `project_dir` (so raster images and SVGs resolve).
+pub(crate) fn render_screen_for_export(
+    project: &Project,
+    screen_idx: usize,
+    theme: std::rc::Rc<dyn Theme>,
+    scheme: ColorScheme,
+    assets: &RefCell<crate::assets::AssetStore>,
+    custom_widgets: Option<&RefCell<crate::custom_widgets::CustomWidgetRegistry>>,
+    #[cfg(not(target_arch = "wasm32"))] project_dir: Option<&std::path::Path>,
+) -> View {
+    let screen = project
+        .screens
+        .get(screen_idx)
+        .or_else(|| project.screens.first());
+    let size_class = screen
+        .map(|s| project.breakpoints.classify(s.width))
+        .unwrap_or(ResponsiveSizeClass::Regular);
+    let pole = if scheme == ColorScheme::Dark {
+        crate::theme_editor::ThemePole::Dark
+    } else {
+        crate::theme_editor::ThemePole::Light
+    };
+    let resolved_tokens =
+        crate::tokens::ResolvedTokens::from_project_with_theme(project, theme.as_ref(), pole);
+    let bg = theme.colors().background;
+    let base_dir = project.resolved_direction(false);
+
+    lumina_ui::theme::with_theme(theme.clone(), || {
+        let ctx = RenderContext {
+            artboard_idx: 0,
+            theme: theme.as_ref(),
+            tokens: &resolved_tokens,
+            theme_transition: lumina::Transition::INSTANT,
+            materials: &project.materials,
+            components: &project.components,
+            component_props: None,
+            keyboard_shortcuts: &project.keyboard_shortcuts,
+            active_route_name: screen.map(|s| s.name.as_str()),
+            elevated_overlay_root: screen.is_some_and(|s| s.presentation.uses_elevated_panel()),
+            scheme,
+            size_class,
+            font_scale: 1.0,
+            pseudolocalize: false,
+            error_preview: None,
+            assets,
+            custom_widgets,
+            #[cfg(not(target_arch = "wasm32"))]
+            project_dir,
+        };
+        let content = match screen {
+            Some(s) => lumina_ui::with_resolved_direction(base_dir, || {
+                render_preview_subtree(&s.root, &ctx, None)
+            }),
+            None => View::new(),
+        };
+        let mut root_style = Style::new()
+            .width_percent(100.0)
+            .height_percent(100.0)
+            .background(bg)
+            .overflow(Overflow::Hidden)
+            .column();
+        if let Some(dir) = project.direction.map(|d| d.to_lumina()) {
+            root_style = root_style.direction(dir);
+        }
+        View::new().style(root_style).child(content)
+    })
+}
+
 /// Measures logical-pixel layout bounds for every visible widget on `screen_idx`
 /// without initializing a window or GPU surface (used by headless CLI audits §4.4).
 #[cfg(any(not(target_arch = "wasm32"), test))]

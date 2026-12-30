@@ -44,6 +44,10 @@ pub fn export() -> Shortcut {
     primary_shift(Key::E)
 }
 
+pub fn export_pdf() -> Shortcut {
+    primary_alt(Key::E)
+}
+
 pub fn version_history() -> Shortcut {
     primary_shift(Key::H)
 }

@@ -33,6 +33,8 @@ mod live_connect;
 mod materials;
 mod materials_view;
 mod palette;
+mod pdf_export;
+mod pdf_export_dialog;
 mod preferences;
 mod preferences_dialog;
 mod preview;
@@ -481,6 +483,154 @@ fn run_headless_audit_cli(raw_args: &[String]) -> i32 {
     if failed { 1 } else { 0 }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn print_pdf_export_cli_usage() {
+    eprintln!(
+        "\
+Usage: lumina-builder export-pdf <project.lumina> --output <deck.pdf> [OPTIONS]
+
+Zero-GPU vector PDF 1.7 prototype deck export.
+
+Options:
+  --output, -o <path>        Output PDF path (required)
+  --screen <name>            Export only the named screen (default: all screens)
+  --page <auto|letter|a4>    Page sizing preset (default: auto = 1:1 artboard size)
+  --landscape                Rotate US Letter / A4 pages to landscape
+  --headers                  Include screen title header and page-number footer
+  --dark                     Export using the project's Dark appearance (when adaptive)
+  --help, -h                 Print this usage message"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_headless_pdf_export_cli(args: &[String]) -> i32 {
+    if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
+        print_pdf_export_cli_usage();
+        return if args.is_empty() { 2 } else { 0 };
+    }
+
+    let mut project_path: Option<std::path::PathBuf> = None;
+    let mut output_path: Option<std::path::PathBuf> = None;
+    let mut screen_filter: Option<String> = None;
+    let mut page_preset = pdf_export::PdfDeckPagePreset::ArtboardSize;
+    let mut landscape = false;
+    let mut include_screen_headers = false;
+    let mut dark_mode = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--output" | "-o" => {
+                i += 1;
+                let Some(val) = args.get(i) else {
+                    eprintln!("error: --output requires a file path");
+                    return 2;
+                };
+                output_path = Some(std::path::PathBuf::from(val));
+            }
+            "--screen" => {
+                i += 1;
+                let Some(val) = args.get(i) else {
+                    eprintln!("error: --screen requires a screen name");
+                    return 2;
+                };
+                screen_filter = Some(val.clone());
+            }
+            "--page" => {
+                i += 1;
+                let Some(val) = args.get(i) else {
+                    eprintln!("error: --page requires auto, letter, or a4");
+                    return 2;
+                };
+                page_preset = match val.to_ascii_lowercase().as_str() {
+                    "auto" | "artboard" => pdf_export::PdfDeckPagePreset::ArtboardSize,
+                    "letter" => pdf_export::PdfDeckPagePreset::Letter,
+                    "a4" => pdf_export::PdfDeckPagePreset::A4,
+                    other => {
+                        eprintln!("error: invalid --page `{other}` (expected auto, letter, or a4)");
+                        return 2;
+                    }
+                };
+            }
+            "--landscape" => landscape = true,
+            "--headers" => include_screen_headers = true,
+            "--dark" => dark_mode = true,
+            flag if flag.starts_with('-') => {
+                eprintln!("error: unknown flag `{flag}`");
+                return 2;
+            }
+            pos => {
+                if project_path.is_some() {
+                    eprintln!("error: unexpected positional argument `{pos}`");
+                    return 2;
+                }
+                project_path = Some(std::path::PathBuf::from(pos));
+            }
+        }
+        i += 1;
+    }
+
+    let Some(project_path) = project_path else {
+        eprintln!("error: missing <project.lumina> path");
+        return 2;
+    };
+    let Some(output_path) = output_path else {
+        eprintln!("error: --output <deck.pdf> is required");
+        return 2;
+    };
+
+    let project = match project_file::read_project(&project_path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: failed to load {}: {e}", project_path.display());
+            return 2;
+        }
+    };
+
+    let scope = if let Some(ref name) = screen_filter {
+        let Some(idx) = project
+            .screens
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(name))
+        else {
+            eprintln!("error: screen `{name}` not found in project");
+            return 2;
+        };
+        pdf_export::PdfDeckScope::CurrentScreen(idx)
+    } else {
+        pdf_export::PdfDeckScope::AllScreens
+    };
+
+    let opts = pdf_export::PdfDeckOptions {
+        scope,
+        page_preset,
+        landscape,
+        include_screen_headers,
+        dark_mode,
+    };
+    let assets = RefCell::new(assets::AssetStore::new());
+    let project_dir = project_path.parent();
+    match pdf_export::export_project_to_pdf(&project, &opts, &assets, None, project_dir) {
+        Ok((bytes, summary)) => {
+            if let Err(e) = std::fs::write(&output_path, &bytes) {
+                eprintln!("error: failed to write {}: {e}", output_path.display());
+                return 2;
+            }
+            println!(
+                "Exported {} vector page(s) ({} bytes) to {}",
+                summary.page_count,
+                summary.byte_len,
+                output_path.display()
+            );
+            0
+        }
+        Err(e) => {
+            eprintln!("error: PDF export failed: {e}");
+            2
+        }
+    }
+}
+
 // =============================================================================
 // Entry Point
 // =============================================================================
@@ -502,6 +652,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .is_some_and(|a| a == "audit" || a == "--audit")
         {
             let code = run_headless_audit_cli(&cli_args[1..]);
+            std::process::exit(code);
+        }
+        if cli_args
+            .first()
+            .is_some_and(|a| a == "export-pdf" || a == "--export-pdf")
+        {
+            let code = run_headless_pdf_export_cli(&cli_args[1..]);
             std::process::exit(code);
         }
     }
@@ -1398,7 +1555,24 @@ mod tests {
                 .unwrap()
                 .contains("CleanApp")
         );
-        assert!(std::fs::read(&pdf_out).unwrap().starts_with(b"%PDF-1.4"));
+        assert!(std::fs::read(&pdf_out).unwrap().starts_with(b"%PDF-1.7"));
+
+        // Headless vector PDF prototype deck export CLI.
+        let deck_out = tmp_dir.join("deck.pdf");
+        assert_eq!(
+            super::run_headless_pdf_export_cli(&[
+                proj_path.to_string_lossy().into_owned(),
+                "--output".into(),
+                deck_out.to_string_lossy().into_owned(),
+                "--page".into(),
+                "letter".into(),
+                "--headers".into(),
+            ]),
+            0
+        );
+        let deck_bytes = std::fs::read(&deck_out).expect("read deck.pdf");
+        assert!(deck_bytes.starts_with(b"%PDF-1.7\n"));
+        assert!(deck_bytes.ends_with(b"%%EOF\n"));
 
         // Adding a mouse-only clickable panel causes exit code 1 vs baseline.
         let mut regressed = clean_proj;

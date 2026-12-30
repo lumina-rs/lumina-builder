@@ -137,6 +137,26 @@ impl Workspace {
         )
     }
 
+    /// Builds the Export Vector PDF Deck modal overlay.
+    pub(super) fn build_pdf_export_modal(&self) -> View {
+        crate::pdf_export_dialog::build_pdf_export_dialog(
+            &self.pdf_export_dialog,
+            self.project.clone(),
+            self.active_screen.clone(),
+            self.canvas.assets.clone(),
+            self.canvas.custom_widgets.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Rc::new(clone!([self.file => file], move || {
+                file.borrow()
+                    .path
+                    .as_deref()
+                    .and_then(|p| p.parent())
+                    .map(|p| p.to_path_buf())
+            })),
+            self.toasts.clone(),
+        )
+    }
+
     /// Builds the reactive top-level menus (File, Edit, View, Help) handed to
     /// [`lumina_ui::AppBuilder::menu_bar`].
     ///
@@ -339,6 +359,14 @@ impl Workspace {
                         .action(clone!([self => ws], move || {
                             if !ws.has_open_modal() {
                                 ws.open_export();
+                            }
+                        }))
+                        .into(),
+                    menu_item("Export Vector PDF\u{2026}")
+                        .shortcut_opt(sc(keybindings::FILE_EXPORT_PDF))
+                        .action(clone!([self => ws], move || {
+                            if !ws.has_open_modal() {
+                                ws.open_pdf_export();
                             }
                         }))
                         .into(),

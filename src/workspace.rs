@@ -241,6 +241,8 @@ pub struct Workspace {
 
     /// Export to Rust modal state.
     pub export_dialog: crate::export_dialog::ExportDialogState,
+    /// Export Vector PDF Deck modal state.
+    pub pdf_export_dialog: crate::pdf_export_dialog::PdfExportDialogState,
     pub a11y_report_dialog: crate::a11y_report_dialog::A11yReportDialogState,
     pub i18n_dialog: crate::i18n_dialog::I18nDialogState,
 
@@ -811,6 +813,7 @@ impl Workspace {
             view_guide,
             a11y_sim_popover_open: Signal::new(false),
             export_dialog: crate::export_dialog::ExportDialogState::new(),
+            pdf_export_dialog: crate::pdf_export_dialog::PdfExportDialogState::new(),
             a11y_report_dialog,
             i18n_dialog,
             undo,
@@ -1642,6 +1645,7 @@ impl Workspace {
             || version_history_open
             || live_connect_open
             || self.export_dialog.visible.get_untracked()
+            || self.pdf_export_dialog.visible.get_untracked()
             || self.a11y_report_dialog.visible.get_untracked()
             || self.i18n_dialog.visible.get_untracked()
             || self.asset_sidebar.relink_visible.get_untracked()
@@ -1663,6 +1667,10 @@ impl Workspace {
     pub fn dismiss_active_modal(&self) -> bool {
         if self.export_dialog.visible.get_untracked() {
             self.export_dialog.visible.set(false);
+            return true;
+        }
+        if self.pdf_export_dialog.visible.get_untracked() {
+            self.pdf_export_dialog.visible.set(false);
             return true;
         }
         if self.a11y_report_dialog.visible.get_untracked() {
@@ -2416,6 +2424,9 @@ impl Workspace {
 
         // Export to Rust modal
         children.push(self.build_export_modal());
+
+        // Export Vector PDF Deck modal
+        children.push(self.build_pdf_export_modal());
 
         // Accessibility Audit Report modal (§4.4)
         children.push(crate::a11y_report_dialog::build_a11y_report_dialog(

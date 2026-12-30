@@ -823,6 +823,14 @@ impl Workspace {
             .open_with_save_default(default_dir.as_deref(), save_in_crate);
     }
 
+    /// Opens the Export Vector PDF Deck modal seeded with the canvas's active
+    /// Light/Dark preview pole.
+    pub fn open_pdf_export(&self) {
+        let preview_dark =
+            self.canvas.preview_pole.get_untracked() == crate::theme_editor::ThemePole::Dark;
+        self.pdf_export_dialog.open(preview_dark);
+    }
+
     /// Persists the last exported crate directory on the project (`"."` when
     /// co-located with the `.lumina` file, relative when underneath its parent,
     /// absolute otherwise).
