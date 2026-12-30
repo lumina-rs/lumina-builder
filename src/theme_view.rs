@@ -1079,72 +1079,76 @@ impl ThemeViewState {
                 "Lumina Theme (TOML / JSON)",
                 &["toml", "json"],
             ));
-        let Some(path) = lumina::FileDialog::open_file(cfg) else {
-            return;
-        };
-        let Ok(content) = std::fs::read_to_string(&path) else {
-            self.toasts.error("Could not read theme file");
-            return;
-        };
-        let format = ThemeFileFormat::detect(&content, path.to_str());
-        let fallback_name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Imported Theme");
-        match ThemeDocument::from_source(fallback_name, format, &content) {
-            Ok(doc) => {
-                let project = self.project.get_untracked();
-                let layer = self.effective_layer_untracked(&project);
-                let pole = self.active_pole.get_untracked();
-                if layer == ThemeLayer::HighContrast {
-                    let is_paired = project.is_adaptive();
-                    let result = if is_paired && pole == ThemePole::Dark {
-                        let (light_doc, _, _) = ThemeDocument::from_project_slot(
-                            &project,
-                            ThemePole::Light,
-                            ThemeLayer::HighContrast,
-                        );
-                        doc.to_source().and_then(|dark_src| {
-                            light_doc.to_project_custom_theme_with_dark(Some(dark_src))
-                        })
-                    } else {
-                        let existing_dark = project
-                            .high_contrast_theme
-                            .as_ref()
-                            .and_then(|hc| hc.dark_source.clone());
-                        doc.to_project_custom_theme_with_dark(existing_dark)
-                    };
-                    if let Ok(hc_custom) = result {
-                        let display_name = hc_custom.name.clone();
+        let view = self.clone();
+        lumina::FileDialog::present_open_file(cfg, move |path| {
+            let Some(path) = path else {
+                return;
+            };
+            let Ok(content) = std::fs::read_to_string(&path) else {
+                view.toasts.error("Could not read theme file");
+                return;
+            };
+            let format = ThemeFileFormat::detect(&content, path.to_str());
+            let fallback_name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Imported Theme");
+            match ThemeDocument::from_source(fallback_name, format, &content) {
+                Ok(doc) => {
+                    let project = view.project.get_untracked();
+                    let layer = view.effective_layer_untracked(&project);
+                    let pole = view.active_pole.get_untracked();
+                    if layer == ThemeLayer::HighContrast {
+                        let is_paired = project.is_adaptive();
+                        let result = if is_paired && pole == ThemePole::Dark {
+                            let (light_doc, _, _) = ThemeDocument::from_project_slot(
+                                &project,
+                                ThemePole::Light,
+                                ThemeLayer::HighContrast,
+                            );
+                            doc.to_source().and_then(|dark_src| {
+                                light_doc.to_project_custom_theme_with_dark(Some(dark_src))
+                            })
+                        } else {
+                            let existing_dark = project
+                                .high_contrast_theme
+                                .as_ref()
+                                .and_then(|hc| hc.dark_source.clone());
+                            doc.to_project_custom_theme_with_dark(existing_dark)
+                        };
+                        if let Ok(hc_custom) = result {
+                            let display_name = hc_custom.name.clone();
+                            let committed =
+                                edit::commit(&view.project, &view.undo, &view.toasts, |p| {
+                                    p.high_contrast_theme = Some(hc_custom);
+                                    p.high_contrast_mode = HighContrastMode::Custom;
+                                });
+                            if committed {
+                                view.refresh_chrome_preview();
+                                view.toasts.success(format!(
+                                    "Imported high-contrast theme \u{201C}{display_name}\u{201D}"
+                                ));
+                            }
+                        }
+                    } else if let Ok(custom) = doc.to_project_custom_theme_with_dark(None) {
+                        let display_name = custom.name.clone();
                         let committed =
-                            edit::commit(&self.project, &self.undo, &self.toasts, |p| {
-                                p.high_contrast_theme = Some(hc_custom);
-                                p.high_contrast_mode = HighContrastMode::Custom;
+                            edit::commit(&view.project, &view.undo, &view.toasts, |p| {
+                                p.custom_theme = Some(custom);
+                                p.app_theme = AppTheme::Custom;
                             });
                         if committed {
-                            self.refresh_chrome_preview();
-                            self.toasts.success(format!(
-                                "Imported high-contrast theme \u{201C}{display_name}\u{201D}"
-                            ));
+                            view.app_theme_idx.set(Some(AppTheme::Custom.index()));
+                            view.toasts
+                                .success(format!("Imported theme \u{201C}{display_name}\u{201D}"));
                         }
                     }
-                } else if let Ok(custom) = doc.to_project_custom_theme_with_dark(None) {
-                    let display_name = custom.name.clone();
-                    let committed = edit::commit(&self.project, &self.undo, &self.toasts, |p| {
-                        p.custom_theme = Some(custom);
-                        p.app_theme = AppTheme::Custom;
-                    });
-                    if committed {
-                        self.app_theme_idx.set(Some(AppTheme::Custom.index()));
-                        self.toasts
-                            .success(format!("Imported theme \u{201C}{display_name}\u{201D}"));
-                    }
+                }
+                Err(err) => {
+                    view.toasts.error(format!("Invalid theme file: {err}"));
                 }
             }
-            Err(err) => {
-                self.toasts.error(format!("Invalid theme file: {err}"));
-            }
-        }
+        });
     }
 
     /// Exports the active sparse theme document to a `.theme.toml` or `.theme.json` file.
@@ -1173,22 +1177,24 @@ impl ThemeViewState {
             .default_name(format!("{slug}{suffix}.theme.{}", doc.format.ext()))
             .filter(lumina::FileFilter::new("TOML Theme", &["toml"]))
             .filter(lumina::FileFilter::new("JSON Theme", &["json"]));
-        let Some(path) = lumina::FileDialog::save_file(cfg) else {
-            return;
-        };
-        doc.format = ThemeFileFormat::detect("", path.to_str());
-        match doc
-            .to_source()
-            .and_then(|src| std::fs::write(&path, src).map_err(|e| format!("Write error: {e}")))
-        {
-            Ok(()) => {
-                self.toasts
-                    .success(format!("Exported theme to {}", path.display()));
+        let toasts = self.toasts.clone();
+        lumina::FileDialog::present_save_file(cfg, move |path| {
+            let Some(path) = path else {
+                return;
+            };
+            doc.format = ThemeFileFormat::detect("", path.to_str());
+            match doc
+                .to_source()
+                .and_then(|src| std::fs::write(&path, src).map_err(|e| format!("Write error: {e}")))
+            {
+                Ok(()) => {
+                    toasts.success(format!("Exported theme to {}", path.display()));
+                }
+                Err(err) => {
+                    toasts.error(err);
+                }
             }
-            Err(err) => {
-                self.toasts.error(err);
-            }
-        }
+        });
     }
 
     // ── Top-Level Build ─────────────────────────────────────────────────────

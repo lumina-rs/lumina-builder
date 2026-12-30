@@ -675,55 +675,88 @@ fn build_dialog_from_snapshot(
                 let dir = expand_tilde_path(&output_dir.get_untracked());
                 let save_lumina = is_unsaved_project && save_project_in_crate.get_untracked();
                 let lumina_path = dir.join(format!("{}.lumina", generated.crate_name));
-                if needs_overwrite_confirmation(&dir) {
-                    let confirmed = FileDialog::yes_no(
-                        "Export into Existing Directory?",
-                        &format!(
-                            "\"{}\" is not empty and does not contain a previous Lumina export.\n\n\
-                             Existing Cargo.toml, index.html, .gitignore, src/app.rs, and src/slots.rs \
-                             will be preserved, while src/ui.rs, src/main.rs, THIRD_PARTY_NOTICES.md, \
-                             exported theme files, and referenced assets may be overwritten. Continue?",
-                            dir.display()
-                        ),
-                    );
-                    if !confirmed {
-                        return;
+
+                let run_write = clone!(
+                    [
+                        generated,
+                        export_lint,
+                        last_report,
+                        last_cargo_features_added,
+                        last_io_error,
+                        last_saved_project_file,
+                        last_lint_summary,
+                        export_epoch,
+                        cached_preflight,
+                        changes_copied,
+                        on_exported,
+                    ],
+                    move |target_dir: std::path::PathBuf| {
+                        match write_to_dir(&target_dir, &generated) {
+                            Ok(report) => {
+                                let features_added =
+                                    ensure_required_lumina_ui_features(&target_dir, &generated)
+                                        .unwrap_or_default();
+                                let saved_project =
+                                    on_exported(&target_dir.to_string_lossy(), save_lumina);
+                                export_epoch.set(export_epoch.get().wrapping_add(1));
+                                *cached_preflight.borrow_mut() = None;
+                                changes_copied.set(false);
+                                last_io_error.set(None);
+                                last_cargo_features_added.set(features_added);
+                                last_saved_project_file.set(saved_project);
+                                last_lint_summary.set(Some(export_lint.clone()));
+                                last_report.set(Some(report));
+                            }
+                            Err(e) => {
+                                last_report.set(None);
+                                last_cargo_features_added.set(Vec::new());
+                                last_saved_project_file.set(None);
+                                last_lint_summary.set(None);
+                                last_io_error.set(Some(e.to_string()));
+                            }
+                        }
                     }
-                }
-                if save_lumina && lumina_path.exists() {
-                    let confirmed = FileDialog::yes_no(
-                        "Overwrite Existing Project File?",
-                        &format!(
+                );
+
+                let maybe_confirm_lumina = move |target_dir: std::path::PathBuf| {
+                    if save_lumina && lumina_path.exists() {
+                        let msg = format!(
                             "\"{}\" already exists.\n\nOverwrite it with the current design?",
                             lumina_path.display()
-                        ),
+                        );
+                        FileDialog::present_yes_no(
+                            "Overwrite Existing Project File?",
+                            &msg,
+                            move |confirmed| {
+                                if confirmed {
+                                    run_write(target_dir);
+                                }
+                            },
+                        );
+                    } else {
+                        run_write(target_dir);
+                    }
+                };
+
+                if needs_overwrite_confirmation(&dir) {
+                    let msg = format!(
+                        "\"{}\" is not empty and does not contain a previous Lumina export.\n\n\
+                         Existing Cargo.toml, index.html, .gitignore, src/app.rs, and src/slots.rs \
+                         will be preserved, while src/ui.rs, src/main.rs, THIRD_PARTY_NOTICES.md, \
+                         exported theme files, and referenced assets may be overwritten. Continue?",
+                        dir.display()
                     );
-                    if !confirmed {
-                        return;
-                    }
-                }
-                match write_to_dir(&dir, &generated) {
-                    Ok(report) => {
-                        let features_added =
-                            ensure_required_lumina_ui_features(&dir, &generated)
-                                .unwrap_or_default();
-                        let saved_project = on_exported(&dir.to_string_lossy(), save_lumina);
-                        export_epoch.set(export_epoch.get().wrapping_add(1));
-                        *cached_preflight.borrow_mut() = None;
-                        changes_copied.set(false);
-                        last_io_error.set(None);
-                        last_cargo_features_added.set(features_added);
-                        last_saved_project_file.set(saved_project);
-                        last_lint_summary.set(Some(export_lint.clone()));
-                        last_report.set(Some(report));
-                    }
-                    Err(e) => {
-                        last_report.set(None);
-                        last_cargo_features_added.set(Vec::new());
-                        last_saved_project_file.set(None);
-                        last_lint_summary.set(None);
-                        last_io_error.set(Some(e.to_string()));
-                    }
+                    FileDialog::present_yes_no(
+                        "Export into Existing Directory?",
+                        &msg,
+                        move |confirmed| {
+                            if confirmed {
+                                maybe_confirm_lumina(dir);
+                            }
+                        },
+                    );
+                } else {
+                    maybe_confirm_lumina(dir);
                 }
             }
         )))
@@ -777,12 +810,17 @@ fn build_dialog_from_snapshot(
                     if let Some(existing) = existing_dir_or_parent(&cur) {
                         config = config.directory(existing);
                     }
-                    if let Some(chosen) = FileDialog::open_directory(config) {
-                        output_dir.set(&chosen.to_string_lossy());
-                        report.set(None);
-                        err.set(None);
-                        saved.set(None);
-                    }
+                    FileDialog::present_open_directory(
+                        config,
+                        clone!([output_dir, report, err, saved], move |chosen| {
+                            if let Some(chosen) = chosen {
+                                output_dir.set(&chosen.to_string_lossy());
+                                report.set(None);
+                                err.set(None);
+                                saved.set(None);
+                            }
+                        }),
+                    );
                 }
             ))
             .build();

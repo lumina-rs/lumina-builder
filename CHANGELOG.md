@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Migrated all desktop native file and confirmation dialogs to non-blocking `FileDialog::present_*` APIs (`workspace`, `preferences_dialog`, `export_dialog`, `pdf_export_dialog`, `a11y_report_dialog`, `i18n_dialog`, `theme_view`, `materials_view`, `ship`, `icon_browser`, `asset_sidebar`, `inspector`, `version_history_dialog`, `live_connect`):** replaced every synchronous `FileDialog::open_file`, `open_directory`, `save_file`, `yes_no`, and `error` call (including quit confirmation via `request_close()`) with non-blocking `lumina::FileDialog::present_*` sheets/dialogs, eliminating the macOS `winit#3992` `runModal()` event-handler re-entrancy abort and keeping the Builder UI responsive across macOS, Linux, and Windows while native dialogs are open.
+
 ## [0.4.1] - 2026-12-29
 
 ### Added

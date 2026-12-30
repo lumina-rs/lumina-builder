@@ -255,9 +255,12 @@ impl AssetSidebarState {
                                 if let Some(ref d) = dir {
                                     cfg = cfg.directory(d.clone());
                                 }
-                                if let Some(picked) = lumina::FileDialog::open_file(cfg) {
-                                    cb(vec![picked]);
-                                }
+                                let cb_open = cb.clone();
+                                lumina::FileDialog::present_open_file(cfg, move |picked| {
+                                    if let Some(picked) = picked {
+                                        cb_open(vec![picked]);
+                                    }
+                                });
                             }))
                             .build(),
                     )
@@ -757,18 +760,22 @@ impl AssetSidebarState {
                         if let Some(ref d) = dir {
                             cfg = cfg.directory(d.clone());
                         }
-                        if let Some(picked) = lumina::FileDialog::open_file(cfg) {
+                        let st_cb = st_browse.clone();
+                        lumina::FileDialog::present_open_file(cfg, move |picked| {
+                            let Some(picked) = picked else {
+                                return;
+                            };
                             match crate::assets::import_image_into_project(&picked, dir.as_deref())
                             {
                                 Ok(rel) => {
-                                    st_browse.relink_new_source.set(&rel);
-                                    st_browse.assets_revision.update(|r| *r = r.wrapping_add(1));
+                                    st_cb.relink_new_source.set(&rel);
+                                    st_cb.assets_revision.update(|r| *r = r.wrapping_add(1));
                                 }
                                 Err(err) => {
-                                    st_browse.toasts.error(err);
+                                    st_cb.toasts.error(err);
                                 }
                             }
-                        }
+                        });
                     }))
                     .build(),
             );

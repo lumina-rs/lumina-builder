@@ -364,45 +364,53 @@ fn build_pdf_export_dialog_content(
                 if let Some(ref dir) = proj_dir {
                     cfg = cfg.directory(dir);
                 }
-                let Some(mut path) = lumina::FileDialog::save_file(cfg) else {
-                    return;
-                };
-                if path.extension().and_then(|e| e.to_str()) != Some("pdf") {
-                    path.set_extension("pdf");
-                }
-                match export_project_to_pdf(
-                    &proj,
-                    &opts,
-                    &assets,
-                    Some(&custom_widgets),
-                    proj_dir.as_deref(),
-                ) {
-                    Ok((bytes, summary)) => match std::fs::write(&path, bytes) {
-                        Ok(()) => {
-                            st.error_message.set(None);
-                            st.visible.set(false);
-                            let kb = (summary.byte_len as f64 / 1024.0).max(0.1);
-                            let word = if summary.page_count == 1 {
-                                "page"
-                            } else {
-                                "pages"
-                            };
-                            toasts.success(format!(
-                                "Exported {} vector {word} ({kb:.1} KB) to {}",
-                                summary.page_count,
-                                path.display()
-                            ));
-                        }
-                        Err(e) => {
-                            st.error_message
-                                .set(Some(format!("Could not write PDF file: {e}")));
-                        }
-                    },
-                    Err(e) => {
-                        st.error_message
-                            .set(Some(format!("Could not generate PDF: {e}")));
+                let st_cb = st.clone();
+                let toasts_cb = toasts.clone();
+                let assets_cb = assets.clone();
+                let custom_widgets_cb = custom_widgets.clone();
+                lumina::FileDialog::present_save_file(cfg, move |path| {
+                    let Some(mut path) = path else {
+                        return;
+                    };
+                    if path.extension().and_then(|e| e.to_str()) != Some("pdf") {
+                        path.set_extension("pdf");
                     }
-                }
+                    match export_project_to_pdf(
+                        &proj,
+                        &opts,
+                        &assets_cb,
+                        Some(&custom_widgets_cb),
+                        proj_dir.as_deref(),
+                    ) {
+                        Ok((bytes, summary)) => match std::fs::write(&path, bytes) {
+                            Ok(()) => {
+                                st_cb.error_message.set(None);
+                                st_cb.visible.set(false);
+                                let kb = (summary.byte_len as f64 / 1024.0).max(0.1);
+                                let word = if summary.page_count == 1 {
+                                    "page"
+                                } else {
+                                    "pages"
+                                };
+                                toasts_cb.success(format!(
+                                    "Exported {} vector {word} ({kb:.1} KB) to {}",
+                                    summary.page_count,
+                                    path.display()
+                                ));
+                            }
+                            Err(e) => {
+                                st_cb
+                                    .error_message
+                                    .set(Some(format!("Could not write PDF file: {e}")));
+                            }
+                        },
+                        Err(e) => {
+                            st_cb
+                                .error_message
+                                .set(Some(format!("Could not generate PDF: {e}")));
+                        }
+                    }
+                });
             }
 
             #[cfg(target_arch = "wasm32")]

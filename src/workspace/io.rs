@@ -32,10 +32,12 @@ impl Workspace {
                     "Lumina Theme (TOML / JSON)",
                     &["toml", "json"],
                 ));
-        let Some(path) = FileDialog::open_file(cfg) else {
-            return;
-        };
-        self.load_app_theme_from_path(&path, true);
+        let ws = self.clone();
+        FileDialog::present_open_file(cfg, move |path| {
+            if let Some(path) = path {
+                ws.load_app_theme_from_path(&path, true);
+            }
+        });
     }
 
     /// Reloads an already-imported custom app theme file when modified on disk.
@@ -114,33 +116,36 @@ impl Workspace {
             .default_name(format!("{slug}.theme.toml"))
             .filter(lumina::FileFilter::new("TOML Theme", &["toml"]))
             .filter(lumina::FileFilter::new("JSON Theme", &["json"]));
-        let Some(path) = FileDialog::save_file(cfg) else {
-            return;
-        };
-        let is_json = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
-        let theme = crate::canvas::resolve_project_theme(&proj);
-        let mut theme_cfg = lumina_ui::ThemeConfig::from_theme(theme.as_ref());
-        if theme_cfg.name.is_none() {
-            theme_cfg.name = Some(proj.app_theme.name().to_string());
-        }
-        let serialized = if is_json {
-            theme_cfg.to_json()
-        } else {
-            theme_cfg.to_toml()
-        };
-        match serialized {
-            Ok(text) => match std::fs::write(&path, text) {
-                Ok(()) => {
-                    self.toasts
-                        .success(format!("Exported theme to {}", path.display()));
-                }
-                Err(e) => self.show_error_toast(&format!("Failed to write theme: {e}")),
-            },
-            Err(e) => self.show_error_toast(&format!("Failed to serialize theme: {e}")),
-        }
+        let ws = self.clone();
+        FileDialog::present_save_file(cfg, move |path| {
+            let Some(path) = path else {
+                return;
+            };
+            let is_json = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+            let theme = crate::canvas::resolve_project_theme(&proj);
+            let mut theme_cfg = lumina_ui::ThemeConfig::from_theme(theme.as_ref());
+            if theme_cfg.name.is_none() {
+                theme_cfg.name = Some(proj.app_theme.name().to_string());
+            }
+            let serialized = if is_json {
+                theme_cfg.to_json()
+            } else {
+                theme_cfg.to_toml()
+            };
+            match serialized {
+                Ok(text) => match std::fs::write(&path, text) {
+                    Ok(()) => {
+                        ws.toasts
+                            .success(format!("Exported theme to {}", path.display()));
+                    }
+                    Err(e) => ws.show_error_toast(&format!("Failed to write theme: {e}")),
+                },
+                Err(e) => ws.show_error_toast(&format!("Failed to serialize theme: {e}")),
+            }
+        });
     }
 
     /// Replaces the current project entirely. Clears undo history, selection,
@@ -175,16 +180,33 @@ impl Workspace {
         let resolved_export = self.resolve_export_directory_string();
         self.distribute_view
             .reset_for_project(resolved_export.as_deref());
+        // Dismiss Welcome / Recovery / Version History once a new, opened, or
+        // restored project is in place (covers both sync and async paths).
+        self.welcome.visible.set(false);
+        let _ = self.recovery_dialog.take_open_welcome_on_close();
+        self.recovery_dialog.visible.set(false);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.version_history.visible.set(false);
         self.file_revision.update(|r| *r += 1);
     }
 
     /// Creates a new untitled project, replacing the current one.
     /// Prompts to discard unsaved changes if the current project is dirty.
-    /// Returns `true` if a new project was created, `false` if cancelled.
+    /// Returns `true` if a new project was created synchronously, `false` if
+    /// cancelled or awaiting non-blocking confirmation.
     pub fn new_project(&self) -> bool {
-        if !self.confirm_discard_unsaved("New Project") {
-            return false;
+        if !self.is_dirty() {
+            self.new_project_confirmed();
+            return true;
         }
+        let ws = self.clone();
+        self.confirm_discard_unsaved_then("New Project", move || {
+            ws.new_project_confirmed();
+        });
+        false
+    }
+
+    fn new_project_confirmed(&self) {
         // If the user customized the current project (saved or dirty), capture
         // its theme and canvas size before resetting to a blank project.
         #[cfg(not(target_arch = "wasm32"))]
@@ -206,28 +228,29 @@ impl Workspace {
         }
         let file = ProjectFile::untitled(&project);
         self.replace_project(project, file);
-        true
     }
 
-    /// Opens a project from disk via a native file picker.
-    /// Prompts to discard unsaved changes if the current project is dirty.
-    /// On error, surfaces a message dialog and leaves the workspace untouched.
-    /// Returns `true` if a project was opened, `false` if cancelled or failed.
+    /// Opens a project from disk via a non-blocking native file picker.
+    /// Prompts to discard unsaved changes first if the current project is dirty.
+    /// Returns `false` because completion is delivered asynchronously.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_project(&self) -> bool {
-        if !self.confirm_discard_unsaved("Open Project") {
-            return false;
-        }
-        let mut config = FileDialogConfig::new()
-            .title("Open Lumina Project")
-            .filter(FILE_FILTER);
-        if let Some(dir) = self.last_used_directory() {
-            config = config.directory(dir);
-        }
-        let Some(path) = FileDialog::open_file(config) else {
-            return false; // user cancelled
-        };
-        self.open_path_confirmed(&path)
+        let ws = self.clone();
+        self.confirm_discard_unsaved_then("Open Project", move || {
+            let mut config = FileDialogConfig::new()
+                .title("Open Lumina Project")
+                .filter(FILE_FILTER);
+            if let Some(dir) = ws.last_used_directory() {
+                config = config.directory(dir);
+            }
+            let ws_open = ws.clone();
+            FileDialog::present_open_file(config, move |path| {
+                if let Some(path) = path {
+                    ws_open.open_path_confirmed(&path);
+                }
+            });
+        });
+        false
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -243,17 +266,20 @@ impl Workspace {
     /// a file picker in that folder; if it holds none, reports an error.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_folder(&self) -> bool {
-        if !self.confirm_discard_unsaved("Open Project Folder") {
-            return false;
-        }
-        let mut config = FileDialogConfig::new().title("Open Project Folder");
-        if let Some(dir) = self.last_used_directory() {
-            config = config.directory(dir);
-        }
-        let Some(dir) = FileDialog::open_directory(config) else {
-            return false;
-        };
-        self.open_folder_confirmed(&dir)
+        let ws = self.clone();
+        self.confirm_discard_unsaved_then("Open Project Folder", move || {
+            let mut config = FileDialogConfig::new().title("Open Project Folder");
+            if let Some(dir) = ws.last_used_directory() {
+                config = config.directory(dir);
+            }
+            let ws_open = ws.clone();
+            FileDialog::present_open_directory(config, move |dir| {
+                if let Some(dir) = dir {
+                    ws_open.open_folder_confirmed(&dir);
+                }
+            });
+        });
+        false
     }
 
     /// Opens either a `.lumina` file or a directory containing one (used by CLI
@@ -261,10 +287,15 @@ impl Workspace {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_path_or_folder(&self, path: &std::path::Path) -> bool {
         if path.is_dir() {
-            if !self.confirm_discard_unsaved("Open Project Folder") {
-                return false;
+            if !self.is_dirty() {
+                return self.open_folder_confirmed(path);
             }
-            self.open_folder_confirmed(path)
+            let ws = self.clone();
+            let dir = path.to_path_buf();
+            self.confirm_discard_unsaved_then("Open Project Folder", move || {
+                ws.open_folder_confirmed(&dir);
+            });
+            false
         } else {
             self.open_path(path)
         }
@@ -279,13 +310,16 @@ impl Workspace {
                     .title("Choose Lumina Project")
                     .directory(dir.to_path_buf())
                     .filter(FILE_FILTER);
-                let Some(chosen) = FileDialog::open_file(config) else {
-                    return false;
-                };
-                self.open_path_confirmed(&chosen)
+                let ws = self.clone();
+                FileDialog::present_open_file(config, move |chosen| {
+                    if let Some(chosen) = chosen {
+                        ws.open_path_confirmed(&chosen);
+                    }
+                });
+                false
             }
             Ok(_) => {
-                FileDialog::error(
+                FileDialog::present_error(
                     "No Lumina Project Found",
                     &format!(
                         "\"{}\" does not contain a .lumina project file.\n\n\
@@ -297,7 +331,7 @@ impl Workspace {
                 false
             }
             Err(e) => {
-                FileDialog::error("Failed to Open Folder", &e.to_string());
+                FileDialog::present_error("Failed to Open Folder", &e.to_string());
                 false
             }
         }
@@ -310,13 +344,19 @@ impl Workspace {
     /// On read failure, surfaces an error dialog. If the file is missing,
     /// also forgets the entry from recent-projects so the welcome list
     /// self-heals after broken entries are clicked.
-    /// Returns `true` if the project loaded, `false` on cancel or error.
+    /// Returns `true` if the project loaded synchronously, `false` on error or
+    /// when awaiting non-blocking confirmation.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_path(&self, path: &std::path::Path) -> bool {
-        if !self.confirm_discard_unsaved("Open Project") {
-            return false;
+        if !self.is_dirty() {
+            return self.open_path_confirmed(path);
         }
-        self.open_path_confirmed(path)
+        let ws = self.clone();
+        let path_owned = path.to_path_buf();
+        self.confirm_discard_unsaved_then("Open Project", move || {
+            ws.open_path_confirmed(&path_owned);
+        });
+        false
     }
 
     /// Opens `path` after any unsaved-changes confirmation has already passed.
@@ -336,18 +376,27 @@ impl Workspace {
             } else {
                 format!(" ({when})")
             };
-            let recover_instead = FileDialog::yes_no(
-                "Recover Unsaved Changes?",
-                &format!(
-                    "An autosaved crash-recovery draft was found for \"{}\"{when_clause}.\n\nRecover the unsaved draft instead of opening the last saved file?",
-                    draft.project_name
-                ),
+            let ws = self.clone();
+            let path_owned = path.to_path_buf();
+            let message = format!(
+                "An autosaved crash-recovery draft was found for \"{}\"{when_clause}.\n\nRecover the unsaved draft instead of opening the last saved file?",
+                draft.project_name
             );
-            if recover_instead {
-                return self.recover_entry_confirmed(draft);
-            }
+            FileDialog::present_yes_no("Recover Unsaved Changes?", &message, move |recover| {
+                if recover {
+                    ws.recover_entry_confirmed(draft);
+                } else {
+                    ws.load_project_from_disk(&path_owned);
+                }
+            });
+            return false;
         }
 
+        self.load_project_from_disk(path)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load_project_from_disk(&self, path: &std::path::Path) -> bool {
         match project_file::read_project(path) {
             Ok(project) => {
                 let file = ProjectFile::loaded(path.to_path_buf(), &project);
@@ -363,26 +412,33 @@ impl Workspace {
                 {
                     self.forget_recent(path);
                 }
-                FileDialog::error("Failed to Open Project", &e.to_string());
+                FileDialog::present_error("Failed to Open Project", &e.to_string());
                 false
             }
         }
     }
 
     /// Loads the bundled sample design — used by the welcome screen's
-    /// "Try Taskflow Sample" action. Returns `true` if loaded, `false` if cancelled.
+    /// "Try Taskflow Sample" action. Returns `true` if loaded synchronously,
+    /// `false` if awaiting non-blocking confirmation.
     pub fn open_sample(&self) -> bool {
-        if !self.confirm_discard_unsaved("Open Sample") {
-            return false;
+        if !self.is_dirty() {
+            let project = sample_project();
+            let file = ProjectFile::untitled(&project);
+            self.replace_project(project, file);
+            return true;
         }
-        let project = sample_project();
-        let file = ProjectFile::untitled(&project);
-        self.replace_project(project, file);
-        true
+        let ws = self.clone();
+        self.confirm_discard_unsaved_then("Open Sample", move || {
+            let project = sample_project();
+            let file = ProjectFile::untitled(&project);
+            ws.replace_project(project, file);
+        });
+        false
     }
 
     /// Saves to the current path, or falls through to [`save_as`] if the
-    /// project has never been saved before. Returns `true` on success.
+    /// project has never been saved before. Returns `true` on synchronous save.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn save(&self) -> bool {
         let path = self.file.borrow().path.clone();
@@ -397,8 +453,9 @@ impl Workspace {
         false
     }
 
-    /// Prompts for a destination via a native save dialog and writes the
-    /// project there. Returns `true` on success, `false` on cancel or error.
+    /// Prompts for a destination via a non-blocking native save dialog and
+    /// writes the project there. Returns `false` because completion is
+    /// delivered asynchronously.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn save_as(&self) -> bool {
         let project = self.project.get_untracked();
@@ -414,15 +471,19 @@ impl Workspace {
         if let Some(dir) = self.last_used_directory() {
             config = config.directory(dir);
         }
-        let Some(mut path) = FileDialog::save_file(config) else {
-            return false;
-        };
-        // Ensure the path ends with our extension — some platforms (and some
-        // users) don't append it automatically when typing a filename.
-        if path.extension().and_then(|e| e.to_str()) != Some(FILE_EXTENSION) {
-            path.set_extension(FILE_EXTENSION);
-        }
-        self.write_to(&path)
+        let ws = self.clone();
+        FileDialog::present_save_file(config, move |path| {
+            let Some(mut path) = path else {
+                return;
+            };
+            // Ensure the path ends with our extension — some platforms (and some
+            // users) don't append it automatically when typing a filename.
+            if path.extension().and_then(|e| e.to_str()) != Some(FILE_EXTENSION) {
+                path.set_extension(FILE_EXTENSION);
+            }
+            ws.write_to(&path);
+        });
+        false
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -483,7 +544,7 @@ impl Workspace {
                 true
             }
             Err(e) => {
-                FileDialog::error("Failed to Save Project", &e.to_string());
+                FileDialog::present_error("Failed to Save Project", &e.to_string());
                 false
             }
         }
@@ -578,32 +639,37 @@ impl Workspace {
         }
     }
 
-    /// Cross-platform yes/no confirmation (native dialog on desktop,
-    /// `window.confirm` on web).
-    pub(super) fn confirm_yes_no(&self, title: &str, message: &str) -> bool {
+    /// If the project has unsaved changes, asks the user (non-blockingly on
+    /// desktop, `window.confirm` on web) whether to discard them before running
+    /// `on_confirmed`. Runs `on_confirmed` immediately when clean.
+    pub(super) fn confirm_discard_unsaved_then(
+        &self,
+        action: &str,
+        on_confirmed: impl FnOnce() + 'static,
+    ) {
+        if !self.is_dirty() {
+            on_confirmed();
+            return;
+        }
+        let message = "You have unsaved changes that will be lost.\n\nDiscard them?";
         #[cfg(not(target_arch = "wasm32"))]
         {
-            FileDialog::yes_no(title, message)
+            FileDialog::present_yes_no(action, message, move |ok| {
+                if ok {
+                    on_confirmed();
+                }
+            });
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = title;
-            web_sys::window()
+            let _ = action;
+            let ok = web_sys::window()
                 .and_then(|w| w.confirm_with_message(message).ok())
-                .unwrap_or(false)
+                .unwrap_or(false);
+            if ok {
+                on_confirmed();
+            }
         }
-    }
-
-    /// If the project has unsaved changes, asks the user whether to discard
-    /// them. Returns `true` if it's safe to proceed (clean, or user said yes).
-    pub(super) fn confirm_discard_unsaved(&self, action: &str) -> bool {
-        if !self.is_dirty() {
-            return true;
-        }
-        self.confirm_yes_no(
-            action,
-            "You have unsaved changes that will be lost.\n\nDiscard them?",
-        )
     }
 
     /// Resolve the current project's remembered export directory (or default
@@ -686,10 +752,14 @@ impl Workspace {
     /// Recovers a crashed session draft into the workspace, prompting first if
     /// the current workspace has unsaved edits.
     pub fn recover_entry(&self, entry: crate::autosave::RecoveryEntry) -> bool {
-        if !self.confirm_discard_unsaved("Recover Unsaved Work") {
-            return false;
+        if !self.is_dirty() {
+            return self.recover_entry_confirmed(entry);
         }
-        self.recover_entry_confirmed(entry)
+        let ws = self.clone();
+        self.confirm_discard_unsaved_then("Recover Unsaved Work", move || {
+            ws.recover_entry_confirmed(entry);
+        });
+        false
     }
 
     /// Loads `entry` into the workspace after any discard confirmation has
@@ -701,7 +771,7 @@ impl Workspace {
             Ok(env) => env,
             Err(e) => {
                 #[cfg(not(target_arch = "wasm32"))]
-                FileDialog::error("Failed to Recover Draft", &e.to_string());
+                FileDialog::present_error("Failed to Recover Draft", &e.to_string());
                 #[cfg(target_arch = "wasm32")]
                 self.show_error_toast(&format!("Failed to recover draft: {e}"));
                 return false;
@@ -790,15 +860,21 @@ impl Workspace {
     ///
     /// Keeps the current file path AND its on-disk clean baseline so the
     /// restored older snapshot registers as dirty until the user explicitly
-    /// saves it over the newer file on disk. Returns `true` if restored.
+    /// saves it over the newer file on disk. Returns `true` if restored
+    /// synchronously, `false` if awaiting non-blocking confirmation.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn restore_snapshot(&self, project: Project) -> bool {
-        if !self.confirm_discard_unsaved("Restore Snapshot") {
-            return false;
+        if !self.is_dirty() {
+            let file = self.file.borrow().clone();
+            self.replace_project(project, file);
+            return true;
         }
-        let file = self.file.borrow().clone();
-        self.replace_project(project, file);
-        true
+        let ws = self.clone();
+        self.confirm_discard_unsaved_then("Restore Snapshot", move || {
+            let file = ws.file.borrow().clone();
+            ws.replace_project(project, file);
+        });
+        false
     }
 
     /// Opens the version history dialog, or informs the user via an in-app

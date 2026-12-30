@@ -391,9 +391,13 @@ impl DistributeViewState {
             cfg = cfg.directory(dir);
         }
 
-        if let Some(picked) = FileDialog::open_file(cfg) {
-            self.set_app_icon_from_path(&picked, project_dir);
-        }
+        let view = self.clone();
+        let proj_dir_owned = project_dir.map(Path::to_path_buf);
+        FileDialog::present_open_file(cfg, move |picked| {
+            if let Some(picked) = picked {
+                view.set_app_icon_from_path(&picked, proj_dir_owned.as_deref());
+            }
+        });
     }
 
     /// Dismisses any open Distribute workspace context menu.
@@ -852,11 +856,16 @@ impl DistributeViewState {
                     if let Some(dir) = existing_dir_or_parent(&cur) {
                         cfg = cfg.directory(dir);
                     }
-                    if let Some(chosen) = FileDialog::open_directory(cfg) {
-                        let text = chosen.to_string_lossy().into_owned();
-                        export_dir.set(&text);
-                        remember(&text);
-                    }
+                    FileDialog::present_open_directory(
+                        cfg,
+                        clone!([export_dir, remember], move |chosen| {
+                            if let Some(chosen) = chosen {
+                                let text = chosen.to_string_lossy().into_owned();
+                                export_dir.set(&text);
+                                remember(&text);
+                            }
+                        }),
+                    );
                 }
             ))
             .build();
@@ -2346,14 +2355,41 @@ impl DistributeViewState {
         }
         if raw_dir.is_empty() {
             let cfg = FileDialogConfig::new().title("Choose Export Crate Directory");
-            let Some(chosen) = FileDialog::open_directory(cfg) else {
-                return;
-            };
-            raw_dir = chosen.to_string_lossy().into_owned();
-            self.export_dir.set(&raw_dir);
+            let view = self.clone();
+            let actions_owned = actions.clone();
+            FileDialog::present_open_directory(cfg, move |chosen| {
+                let Some(chosen) = chosen else {
+                    return;
+                };
+                let chosen_str = chosen.to_string_lossy().into_owned();
+                view.export_dir.set(&chosen_str);
+                view.finish_ship_in_dir(
+                    project,
+                    proj_dir,
+                    platform,
+                    expand_tilde_path(&chosen_str),
+                    &actions_owned,
+                );
+            });
+            return;
         }
-        let dir = expand_tilde_path(&raw_dir);
+        self.finish_ship_in_dir(
+            project,
+            proj_dir,
+            platform,
+            expand_tilde_path(&raw_dir),
+            actions,
+        );
+    }
 
+    fn finish_ship_in_dir(
+        &self,
+        project: Project,
+        proj_dir: Option<PathBuf>,
+        platform: Platform,
+        dir: PathBuf,
+        actions: &DistributeActions,
+    ) {
         // 2. Generate crate sources and validate the design before touching disk.
         let generated = match generate_with_assets(&project, proj_dir.as_deref()) {
             Ok(g) => g,
@@ -2365,20 +2401,41 @@ impl DistributeViewState {
 
         // 3. Guard against writing into an unrelated non-empty directory.
         if needs_overwrite_confirmation(&dir) {
-            let confirmed = FileDialog::yes_no(
-                "Export into Existing Directory?",
-                &format!(
-                    "\"{}\" is not empty and does not contain a previous Lumina export.\n\n\
-                     Existing Cargo.toml, index.html, .gitignore, and src/app.rs will be \
-                     preserved, while src/ui.rs and src/main.rs will be overwritten. Continue?",
-                    dir.display()
-                ),
+            let msg = format!(
+                "\"{}\" is not empty and does not contain a previous Lumina export.\n\n\
+                 Existing Cargo.toml, index.html, .gitignore, and src/app.rs will be \
+                 preserved, while src/ui.rs and src/main.rs will be overwritten. Continue?",
+                dir.display()
             );
-            if !confirmed {
-                return;
-            }
+            let view = self.clone();
+            let actions_owned = actions.clone();
+            FileDialog::present_yes_no("Export into Existing Directory?", &msg, move |confirmed| {
+                if confirmed {
+                    view.finish_ship_confirmed(
+                        project,
+                        proj_dir,
+                        platform,
+                        dir,
+                        generated,
+                        &actions_owned,
+                    );
+                }
+            });
+            return;
         }
 
+        self.finish_ship_confirmed(project, proj_dir, platform, dir, generated, actions);
+    }
+
+    fn finish_ship_confirmed(
+        &self,
+        project: Project,
+        proj_dir: Option<PathBuf>,
+        platform: Platform,
+        dir: PathBuf,
+        generated: crate::export::GeneratedProject,
+        actions: &DistributeActions,
+    ) {
         // 4. Write/refresh the crate on disk and remember the folder on the project.
         if let Err(err) = write_to_dir(&dir, &generated) {
             self.toasts.error(format!("Export failed: {err}"));

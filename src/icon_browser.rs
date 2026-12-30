@@ -172,25 +172,30 @@ impl IconBrowserState {
         if let Some(ref d) = dir {
             cfg = cfg.directory(d.clone());
         }
-        let Some(picked) = lumina::FileDialog::open_directory(cfg) else {
-            return;
-        };
-        let stored = crate::assets::make_project_relative(&picked, dir.as_deref());
-        let stored_check = stored.clone();
-        if edit::commit(&self.project, &self.undo, &self.toasts, move |proj| {
-            if !proj.icon_dirs.iter().any(|d| d == &stored_check) {
-                proj.icon_dirs.push(stored_check);
+        let state = self.clone();
+        lumina::FileDialog::present_open_directory(cfg, move |picked| {
+            let Some(picked) = picked else {
+                return;
+            };
+            let stored = crate::assets::make_project_relative(&picked, dir.as_deref());
+            let stored_check = stored.clone();
+            if edit::commit(&state.project, &state.undo, &state.toasts, move |proj| {
+                if !proj.icon_dirs.iter().any(|d| d == &stored_check) {
+                    proj.icon_dirs.push(stored_check);
+                }
+            }) {
+                let proj = state.project.get_untracked();
+                state
+                    .assets
+                    .borrow_mut()
+                    .icons
+                    .reload_user_dirs(&proj.icon_dirs, dir.as_deref());
+                state.assets_revision.update(|r| *r = r.wrapping_add(1));
+                state
+                    .toasts
+                    .success(format!("Added icon folder \"{stored}\""));
             }
-        }) {
-            let proj = self.project.get_untracked();
-            self.assets
-                .borrow_mut()
-                .icons
-                .reload_user_dirs(&proj.icon_dirs, dir.as_deref());
-            self.assets_revision.update(|r| *r = r.wrapping_add(1));
-            self.toasts
-                .success(format!("Added icon folder \"{stored}\""));
-        }
+        });
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -1501,7 +1501,12 @@ pub(super) fn build_property_editors(
                             if let Some(ref d) = dir {
                                 cfg = cfg.directory(d.clone());
                             }
-                            if let Some(picked) = lumina::FileDialog::open_file(cfg) {
+                            let doc_cb = doc_browse.clone();
+                            let handle_cb = handle_browse.clone();
+                            lumina::FileDialog::present_open_file(cfg, move |picked| {
+                                let Some(picked) = picked else {
+                                    return;
+                                };
                                 match crate::assets::import_image_into_project(
                                     &picked,
                                     dir.as_deref(),
@@ -1514,11 +1519,11 @@ pub(super) fn build_property_editors(
                                             .to_string();
                                         let dims =
                                             crate::assets::image_dimensions_from_file(&picked);
-                                        let max_extent = doc_browse
+                                        let max_extent = doc_cb
                                             .project
                                             .get_untracked()
                                             .screens
-                                            .get(doc_browse.active_screen.get_untracked())
+                                            .get(doc_cb.active_screen.get_untracked())
                                             .map(|s| {
                                                 (
                                                     (s.width - 48.0).clamp(120.0, 360.0),
@@ -1531,7 +1536,7 @@ pub(super) fn build_property_editors(
                                                 dims, max_extent,
                                             )
                                         });
-                                        handle_browse.update_node(move |n| {
+                                        handle_cb.update_node(move |n| {
                                             if let Widget::Image { source, alt, .. } = &mut n.widget
                                             {
                                                 *source = rel;
@@ -1549,15 +1554,15 @@ pub(super) fn build_property_editors(
                                                     Some(crate::description::Dimension::Px(h));
                                             }
                                         });
-                                        doc_browse
+                                        doc_cb
                                             .assets_revision
                                             .update(|r| *r = r.wrapping_add(1));
                                     }
                                     Err(err) => {
-                                        doc_browse.toasts.error(err);
+                                        doc_cb.toasts.error(err);
                                     }
                                 }
-                            }
+                            });
                         }))
                         .build(),
                 );

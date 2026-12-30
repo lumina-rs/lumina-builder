@@ -1301,22 +1301,25 @@ pub(super) fn texture_mask_editor(
                 if let Some(ref d) = dir {
                     cfg = cfg.directory(d.clone());
                 }
-                if let Some(picked) = lumina::FileDialog::open_file(cfg) {
+                let doc_cb = doc_browse.clone();
+                let handle_cb = handle_browse.clone();
+                lumina::FileDialog::present_open_file(cfg, move |picked| {
+                    let Some(picked) = picked else {
+                        return;
+                    };
                     match crate::assets::import_image_into_project(&picked, dir.as_deref()) {
                         Ok(rel) => {
-                            handle_browse.update_style(move |s| match &mut s.texture_mask {
+                            handle_cb.update_style(move |s| match &mut s.texture_mask {
                                 Some(existing) => existing.source = rel,
                                 None => s.texture_mask = Some(TextureMaskStyle::new(rel)),
                             });
-                            doc_browse
-                                .assets_revision
-                                .update(|r| *r = r.wrapping_add(1));
+                            doc_cb.assets_revision.update(|r| *r = r.wrapping_add(1));
                         }
                         Err(err) => {
-                            doc_browse.toasts.error(err);
+                            doc_cb.toasts.error(err);
                         }
                     }
-                }
+                });
             }))
             .build()
     };

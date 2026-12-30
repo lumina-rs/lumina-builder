@@ -818,25 +818,31 @@ impl LiveConnectState {
         self.send_command(InspectorCommand::DumpTraceRing);
     }
 
-    /// Opens a native file dialog to load an offline `.lumina-trace` capture.
+    /// Opens a non-blocking native file dialog to load an offline `.lumina-trace` capture.
     pub fn open_trace_file_dialog(&self) {
         let cfg = FileDialogConfig::new()
             .title("Open Lumina Trace Capture")
             .filter(FileFilter::new("Lumina Trace", &["lumina-trace"]));
-        if let Some(path) = FileDialog::open_file(cfg) {
-            self.load_trace_file(&path);
-        }
+        let state = self.clone();
+        FileDialog::present_open_file(cfg, move |path| {
+            if let Some(path) = path {
+                state.load_trace_file(&path);
+            }
+        });
     }
 
-    /// Opens a native file dialog to pick a second `.lumina-trace` capture as
-    /// the A/B comparison baseline.
+    /// Opens a non-blocking native file dialog to pick a second `.lumina-trace`
+    /// capture as the A/B comparison baseline.
     pub fn open_baseline_trace_file_dialog(&self) {
         let cfg = FileDialogConfig::new()
             .title("Compare Against Baseline Trace Capture")
             .filter(FileFilter::new("Lumina Trace", &["lumina-trace"]));
-        if let Some(path) = FileDialog::open_file(cfg) {
-            self.load_baseline_trace_file(&path);
-        }
+        let state = self.clone();
+        FileDialog::present_open_file(cfg, move |path| {
+            if let Some(path) = path {
+                state.load_baseline_trace_file(&path);
+            }
+        });
     }
 
     /// Loads a baseline `.lumina-trace` file for A/B diffing against the active capture.
@@ -912,31 +918,51 @@ impl LiveConnectState {
         self.trace_panel
             .borrow()
             .set_callbacks(TraceScopeCallbacks::build(|cb| {
-                cb.on_save_trace = Some(Rc::new(|bytes| {
+                let toasts_save = state.toasts.clone();
+                cb.on_save_trace = Some(Rc::new(move |bytes| {
+                    let bytes = bytes.to_vec();
+                    let toasts = toasts_save.clone();
                     let cfg = FileDialogConfig::new()
                         .title("Save Lumina Trace Capture")
                         .default_name("capture.lumina-trace")
                         .filter(FileFilter::new("Lumina Trace", &["lumina-trace"]));
-                    match FileDialog::save_file(cfg) {
-                        Some(path) => {
-                            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-                            Ok(format!("Saved {}", path.display()))
+                    FileDialog::present_save_file(cfg, move |path| {
+                        let Some(path) = path else {
+                            return;
+                        };
+                        match std::fs::write(&path, bytes) {
+                            Ok(()) => {
+                                toasts.success(format!("Saved {}", path.display()));
+                            }
+                            Err(e) => {
+                                toasts.error(format!("Failed to save trace: {e}"));
+                            }
                         }
-                        None => Ok(String::from("Save cancelled")),
-                    }
+                    });
+                    Ok(String::from("Choose a save location\u{2026}"))
                 }));
-                cb.on_export_json = Some(Rc::new(|json| {
+                let toasts_export = state.toasts.clone();
+                cb.on_export_json = Some(Rc::new(move |json| {
+                    let bytes = json.as_bytes().to_vec();
+                    let toasts = toasts_export.clone();
                     let cfg = FileDialogConfig::new()
                         .title("Export Perfetto / Chrome Trace JSON")
                         .default_name("lumina-trace.json")
                         .filter(FileFilter::new("JSON Trace", &["json"]));
-                    match FileDialog::save_file(cfg) {
-                        Some(path) => {
-                            std::fs::write(&path, json.as_bytes()).map_err(|e| e.to_string())?;
-                            Ok(format!("Exported {}", path.display()))
+                    FileDialog::present_save_file(cfg, move |path| {
+                        let Some(path) = path else {
+                            return;
+                        };
+                        match std::fs::write(&path, bytes) {
+                            Ok(()) => {
+                                toasts.success(format!("Exported {}", path.display()));
+                            }
+                            Err(e) => {
+                                toasts.error(format!("Failed to export JSON trace: {e}"));
+                            }
                         }
-                        None => Ok(String::from("Export cancelled")),
-                    }
+                    });
+                    Ok(String::from("Choose an export location\u{2026}"))
                 }));
                 cb.on_select_view = Some(Rc::new(move |view_id| {
                     if state.is_connected() {

@@ -1361,26 +1361,29 @@ impl MaterialsViewState {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn pick_backdrop_image(&self) {
-        let Some(path) = lumina::FileDialog::open_file(
-            lumina::FileDialogConfig::new()
-                .title("Choose Backdrop Image")
-                .filter(lumina::FileFilter::new(
-                    "Images",
-                    &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
-                )),
-        ) else {
-            return;
-        };
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                self.backdrop
-                    .set(StageBackdrop::Image(StageImage::new(bytes)));
-                self.backdrop_select.set(None);
+        let cfg = lumina::FileDialogConfig::new()
+            .title("Choose Backdrop Image")
+            .filter(lumina::FileFilter::new(
+                "Images",
+                &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
+            ));
+        let backdrop = self.backdrop.clone();
+        let backdrop_select = self.backdrop_select.clone();
+        let toasts = self.toasts.clone();
+        lumina::FileDialog::present_open_file(cfg, move |path| {
+            let Some(path) = path else {
+                return;
+            };
+            match std::fs::read(&path) {
+                Ok(bytes) => {
+                    backdrop.set(StageBackdrop::Image(StageImage::new(bytes)));
+                    backdrop_select.set(None);
+                }
+                Err(e) => {
+                    toasts.error(format!("Could not load image: {e}"));
+                }
             }
-            Err(e) => {
-                self.toasts.error(format!("Could not load image: {e}"));
-            }
-        }
+        });
     }
 
     // ── Right Pane: Grouped Controls + Copy Rust ────────────────────────────

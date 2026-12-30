@@ -681,11 +681,16 @@ impl PreferencesState {
                             let cfg = FileDialogConfig::new().title("Select Theme File").filter(
                                 FileFilter::new("Lumina Theme (TOML / JSON)", &["toml", "json"]),
                             );
-                            if let Some(path) = FileDialog::open_file(cfg) {
-                                let path_str = path.to_string_lossy().into_owned();
-                                path_field.set(&path_str);
-                                live.set_builder_theme(BuilderTheme::File(path_str));
-                            }
+                            FileDialog::present_open_file(
+                                cfg,
+                                clone!([path_field, live], move |path| {
+                                    if let Some(path) = path {
+                                        let path_str = path.to_string_lossy().into_owned();
+                                        path_field.set(&path_str);
+                                        live.set_builder_theme(BuilderTheme::File(path_str));
+                                    }
+                                }),
+                            );
                         }
                     ))
                     .build();
@@ -731,32 +736,38 @@ impl PreferencesState {
                         .default_name("builder.theme.toml")
                         .filter(FileFilter::new("TOML Theme", &["toml"]))
                         .filter(FileFilter::new("JSON Theme", &["json"]));
-                    if let Some(path) = FileDialog::save_file(cfg) {
-                        let current = ThemeContext::current_theme();
-                        let theme_cfg = lumina_ui::ThemeConfig::from_theme(current.as_ref());
-                        let is_json = path
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
-                        let serialized = if is_json {
-                            theme_cfg.to_json()
-                        } else {
-                            theme_cfg.to_toml()
-                        };
-                        match serialized {
-                            Ok(text) => {
-                                if let Err(e) = std::fs::write(&path, text) {
-                                    live.chrome_theme_error
-                                        .set(Some(format!("Failed to write theme: {e}")));
-                                } else {
-                                    live.chrome_theme_error.set(None);
+                    let current = ThemeContext::current_theme();
+                    let theme_cfg = lumina_ui::ThemeConfig::from_theme(current.as_ref());
+                    FileDialog::present_save_file(
+                        cfg,
+                        clone!([live], move |path| {
+                            let Some(path) = path else {
+                                return;
+                            };
+                            let is_json = path
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+                            let serialized = if is_json {
+                                theme_cfg.to_json()
+                            } else {
+                                theme_cfg.to_toml()
+                            };
+                            match serialized {
+                                Ok(text) => {
+                                    if let Err(e) = std::fs::write(&path, text) {
+                                        live.chrome_theme_error
+                                            .set(Some(format!("Failed to write theme: {e}")));
+                                    } else {
+                                        live.chrome_theme_error.set(None);
+                                    }
+                                }
+                                Err(e) => {
+                                    live.chrome_theme_error.set(Some(e.to_string()));
                                 }
                             }
-                            Err(e) => {
-                                live.chrome_theme_error.set(Some(e.to_string()));
-                            }
-                        }
-                    }
+                        }),
+                    );
                 }))
                 .build();
             items.push(pref_row_tipped(
@@ -1021,9 +1032,14 @@ impl PreferencesState {
                             config = config.directory(p);
                         }
                     }
-                    if let Some(chosen) = FileDialog::open_directory(config) {
-                        save_dir.set(&chosen.to_string_lossy());
-                    }
+                    FileDialog::present_open_directory(
+                        config,
+                        clone!([save_dir], move |chosen| {
+                            if let Some(chosen) = chosen {
+                                save_dir.set(&chosen.to_string_lossy());
+                            }
+                        }),
+                    );
                 }))
                 .build();
             let mut row = vec![dir_input, browse_btn];
@@ -1073,9 +1089,14 @@ impl PreferencesState {
                             config = config.directory(p);
                         }
                     }
-                    if let Some(chosen) = FileDialog::open_directory(config) {
-                        export_dir.set(&chosen.to_string_lossy());
-                    }
+                    FileDialog::present_open_directory(
+                        config,
+                        clone!([export_dir], move |chosen| {
+                            if let Some(chosen) = chosen {
+                                export_dir.set(&chosen.to_string_lossy());
+                            }
+                        }),
+                    );
                 }))
                 .build();
             let mut row = vec![export_dir_input, browse_btn];

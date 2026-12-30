@@ -981,40 +981,46 @@ fn build_dialog_content(
                     .build()
                     .on_click_event(clone!([project, undo, toasts], move |_| {
                         let cfg = FileDialogConfig::new().title("Import Translations Folder (.ftl)");
-                        if let Some(dir) = FileDialog::open_directory(cfg) {
-                            let mut outcome: Result<(usize, Vec<String>), String> =
-                                Ok((0, Vec::new()));
-                            mutate_project(&project, &undo, |p| {
-                                outcome = p.i18n.import_locales_from_dir(&dir);
-                            });
-                            match outcome {
-                                Ok((0, skipped)) if skipped.is_empty() => {
-                                    toasts.warning("No .ftl files found in the selected folder.");
+                        FileDialog::present_open_directory(
+                            cfg,
+                            clone!([project, undo, toasts], move |dir| {
+                                let Some(dir) = dir else {
+                                    return;
+                                };
+                                let mut outcome: Result<(usize, Vec<String>), String> =
+                                    Ok((0, Vec::new()));
+                                mutate_project(&project, &undo, |p| {
+                                    outcome = p.i18n.import_locales_from_dir(&dir);
+                                });
+                                match outcome {
+                                    Ok((0, skipped)) if skipped.is_empty() => {
+                                        toasts.warning("No .ftl files found in the selected folder.");
+                                    }
+                                    Ok((0, skipped)) => {
+                                        toasts.warning(format!(
+                                            "Skipped {} file(s) with unrecognized language codes (expected e.g. en-US.ftl): {}",
+                                            skipped.len(),
+                                            skipped.join(", ")
+                                        ));
+                                    }
+                                    Ok((n, skipped)) if skipped.is_empty() => {
+                                        toasts.success(format!(
+                                            "Imported {n} translation {}",
+                                            if n == 1 { "file" } else { "files" }
+                                        ));
+                                    }
+                                    Ok((n, skipped)) => {
+                                        toasts.info(format!(
+                                            "Imported {n} file(s); skipped {}",
+                                            skipped.join(", ")
+                                        ));
+                                    }
+                                    Err(err) => {
+                                        toasts.error(err);
+                                    }
                                 }
-                                Ok((0, skipped)) => {
-                                    toasts.warning(format!(
-                                        "Skipped {} file(s) with unrecognized language codes (expected e.g. en-US.ftl): {}",
-                                        skipped.len(),
-                                        skipped.join(", ")
-                                    ));
-                                }
-                                Ok((n, skipped)) if skipped.is_empty() => {
-                                    toasts.success(format!(
-                                        "Imported {n} translation {}",
-                                        if n == 1 { "file" } else { "files" }
-                                    ));
-                                }
-                                Ok((n, skipped)) => {
-                                    toasts.info(format!(
-                                        "Imported {n} file(s); skipped {}",
-                                        skipped.join(", ")
-                                    ));
-                                }
-                                Err(err) => {
-                                    toasts.error(err);
-                                }
-                            }
-                        }
+                            }),
+                        );
                         EventResult::Consume
                     })),
             )
@@ -1035,20 +1041,26 @@ fn build_dialog_content(
                         .on_click_event(clone!([project, toasts], move |_| {
                             let cfg =
                                 FileDialogConfig::new().title("Export Translations Folder (.ftl)");
-                            if let Some(dir) = FileDialog::open_directory(cfg) {
-                                match project.get_untracked().i18n.export_locales_to_dir(&dir) {
-                                    Ok(n) => {
-                                        toasts.success(format!(
-                                            "Exported {n} .ftl {} to {}",
-                                            if n == 1 { "file" } else { "files" },
-                                            dir.display()
-                                        ));
+                            FileDialog::present_open_directory(
+                                cfg,
+                                clone!([project, toasts], move |dir| {
+                                    let Some(dir) = dir else {
+                                        return;
+                                    };
+                                    match project.get_untracked().i18n.export_locales_to_dir(&dir) {
+                                        Ok(n) => {
+                                            toasts.success(format!(
+                                                "Exported {n} .ftl {} to {}",
+                                                if n == 1 { "file" } else { "files" },
+                                                dir.display()
+                                            ));
+                                        }
+                                        Err(err) => {
+                                            toasts.error(err);
+                                        }
                                     }
-                                    Err(err) => {
-                                        toasts.error(err);
-                                    }
-                                }
-                            }
+                                }),
+                            );
                             EventResult::Consume
                         })),
                 )

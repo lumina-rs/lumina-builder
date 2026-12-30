@@ -222,7 +222,7 @@ fn build_dialog(
                     }
                 }
                 Err(e) => {
-                    lumina::FileDialog::error("Failed to Restore Snapshot", &e.to_string());
+                    lumina::FileDialog::present_error("Failed to Restore Snapshot", &e.to_string());
                 }
             }
         }

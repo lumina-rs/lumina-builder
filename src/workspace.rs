@@ -222,6 +222,16 @@ pub struct Workspace {
     /// App theme dropdown state in the status bar.
     app_theme: widgets::SelectState,
 
+    /// Set once the user has confirmed quitting (unsaved changes / active build)
+    /// so the follow-up `request_close()` passes `on_close` without re-prompting.
+    #[cfg(not(target_arch = "wasm32"))]
+    quit_confirmed: Rc<Cell<bool>>,
+
+    /// Prevents stacking duplicate quit confirmation dialogs if close is
+    /// triggered again while a confirmation sheet is already open.
+    #[cfg(not(target_arch = "wasm32"))]
+    quit_prompt_open: Rc<Cell<bool>>,
+
     /// On-disk path of the most recently imported custom app theme file, if any,
     /// so saving edits to that file hot-reloads the canvas automatically.
     #[cfg(not(target_arch = "wasm32"))]
@@ -806,6 +816,10 @@ impl Workspace {
             left_screens_height: Signal::new(saved_layout.left_screens_height),
             left_layers_ratio: Signal::new(saved_layout.left_layers_ratio),
             app_theme,
+            #[cfg(not(target_arch = "wasm32"))]
+            quit_confirmed: Rc::new(Cell::new(false)),
+            #[cfg(not(target_arch = "wasm32"))]
+            quit_prompt_open: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             app_theme_file: Rc::new(RefCell::new(None)),
             prefs,
@@ -1747,28 +1761,64 @@ impl Workspace {
         self.welcome.visible.get_untracked() && !self.has_non_welcome_modal()
     }
 
-    /// Whether the app may quit: asks first when quitting would interrupt an
-    /// active build or lose unsaved changes.
+    /// Whether the app may quit immediately: returns `true` when clean and idle
+    /// (or after async quit confirmation succeeded). Otherwise presents
+    /// non-blocking confirmation dialog(s) and re-triggers `request_close()`
+    /// once approved.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn confirm_quit(&self) -> bool {
-        // Confirm unsaved changes BEFORE cancelling any running build so
-        // declining the unsaved prompt never aborts an active build.
-        if !self.confirm_discard_unsaved("Quit Lumina Builder") {
+        if self.quit_confirmed.get() || (!self.is_dirty() && !self.build_runner.is_active()) {
+            self.autosave.borrow_mut().clear_current_draft();
+            self.autosave_saved_at.set(None);
+            return true;
+        }
+        if self.quit_prompt_open.get() {
             return false;
         }
-        if self.build_runner.is_active() {
-            let cancel_ok = FileDialog::yes_no(
-                "Cancel Active Build?",
-                "A Build & Distribute job is currently running. Cancel it and quit Lumina Builder?",
-            );
-            if !cancel_ok {
-                return false;
+        self.quit_prompt_open.set(true);
+
+        let ws = self.clone();
+        let finish_or_ask_build = move || {
+            if ws.build_runner.is_active() {
+                let ws_inner = ws.clone();
+                FileDialog::present_yes_no(
+                    "Cancel Active Build?",
+                    "A Build & Distribute job is currently running. Cancel it and quit Lumina Builder?",
+                    move |cancel_ok| {
+                        ws_inner.quit_prompt_open.set(false);
+                        if cancel_ok {
+                            ws_inner.build_runner.cancel();
+                            ws_inner.quit_confirmed.set(true);
+                            lumina_ui::request_close();
+                        }
+                    },
+                );
+            } else {
+                ws.quit_prompt_open.set(false);
+                ws.quit_confirmed.set(true);
+                lumina_ui::request_close();
             }
-            self.build_runner.cancel();
+        };
+
+        // Confirm unsaved changes BEFORE cancelling any running build so
+        // declining the unsaved prompt never aborts an active build.
+        if self.is_dirty() {
+            let prompt_open = Rc::clone(&self.quit_prompt_open);
+            FileDialog::present_yes_no(
+                "Quit Lumina Builder",
+                "You have unsaved changes that will be lost.\n\nDiscard them?",
+                move |discard_ok| {
+                    if discard_ok {
+                        finish_or_ask_build();
+                    } else {
+                        prompt_open.set(false);
+                    }
+                },
+            );
+        } else {
+            finish_or_ask_build();
         }
-        self.autosave.borrow_mut().clear_current_draft();
-        self.autosave_saved_at.set(None);
-        true
+        false
     }
 
     /// Persists the current window geometry and workspace split-pane ratios

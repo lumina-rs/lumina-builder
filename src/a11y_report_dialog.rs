@@ -497,20 +497,26 @@ fn build_dialog_content_inner(
                         .title("Export Accessibility Report (HTML)")
                         .default_name(&default_name)
                         .filter(lumina::FileFilter::new("HTML Report", &["html"]));
-                    if let Some(path) = lumina::FileDialog::save_file(cfg) {
-                        let html = render_html_report(&report);
-                        match std::fs::write(&path, html) {
-                            Ok(()) => {
-                                toasts.success(format!(
-                                    "Saved HTML audit report to {}",
-                                    path.display()
-                                ));
+                    lumina::FileDialog::present_save_file(
+                        cfg,
+                        clone!([report, toasts], move |path| {
+                            let Some(path) = path else {
+                                return;
+                            };
+                            let html = render_html_report(&report);
+                            match std::fs::write(&path, html) {
+                                Ok(()) => {
+                                    toasts.success(format!(
+                                        "Saved HTML audit report to {}",
+                                        path.display()
+                                    ));
+                                }
+                                Err(e) => {
+                                    toasts.error(format!("Failed to write HTML report: {e}"));
+                                }
                             }
-                            Err(e) => {
-                                toasts.error(format!("Failed to write HTML report: {e}"));
-                            }
-                        }
-                    }
+                        }),
+                    );
                 }))
                 .build(),
         );
@@ -527,20 +533,26 @@ fn build_dialog_content_inner(
                         .title("Export Accessibility Report (PDF)")
                         .default_name(&default_name)
                         .filter(lumina::FileFilter::new("PDF Document", &["pdf"]));
-                    if let Some(path) = lumina::FileDialog::save_file(cfg) {
-                        let pdf_bytes = render_pdf_report(&report);
-                        match std::fs::write(&path, pdf_bytes) {
-                            Ok(()) => {
-                                toasts.success(format!(
-                                    "Saved PDF audit report to {}",
-                                    path.display()
-                                ));
+                    lumina::FileDialog::present_save_file(
+                        cfg,
+                        clone!([report, toasts], move |path| {
+                            let Some(path) = path else {
+                                return;
+                            };
+                            let pdf_bytes = render_pdf_report(&report);
+                            match std::fs::write(&path, pdf_bytes) {
+                                Ok(()) => {
+                                    toasts.success(format!(
+                                        "Saved PDF audit report to {}",
+                                        path.display()
+                                    ));
+                                }
+                                Err(e) => {
+                                    toasts.error(format!("Failed to write PDF report: {e}"));
+                                }
                             }
-                            Err(e) => {
-                                toasts.error(format!("Failed to write PDF report: {e}"));
-                            }
-                        }
-                    }
+                        }),
+                    );
                 }))
                 .build(),
         );
