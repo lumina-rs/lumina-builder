@@ -310,7 +310,7 @@ pub fn resolve_bound_widget(
                 *placeholder = s;
             }
         }
-        Widget::ProgressBar { value, label } => {
+        Widget::ProgressBar { value, label, .. } => {
             if let Some(v) = resolve_f32("value") {
                 *value = v;
             }
@@ -375,6 +375,45 @@ pub fn resolve_bound_widget(
             }
             if let Some(s) = resolve_str("label") {
                 *label = Some(s);
+            }
+        }
+        Widget::Alert { title, message, .. } => {
+            if let Some(s) = resolve_str("title") {
+                *title = Some(s);
+            }
+            if let Some(s) = resolve_str("message") {
+                *message = s;
+            }
+        }
+        Widget::EmptyState {
+            title,
+            description,
+            action_label,
+            ..
+        } => {
+            if let Some(s) = resolve_str("title") {
+                *title = s;
+            }
+            if let Some(s) = resolve_str("description") {
+                *description = Some(s);
+            }
+            if let Some(s) = resolve_str("action_label") {
+                *action_label = Some(s);
+            }
+        }
+        Widget::ErrorState {
+            title,
+            description,
+            retry_label,
+        } => {
+            if let Some(s) = resolve_str("title") {
+                *title = s;
+            }
+            if let Some(s) = resolve_str("description") {
+                *description = Some(s);
+            }
+            if let Some(s) = resolve_str("retry_label") {
+                *retry_label = Some(s);
             }
         }
         Widget::Custom { properties, .. } => {
@@ -480,6 +519,29 @@ pub fn resolve_widget_i18n_and_pseudo(
         }
         Widget::ProgressBar { label, .. } | Widget::Spinner { label, .. } => {
             apply_opt_str(label, "label");
+        }
+        Widget::Alert { title, message, .. } => {
+            apply_opt_str(title, "title");
+            apply_str(message, "message");
+        }
+        Widget::EmptyState {
+            title,
+            description,
+            action_label,
+            ..
+        } => {
+            apply_str(title, "title");
+            apply_opt_str(description, "description");
+            apply_opt_str(action_label, "action_label");
+        }
+        Widget::ErrorState {
+            title,
+            description,
+            retry_label,
+        } => {
+            apply_str(title, "title");
+            apply_opt_str(description, "description");
+            apply_opt_str(retry_label, "retry_label");
         }
         Widget::Badge { text, .. } | Widget::Chip { text, .. } => {
             apply_str(text, "text");

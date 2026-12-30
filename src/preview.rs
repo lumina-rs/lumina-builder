@@ -4118,6 +4118,8 @@ impl PreviewState {
                 selected,
                 full_width,
                 label,
+                option_icons,
+                icon_only,
             } => {
                 let clamped = if options.is_empty() {
                     0
@@ -4129,8 +4131,25 @@ impl PreviewState {
                 let refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
                 let mut sc = widgets::segmented_control(&refs, &sig)
                     .full_width(*full_width)
+                    .icon_only(*icon_only)
                     .disabled(matches!(style.disabled, Some(true)))
                     .theme(theme);
+                if option_icons
+                    .iter()
+                    .any(|o| o.as_deref().is_some_and(|s| !s.trim().is_empty()))
+                {
+                    let resolved: Vec<Option<widgets::IconSource>> = (0..options.len())
+                        .map(|i| {
+                            option_icons
+                                .get(i)
+                                .and_then(|o| o.as_deref())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .and_then(|name| widget_render::resolve_icon_source(name, &shared))
+                        })
+                        .collect();
+                    sc = sc.icons(resolved);
+                }
                 if let Some(lbl) = label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                     sc = sc.label(lbl);
                 }
@@ -4160,11 +4179,51 @@ impl PreviewState {
                 placeholder,
                 value,
                 spellcheck,
+                password,
+                reveal_toggle,
+                clearable,
+                leading_icon,
             } => {
                 let state = self.widget_state.text_draft(id, value);
                 let mut ti = widgets::text_input(&state).theme(theme);
                 if !placeholder.is_empty() {
                     ti = ti.placeholder(placeholder);
+                }
+                if *password {
+                    ti = ti.content_type(lumina::ImeContentType::new(
+                        lumina::ImeContentKind::Password,
+                    ));
+                    if *reveal_toggle {
+                        let rev_sig = self.widget_state.bool(&format!("{id}::reveal"), false);
+                        let revealed = rev_sig.get();
+                        ti = ti.reveal(revealed);
+                        let eye_src = if revealed {
+                            lumina_ui::icons::WidgetIcons::pick_or(|i| i.eye_off, '•')
+                        } else {
+                            lumina_ui::icons::WidgetIcons::pick_or(|i| i.eye, '•')
+                        };
+                        let action_label = if revealed {
+                            "Hide password"
+                        } else {
+                            "Show password"
+                        };
+                        ti = ti
+                            .trailing_icon(eye_src)
+                            .on_trailing_icon(action_label, move || {
+                                rev_sig.set(!rev_sig.get_untracked());
+                            });
+                    }
+                }
+                if *clearable {
+                    ti = ti.clearable(true);
+                }
+                if let Some(name) = leading_icon
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && let Some(src) = widget_render::resolve_icon_source(name, &shared)
+                {
+                    ti = ti.leading_icon(src);
                 }
                 if style.monospace == Some(true) {
                     ti = ti.monospace();
@@ -4535,8 +4594,48 @@ impl PreviewState {
             Widget::Badge { text, variant } => {
                 widget_render::render_badge(text, *variant, style, theme)
             }
-            Widget::ProgressBar { value, label: lbl } => {
-                widget_render::render_progress_bar(*value, lbl.as_deref(), theme)
+            Widget::ProgressBar {
+                value,
+                label: lbl,
+                indeterminate,
+            } => widget_render::render_progress_bar(*value, lbl.as_deref(), *indeterminate, theme),
+            Widget::Alert {
+                message,
+                title,
+                variant,
+            } => widget_render::render_alert(message, title.as_deref(), *variant, theme),
+            Widget::EmptyState {
+                title,
+                description,
+                icon,
+                action_label,
+            } => {
+                let cb = self.make_event_callback(node, "on_click", item_ctx);
+                widget_render::render_empty_state(
+                    title,
+                    description.as_deref(),
+                    icon.as_deref(),
+                    action_label.as_deref(),
+                    &shared,
+                    cb,
+                )
+            }
+            Widget::ErrorState {
+                title,
+                description,
+                retry_label,
+            } => {
+                let cb = self.make_event_callback(node, "on_click", item_ctx);
+                widget_render::render_error_state(
+                    title,
+                    description.as_deref(),
+                    retry_label.as_deref(),
+                    theme,
+                    cb,
+                )
+            }
+            Widget::Skeleton { lines, shape } => {
+                widget_render::render_skeleton(*lines, *shape, theme)
             }
             Widget::Spinner { label: lbl, size } => {
                 if self.simulation.get_untracked().reduced_motion {
@@ -4815,56 +4914,41 @@ impl PreviewState {
                     .collect();
                 vstack(rows).gap(Space::Px(2.0)).build()
             }
-            Widget::Table { columns, row_count } => {
-                let header = hstack(
-                    columns
-                        .iter()
-                        .map(|c| {
-                            label(&c.header)
-                                .typography(theme.text_style(TextTier::Caption))
-                                .color(tc.text_secondary)
-                                .weight(FontWeight::SemiBold)
-                                .build()
-                                .flex_fill()
-                        })
-                        .collect::<Vec<_>>(),
-                )
-                .gap(Space::Sm)
-                .build()
-                .with_style(|s| s.width_percent(100.0).padding(Space::Px(6.0)));
-
+            Widget::Table {
+                columns,
+                row_count,
+                striped,
+            } => {
+                let col_defs: Vec<widgets::TableColumn> = columns
+                    .iter()
+                    .map(|c| {
+                        widgets::TableColumn::new(&c.header, c.width)
+                            .sortable(c.sortable)
+                            .resizable(c.resizable)
+                    })
+                    .collect();
+                let row_data: Vec<usize> = (0..(*row_count).min(32)).collect();
                 let cb = self.make_event_callback(node, "on_select", item_ctx);
-                let mut rows = vec![header, divider().build()];
-                for r in 0..(*row_count).min(8) {
-                    let row = hstack(
-                        columns
-                            .iter()
-                            .map(|c| {
-                                label(format!("{} {}", c.header, r + 1))
-                                    .typography(theme.text_style(TextTier::Caption))
-                                    .color(tc.text)
-                                    .build()
-                                    .flex_fill()
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                    .gap(Space::Sm)
-                    .build()
-                    .with_style(|s| s.width_percent(100.0).padding(Space::Px(6.0)))
-                    .on_click_event(clone!([cb], move |_| {
-                        if let Some(ref f) = cb {
-                            f();
-                        }
-                        EventResult::Consume
-                    }));
-                    rows.push(row);
-                }
-                vstack(rows).build().with_style(|s| {
-                    s.width_percent(100.0)
-                        .corner_radius(Radius::Px(6.0))
-                        .border(1.0, tc.border)
-                        .background(tc.surface)
+                let col_headers: Rc<Vec<String>> =
+                    Rc::new(columns.iter().map(|c| c.header.clone()).collect());
+                let text_col = tc.text;
+                let caption_font = theme.text_style(TextTier::Caption);
+                let mut tbl = widgets::table(&col_defs, &row_data, move |row_idx, col_idx, _| {
+                    let hdr = col_headers
+                        .get(col_idx)
+                        .map(String::as_str)
+                        .unwrap_or("Col");
+                    label(format!("{hdr} {}", row_idx + 1))
+                        .typography(caption_font)
+                        .color(text_col)
+                        .build()
                 })
+                .striped(*striped)
+                .theme(theme);
+                if let Some(f) = cb {
+                    tbl = tbl.on_activate(move |_| f());
+                }
+                tbl.build()
             }
         }
     }
@@ -5354,6 +5438,10 @@ mod tests {
             placeholder: "you@example.com".into(),
             value: "bad".into(),
             spellcheck: false,
+            password: false,
+            reveal_toggle: false,
+            clearable: false,
+            leading_icon: None,
         })
         .with_tooltip(TooltipConfig {
             text: "Work email".into(),

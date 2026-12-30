@@ -289,6 +289,7 @@ fn kpi_card_component() -> ComponentDef {
                     WidgetNode::new(Widget::ProgressBar {
                         value: 0.5,
                         label: None,
+                        indeterminate: false,
                     })
                     .with_binding("value", "props.progress")
                     .with_binding("visible", "props.show_progress"),
@@ -859,6 +860,10 @@ fn tasks_screen() -> WidgetNode {
                         placeholder: "Filter tasks...".into(),
                         value: String::new(),
                         spellcheck: false,
+                        password: false,
+                        reveal_toggle: false,
+                        clearable: true,
+                        leading_icon: Some("lucide:search".into()),
                     })
                     .with_style(NodeStyle {
                         flex_grow: Some(1.0),
@@ -1303,6 +1308,10 @@ fn settings_screen() -> WidgetNode {
                                                         placeholder: "Your name".into(),
                                                         value: "Alex Chen".into(),
                                                         spellcheck: false,
+                                                        password: false,
+                                                        reveal_toggle: false,
+                                                        clearable: false,
+                                                        leading_icon: None,
                                                     })
                                                     .with_style(NodeStyle {
                                                         width: Some(Dimension::Percent(100.0)),
@@ -1340,6 +1349,10 @@ fn settings_screen() -> WidgetNode {
                                                         placeholder: "you@company.com".into(),
                                                         value: "alex@taskflow.io".into(),
                                                         spellcheck: false,
+                                                        password: false,
+                                                        reveal_toggle: false,
+                                                        clearable: false,
+                                                        leading_icon: None,
                                                     })
                                                     .with_style(NodeStyle {
                                                         width: Some(Dimension::Percent(100.0)),
@@ -1708,6 +1721,10 @@ fn new_task_overlay_screen() -> WidgetNode {
                         placeholder: "e.g. Ship responsive layouts".into(),
                         value: String::new(),
                         spellcheck: false,
+                        password: false,
+                        reveal_toggle: false,
+                        clearable: false,
+                        leading_icon: None,
                     })
                     .with_name("Title")
                     .with_style(NodeStyle {

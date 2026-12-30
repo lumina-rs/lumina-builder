@@ -4175,6 +4175,10 @@ mod tests {
             placeholder: "Enter your email".into(),
             value: String::new(),
             spellcheck: false,
+            password: false,
+            reveal_toggle: false,
+            clearable: false,
+            leading_icon: None,
         })
         .with_name("Email Field");
         // Nested backdrop blur (§1.15)
@@ -4718,6 +4722,10 @@ mod tests {
             placeholder: "+1 555-0100".into(),
             value: String::new(),
             spellcheck: false,
+            password: false,
+            reveal_toggle: false,
+            clearable: false,
+            leading_icon: None,
         })
         .with_name("Phone")
         .with_style(NodeStyle {

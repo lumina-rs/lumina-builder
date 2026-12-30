@@ -21,9 +21,7 @@ use lumina::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lumina::{EventResult, PointerEvent};
-#[cfg(not(target_arch = "wasm32"))]
-use lumina_ui::layout::hstack;
-use lumina_ui::layout::{Divider, columns, label, vstack};
+use lumina_ui::layout::{Divider, columns, hstack, label, vstack};
 #[cfg(not(target_arch = "wasm32"))]
 use lumina_ui::overlay::{
     Alignment as OverlayAlignment, ContextMenuRegistration, OverlayRegistration, Tooltip,
@@ -105,6 +103,7 @@ pub struct WelcomeActions {
     #[cfg(not(target_arch = "wasm32"))]
     pub forget_recent: Rc<dyn Fn(PathBuf)>,
     pub open_sample: Rc<dyn Fn() -> bool>,
+    pub open_template: Rc<dyn Fn(&'static str) -> bool>,
     pub recent_projects: Rc<dyn Fn() -> Vec<RecentProject>>,
     pub show_on_startup: Rc<dyn Fn() -> bool>,
     pub set_show_on_startup: Rc<dyn Fn(bool)>,
@@ -271,6 +270,68 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
             .padding_vh(Space::Px(20.0), Space::Px(24.0))
     });
 
+    // ── Starter Templates strip ─────────────────────────────────────────
+    let templates_heading = section_label("Starter Templates", tc.text_secondary, small)
+        .key("welcome-templates-heading");
+    let template_cards: Vec<View> = crate::templates::TEMPLATES
+        .iter()
+        .map(|tpl| {
+            let id = tpl.id;
+            action_card(
+                tpl.name,
+                tpl.summary,
+                false,
+                &*theme,
+                clone!([state.visible => visible, actions.open_template => f], move || {
+                    if f(id) {
+                        visible.set(false);
+                    }
+                }),
+            )
+            .with_style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0))
+        })
+        .collect();
+    let mut cards_iter = template_cards.into_iter();
+    let row_one: Vec<View> = cards_iter.by_ref().take(2).collect();
+    let row_two: Vec<View> = cards_iter.collect();
+    let template_rows = vstack(vec![
+        hstack(row_one)
+            .gap(Space::Sm)
+            .align(lumina::AlignItems::Stretch)
+            .build()
+            .fill_width(),
+        hstack(row_two)
+            .gap(Space::Sm)
+            .align(lumina::AlignItems::Stretch)
+            .build()
+            .fill_width(),
+    ])
+    .gap(Space::Sm)
+    .build()
+    .fill_width();
+    let templates_section = vstack(vec![templates_heading, template_rows])
+        .gap(Space::Sm)
+        .build()
+        .with_style(|s| {
+            s.width_percent(100.0)
+                .flex_shrink(0.0)
+                .padding_vh(Space::Px(12.0), Space::Px(24.0))
+        });
+
+    let full_body = vstack(vec![
+        body_row,
+        Divider::new().color(tc.border).build(),
+        templates_section,
+    ])
+    .gap(Space::Px(0.0))
+    .build()
+    .with_style(|s| {
+        s.width_percent(100.0)
+            .flex_grow(1.0)
+            .min_height(0.0)
+            .overflow(Overflow::Hidden)
+    });
+
     // ── Footer leading toggle ───────────────────────────────────────────
     let show_startup = (actions.show_on_startup)();
     let startup_checkbox = widgets::checkbox(show_startup, "Show on startup")
@@ -280,10 +341,10 @@ fn build_dialog(state: &WelcomeState, actions: &WelcomeActions, recent: &[Recent
             move || set_show(!show_startup)
         ));
 
-    dialog_shell("Lumina Builder", body_row)
+    dialog_shell("Lumina Builder", full_body)
         .subtitle("Design Lumina UIs visually. Export to idiomatic Rust.")
         .header_trailing(version_pill)
-        .size(680.0, 456.0)
+        .size(720.0, 560.0)
         .footer_leading(startup_checkbox)
         .cancel_label("Close")
         .on_cancel(clone!([state => st], move || {
@@ -667,6 +728,7 @@ mod tests {
             #[cfg(not(target_arch = "wasm32"))]
             forget_recent: Rc::new(|_| {}),
             open_sample: Rc::new(move || succeed),
+            open_template: Rc::new(move |_| succeed),
             recent_projects: Rc::new(Vec::new),
             show_on_startup: Rc::new(|| true),
             set_show_on_startup: Rc::new(|_| {}),

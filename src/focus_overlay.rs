@@ -1738,6 +1738,10 @@ mod tests {
             placeholder: "Email".into(),
             value: String::new(),
             spellcheck: false,
+            password: false,
+            reveal_toggle: false,
+            clearable: false,
+            leading_icon: None,
         });
         let input_id = input.id.0.clone();
 
@@ -1750,6 +1754,7 @@ mod tests {
         let table = WidgetNode::new(Widget::Table {
             columns: vec![TableColumnDef::new("Name", 120.0)],
             row_count: 3,
+            striped: false,
         });
         let table_id = table.id.0.clone();
 
@@ -1963,6 +1968,10 @@ mod tests {
             placeholder: "Name".into(),
             value: String::new(),
             spellcheck: false,
+            password: false,
+            reveal_toggle: false,
+            clearable: false,
+            leading_icon: None,
         });
         let cb = WidgetNode::new(Widget::Checkbox {
             label: "Accept".into(),

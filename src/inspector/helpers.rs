@@ -610,11 +610,52 @@ pub(super) fn table_columns_editor(ctx: NodeEditorCtx<'_>, columns: &[TableColum
             }
         });
 
+        let sort_val = col.sortable;
+        let sort_cb = widgets::checkbox(sort_val, "Sortable").build().on_click({
+            let handle = ctx.handle();
+            move || {
+                let next = !sort_val;
+                handle.update_node(move |node| {
+                    if let Widget::Table { columns, .. } = &mut node.widget
+                        && let Some(c) = columns.get_mut(i)
+                    {
+                        c.sortable = next;
+                    }
+                });
+            }
+        });
+
+        let resize_val = col.resizable;
+        let resize_cb = widgets::checkbox(resize_val, "Resizable")
+            .build()
+            .on_click({
+                let handle = ctx.handle();
+                move || {
+                    let next = !resize_val;
+                    handle.update_node(move |node| {
+                        if let Widget::Table { columns, .. } = &mut node.widget
+                            && let Some(c) = columns.get_mut(i)
+                        {
+                            c.resizable = next;
+                        }
+                    });
+                }
+            });
+
         rows.push(
-            hstack(vec![h_input, w_input, remove])
-                .gap(Space::Xs)
-                .build()
-                .with_style(|s| s.width_percent(100.0).align(AlignItems::Center)),
+            vstack(vec![
+                hstack(vec![h_input, w_input, remove])
+                    .gap(Space::Xs)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0).align(AlignItems::Center)),
+                hstack(vec![sort_cb, resize_cb])
+                    .gap(Space::Sm)
+                    .build()
+                    .with_style(|s| s.width_percent(100.0).align(AlignItems::Center)),
+            ])
+            .gap(Space::Px(2.0))
+            .build()
+            .fill_width(),
         );
     }
 

@@ -155,6 +155,10 @@ pub(crate) fn apply_outer_layout_to_style(
         | Widget::Breadcrumb { .. }
         | Widget::MenuBar { .. }
         | Widget::Spinner { .. }
+        | Widget::Alert { .. }
+        | Widget::EmptyState { .. }
+        | Widget::ErrorState { .. }
+        | Widget::Skeleton { .. }
         | Widget::RichLabel { .. }
         | Widget::IconButton { .. }
         | Widget::Menu { .. }
@@ -935,12 +939,99 @@ pub(crate) fn render_chip(
     c.build()
 }
 
-pub(crate) fn render_progress_bar(value: f32, lbl: Option<&str>, theme: &dyn Theme) -> View {
-    let mut pb = widgets::progress_bar(value).theme(theme);
+pub(crate) fn render_progress_bar(
+    value: f32,
+    lbl: Option<&str>,
+    indeterminate: bool,
+    theme: &dyn Theme,
+) -> View {
+    let mut pb = widgets::progress_bar(value)
+        .indeterminate(indeterminate)
+        .theme(theme);
     if let Some(l) = lbl {
         pb = pb.label(l);
     }
     pb.build()
+}
+
+pub(crate) fn render_alert(
+    message: &str,
+    title: Option<&str>,
+    variant: crate::description::AlertVariant,
+    theme: &dyn Theme,
+) -> View {
+    let mut a = match title.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(t) => widgets::alert(t).detail(message),
+        None => widgets::alert(message),
+    };
+    a = a.variant(variant.to_ui()).theme(theme);
+    a.build()
+}
+
+pub(crate) fn render_empty_state(
+    title: &str,
+    description: Option<&str>,
+    icon_name: Option<&str>,
+    action_label: Option<&str>,
+    shared: &SharedWidgetCtx<'_>,
+    on_action: Option<std::rc::Rc<dyn Fn()>>,
+) -> View {
+    let mut es = widgets::empty_state(title);
+    if let Some(desc) = description.map(str::trim).filter(|s| !s.is_empty()) {
+        es = es.description(desc);
+    }
+    if let Some(name) = icon_name.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(src) = resolve_icon_source(name, shared)
+    {
+        es = es.icon(src);
+    }
+    if let Some(lbl) = action_label.map(str::trim).filter(|s| !s.is_empty()) {
+        let cb = on_action.unwrap_or_else(|| std::rc::Rc::new(|| {}));
+        es = es.action(lbl, move || cb());
+    }
+    es.build()
+}
+
+pub(crate) fn render_error_state(
+    title: &str,
+    description: Option<&str>,
+    retry_label: Option<&str>,
+    _theme: &dyn Theme,
+    on_retry: Option<std::rc::Rc<dyn Fn()>>,
+) -> View {
+    let mut es = widgets::error_state(title);
+    if let Some(desc) = description.map(str::trim).filter(|s| !s.is_empty()) {
+        es = es.description(desc);
+    }
+    if let Some(lbl) = retry_label.map(str::trim).filter(|s| !s.is_empty()) {
+        let cb = on_retry.unwrap_or_else(|| std::rc::Rc::new(|| {}));
+        es = es.retry(lbl, move || cb());
+    }
+    es.build()
+}
+
+pub(crate) fn render_skeleton(
+    lines: usize,
+    shape: crate::description::SkeletonShape,
+    _theme: &dyn Theme,
+) -> View {
+    use crate::description::SkeletonShape;
+    match shape {
+        SkeletonShape::Lines => widgets::skeleton().lines(lines.clamp(1, 12)).build(),
+        SkeletonShape::Block => widgets::skeleton_block(200.0, 96.0),
+        SkeletonShape::Circle => widgets::skeleton_circle(48.0),
+    }
+}
+
+pub(crate) fn resolve_icon_source(
+    name: &str,
+    shared: &SharedWidgetCtx<'_>,
+) -> Option<widgets::IconSource> {
+    let store = shared.assets.borrow();
+    store
+        .icons
+        .resolve(name)
+        .and_then(|resolved| resolved.as_icon_source())
 }
 
 pub(crate) fn render_spinner(size: Option<f32>, lbl: Option<&str>, theme: &dyn Theme) -> View {
@@ -1200,6 +1291,8 @@ mod tests {
                 selected: 0,
                 full_width: false,
                 label: None,
+                option_icons: Vec::new(),
+                icon_only: false,
             },
             Widget::Slider {
                 min: 0.0,
@@ -1211,6 +1304,10 @@ mod tests {
                 placeholder: "Name".into(),
                 value: String::new(),
                 spellcheck: false,
+                password: false,
+                reveal_toggle: false,
+                clearable: false,
+                leading_icon: None,
             },
             Widget::TextArea {
                 placeholder: "Notes".into(),
@@ -1277,6 +1374,7 @@ mod tests {
             Widget::ProgressBar {
                 value: 0.5,
                 label: Some("50%".into()),
+                indeterminate: false,
             },
             Widget::Badge {
                 text: "New".into(),
@@ -1289,6 +1387,7 @@ mod tests {
             Widget::Table {
                 columns: vec![TableColumnDef::new("Col", 100.0)],
                 row_count: 2,
+                striped: false,
             },
             Widget::TreeView {
                 items: vec!["Root".into()],
@@ -1307,6 +1406,26 @@ mod tests {
             Widget::Spinner {
                 size: None,
                 label: None,
+            },
+            Widget::Alert {
+                message: "Saved".into(),
+                title: Some("Notice".into()),
+                variant: crate::description::AlertVariant::Success,
+            },
+            Widget::EmptyState {
+                title: "Empty".into(),
+                description: Some("No items yet".into()),
+                icon: None,
+                action_label: Some("Create".into()),
+            },
+            Widget::ErrorState {
+                title: "Failed".into(),
+                description: Some("Retry later".into()),
+                retry_label: Some("Retry".into()),
+            },
+            Widget::Skeleton {
+                lines: 3,
+                shape: crate::description::SkeletonShape::Lines,
             },
             Widget::RichLabel {
                 text: "Rich".into(),

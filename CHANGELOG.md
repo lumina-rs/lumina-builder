@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Unified `Cmd+K` / `Ctrl+K` Command Palette (`workspace`, `workspace/chrome`, `keybindings`, `shortcuts`, `lib`):**
+  - Added a remappable `APP_COMMAND_PALETTE` (`Cmd+K` / `Ctrl+K`) shortcut and **View → Command Palette…** menu entry backed by `lumina_ui::widgets::command_palette`, `CommandItem::from_registry`, and `lumina_ui::dispatch_action`.
+  - Fuzzy-searches every registered Builder action (with live remapped shortcut badges and recent-command memory), active project screens (**Go to Screen**), **Starter Templates**, and every widget in the catalog (**Insert Widget**), with 2-step `Escape` (clears filter first, then dismisses) and zero idle rebuild cost when closed.
+- **Layers Panel drag-to-reorder, container reparenting, and Palette-to-Layer drop (`tree_panel`, `canvas/actions`):**
+  - Built on `lumina_ui::widgets::TreeView::decorate_row` and `CanvasState::{move_node_in_tree, insert_palette_widget_at_node}`: drag any unlocked non-root layer row onto a sibling to reorder in place, drag onto a container (or slotted component instance) to reparent and auto-expand it, or drag a widget straight from the Palette onto any Layers row.
+  - Enforces root, locked-node, cycle, and state-variant boundary isolation guards without pushing empty undo entries, and records every valid move/insert as a single undoable edit.
+- **Curated Starter Project Templates (`templates`, `welcome`, `workspace/io`, `workspace/chrome`):**
+  - Added four responsive, accessible, multi-pattern starter templates — **Desktop Sidebar App**, **Settings & Preferences**, **Sign In & Onboarding**, and **Data Dashboard** — accessible from the Welcome dialog's **Starter Templates** grid, **File → New from Template**, and the `Cmd+K` Command Palette.
+- **Content-pattern widgets (`Alert`, `EmptyState`, `ErrorState`, `Skeleton`) across all Builder layers (`description`, `palette`, `icons`, `widget_render`, `canvas`, `preview`, `inspector`, `validation`, `a11y_audit`, `export`):**
+  - Added `Widget::Alert` (`Info`/`Success`/`Warning`/`Error` variants with optional title), `Widget::EmptyState` (title, description, icon, primary action + `on_click`), `Widget::ErrorState` (title, description, retry label + `on_click`), and `Widget::Skeleton` (`Lines`/`Block`/`Circle` shapes and line count) with full Palette, Canvas, Interactive Preview, Inspector, Accessibility Audit, Validation, Component Overrides, and standalone Rust export parity.
+- **`0.4.1` / `0.4.2` widget property parity (`description`, `widget_render`, `canvas`, `preview`, `inspector`, `export`):**
+  - `SegmentedControl`: per-option icon names (`option_icons`) and `icon_only` toggle (exporting `.icons(...)` and `.icon_only(true)`).
+  - `TextInput`: `password`, `reveal_toggle`, `clearable`, and `leading_icon` controls (exporting `ImeContentKind::Password`, reactive reveal state + eye/eye-off toggle, `.clearable(true)`, and `.leading_icon(...)`).
+  - `ProgressBar`: `indeterminate` toggle (exporting `.indeterminate(true)`).
+  - `Table`: table-level `striped` toggle and per-column `sortable` & `resizable` toggles (exporting `.striped(true)`, `.sortable(true)`, and `.resizable(true)`).
+
 ### Fixed
 - **Migrated all desktop native file and confirmation dialogs to non-blocking `FileDialog::present_*` APIs (`workspace`, `preferences_dialog`, `export_dialog`, `pdf_export_dialog`, `a11y_report_dialog`, `i18n_dialog`, `theme_view`, `materials_view`, `ship`, `icon_browser`, `asset_sidebar`, `inspector`, `version_history_dialog`, `live_connect`):** replaced every synchronous `FileDialog::open_file`, `open_directory`, `save_file`, `yes_no`, and `error` call (including quit confirmation via `request_close()`) with non-blocking `lumina::FileDialog::present_*` sheets/dialogs, eliminating the macOS `winit#3992` `runModal()` event-handler re-entrancy abort and keeping the Builder UI responsive across macOS, Linux, and Windows while native dialogs are open.
 

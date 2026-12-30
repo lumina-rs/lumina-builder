@@ -13,8 +13,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use lumina::{
-    AlignItems, Color, CursorStyle, EventResult, Key, KeyEvent, Role, Signal, Style, StyleOverride,
-    View, clone,
+    AlignItems, Color, CursorStyle, DragData, EventResult, Key, KeyEvent, Role, Signal, Style,
+    StyleOverride, View, clone,
 };
 use lumina_ui::icons::WidgetIcons;
 use lumina_ui::layout::label;
@@ -22,12 +22,12 @@ use lumina_ui::overlay::{ContextMenuRegistration, OverlayRegistration, Tooltip};
 use lumina_ui::theme::ThemeContext;
 use lumina_ui::theme::{Space, StyledText, TextTier};
 use lumina_ui::widgets::{
-    MenuEntry, ScrollAxis, TextFieldState, TreeNode, icon, menu, menu_item, menu_separator, panel,
-    scroll_view, text_input, tree_view,
+    MenuEntry, ScrollAxis, TextFieldState, TreeNode, drop_zone, icon, menu, menu_item,
+    menu_separator, panel, scroll_view, text_input, tree_view,
 };
 use lumina_ui::{Radius, ScrollController};
 
-use crate::canvas::CanvasState;
+use crate::canvas::{CanvasState, PaletteDragPayload};
 use crate::description::{ResponsiveSizeClass, Widget, WidgetNode};
 use crate::icons::TreeIcons;
 use crate::keybindings;
@@ -45,6 +45,12 @@ const ACTION_HIT_SIZE: f32 = 24.0;
 // Node Data
 // =============================================================================
 
+/// Drag payload for reordering or reparenting layers in the Layers panel.
+#[derive(Clone, Debug)]
+struct LayerDragPayload {
+    node_id: String,
+}
+
 /// Data carried by each tree node — extracted from `WidgetNode` for the
 /// `tree_view` widget's generic `T` parameter.
 #[derive(Clone)]
@@ -55,6 +61,10 @@ struct NodeData {
     display_name: String,
     /// Widget type name (for icon lookup).
     type_name: &'static str,
+    /// Whether this node is the screen/component root (cannot be dragged).
+    is_root: bool,
+    /// Whether this node accepts children when dropped onto (container or slotted instance).
+    accepts_children: bool,
     /// Whether this node is a reusable `Widget::ComponentInstance`.
     is_component_instance: bool,
     /// Whether this node is hidden.
@@ -270,9 +280,10 @@ impl TreePanelState {
         let mut id_map: HashMap<u64, String> = HashMap::new();
         let tree_nodes = vec![convert_node(
             active_root,
+            true,
+            &proj,
             &active_states,
             active_size_class,
-            &proj.components,
             &mut id_map,
         )];
 
@@ -606,7 +617,66 @@ impl TreePanelState {
                 vec![eye_btn, lock_btn]
             }
         ))
-        .a11y_label(|data: &NodeData| data.display_name.clone());
+        .a11y_label(|data: &NodeData| data.display_name.clone())
+        .decorate_row(clone!(
+            [self.canvas => canvas, self.expanded => expanded, self.rename_target => rename_sig],
+            move |data: &NodeData, _depth, _is_selected, row_view| {
+                let target_id = data.node_id.clone();
+                let target_accepts_children = data.accepts_children;
+                let target_hash = hash_id(&target_id);
+                let drop_highlight = StyleOverride::new()
+                    .border(1.5, tc.primary.with_alpha(0.75))
+                    .background(tc.primary.with_alpha(0.10));
+
+                // Wrap drop_zone BEFORE draggable so drops resolve before drag start.
+                let mut decorated = drop_zone(row_view)
+                    .accepts_fn(|drag| {
+                        drag.get::<LayerDragPayload>().is_some()
+                            || drag.get::<PaletteDragPayload>().is_some()
+                    })
+                    .highlight_style(drop_highlight)
+                    .on_drop(clone!(
+                        [canvas, expanded, target_id],
+                        move |drag, _x, _y| {
+                            if let Some(payload) = drag.get::<LayerDragPayload>() {
+                                if canvas.move_node_in_tree(&payload.node_id, &target_id) {
+                                    if target_accepts_children {
+                                        expanded.update(|set| {
+                                            set.insert(target_hash);
+                                        });
+                                    }
+                                    return EventResult::Consume;
+                                }
+                                return EventResult::Propagate;
+                            }
+                            if let Some(payload) = drag.get::<PaletteDragPayload>() {
+                                if canvas.insert_palette_widget_at_node(&target_id, payload) {
+                                    if target_accepts_children {
+                                        expanded.update(|set| {
+                                            set.insert(target_hash);
+                                        });
+                                    }
+                                    return EventResult::Consume;
+                                }
+                                return EventResult::Propagate;
+                            }
+                            EventResult::Propagate
+                        }
+                    ))
+                    .build();
+
+                // Make non-root, unlocked rows draggable (unless actively renaming).
+                let is_renaming =
+                    rename_sig.get_untracked().as_deref() == Some(data.node_id.as_str());
+                if !data.is_root && !data.locked && !is_renaming {
+                    decorated = decorated.draggable(DragData::new(LayerDragPayload {
+                        node_id: data.node_id.clone(),
+                    }));
+                }
+
+                decorated
+            }
+        ));
 
         // Wire type icons via node_icon callback.
         tv = tv.node_icon(move |data: &NodeData, _has_children| {
@@ -935,9 +1005,10 @@ fn first_responsive_class(node: &WidgetNode) -> Option<ResponsiveSizeClass> {
 /// resolving active node states so the Layers panel stays in lockstep with the canvas.
 fn convert_node(
     raw_node: &WidgetNode,
+    is_root: bool,
+    project: &crate::description::Project,
     active_states: &BTreeMap<String, String>,
     active_size_class: ResponsiveSizeClass,
-    components: &[crate::description::ComponentDef],
     id_map: &mut HashMap<u64, String>,
 ) -> TreeNode<NodeData> {
     let active_state_name = active_states
@@ -958,7 +1029,8 @@ fn convert_node(
     let (display_name, is_component_instance) = match &node.widget {
         Widget::ComponentInstance { component_id, .. } => {
             let label = node.name.clone().unwrap_or_else(|| {
-                components
+                project
+                    .components
                     .iter()
                     .find(|c| &c.id == component_id)
                     .map(|c| c.name.clone())
@@ -973,6 +1045,8 @@ fn convert_node(
         node_id: node.id.0.clone(),
         display_name,
         type_name: node.widget.type_name(),
+        is_root,
+        accepts_children: project.node_accepts_children(node),
         is_component_instance,
         hidden: node.is_hidden_at(active_size_class),
         locked: node.locked,
@@ -985,7 +1059,16 @@ fn convert_node(
     let children: Vec<TreeNode<NodeData>> = node
         .children
         .iter()
-        .map(|child| convert_node(child, active_states, active_size_class, components, id_map))
+        .map(|child| {
+            convert_node(
+                child,
+                false,
+                project,
+                active_states,
+                active_size_class,
+                id_map,
+            )
+        })
         .collect();
 
     if children.is_empty() {
@@ -1134,16 +1217,22 @@ mod tests {
 
         let mut id_map = HashMap::new();
         let active_states = BTreeMap::new();
+        let proj = Project::new("Test");
         let tree = convert_node(
             &root,
+            true,
+            &proj,
             &active_states,
             ResponsiveSizeClass::Regular,
-            &[],
             &mut id_map,
         );
 
         assert_eq!(tree.children.len(), 2);
         assert_eq!(id_map.len(), 3);
+        assert!(tree.data.is_root);
+        assert!(tree.data.accepts_children);
+        assert!(!tree.children[0].data.is_root);
+        assert!(!tree.children[0].data.accepts_children);
         assert_eq!(tree.data.type_name, "VStack");
         assert_eq!(tree.children[0].data.type_name, "Label");
         assert_eq!(tree.children[1].data.type_name, "Button");

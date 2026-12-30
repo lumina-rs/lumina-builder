@@ -343,6 +343,12 @@ pub struct Workspace {
     /// Scroll state for the search results list.
     search_results_scroll: ScrollController,
 
+    // ── Unified Command Palette (Cmd+K) ────────────────────────────────────
+    /// Whether the unified Command Palette overlay is visible.
+    pub command_palette_visible: Signal<bool>,
+    /// Persistent state for the unified Command Palette (query, highlight, recents).
+    pub command_palette_state: widgets::CommandPaletteState,
+
     /// Shared asset cache and icon registry (Lucide, Material, user SVG folders).
     pub assets: Rc<RefCell<crate::assets::AssetStore>>,
 
@@ -860,6 +866,8 @@ impl Workspace {
             search_query: TextFieldState::new(""),
             search_selected_idx: Signal::new(0),
             search_results_scroll: ScrollController::new(0.0, 0.0).key_prefix("search-results"),
+            command_palette_visible: Signal::new(false),
+            command_palette_state: widgets::CommandPaletteState::new(),
             assets,
             assets_revision,
             custom_widgets,
@@ -1665,6 +1673,7 @@ impl Workspace {
             || self.asset_sidebar.relink_visible.get_untracked()
             || self.inspector.delete_state_modal_visible.get_untracked()
             || self.search_visible.get_untracked()
+            || self.command_palette_visible.get_untracked()
     }
 
     /// Returns `true` when any blocking modal dialog or search overlay is open,
@@ -1746,6 +1755,10 @@ impl Workspace {
         }
         if self.inspector.delete_state_modal_visible.get_untracked() {
             self.inspector.cancel_delete_state();
+            return true;
+        }
+        if self.command_palette_visible.get_untracked() {
+            self.command_palette_visible.set(false);
             return true;
         }
         if self.welcome.visible.get_untracked() {
@@ -2131,6 +2144,311 @@ impl Workspace {
     /// the root `Vec<View>` so unoptimized debug builds do not hold every
     /// top-level panel's `View` local on the stack at once while building the
     /// canvas.
+    /// Toggles the unified `Cmd+K` / `Ctrl+K` Command Palette.
+    pub fn toggle_command_palette(&self) {
+        if self.command_palette_visible.get_untracked() {
+            self.command_palette_visible.set(false);
+        } else {
+            self.search_visible.set(false);
+            self.command_palette_state.reset();
+            self.command_palette_visible.set(true);
+        }
+    }
+
+    /// Two-step Escape handling for the Command Palette: clears a non-empty
+    /// filter query first, then closes the palette on a second Escape.
+    pub fn handle_command_palette_escape(&self) {
+        if !self
+            .command_palette_state
+            .query()
+            .get_untracked()
+            .is_empty()
+        {
+            self.command_palette_state.query().set("");
+        } else {
+            self.command_palette_visible.set(false);
+        }
+    }
+
+    /// Dispatches a Builder [`lumina_ui::ActionId`] from the Command Palette.
+    ///
+    /// Menu-owned workspace actions run directly on `self`; actions registered
+    /// via `AppBuilder::action` (theme cycling, UI scale, tools, alignment,
+    /// quit, focus stops) dispatch through [`lumina_ui::dispatch_action`].
+    pub fn execute_action(&self, id: lumina_ui::ActionId) {
+        use crate::keybindings as kb;
+        match id.0 {
+            x if x == kb::FILE_NEW.0 => {
+                let _ = self.new_project();
+            }
+            x if x == kb::FILE_OPEN.0 => {
+                let _ = self.open_project();
+            }
+            x if x == kb::FILE_SAVE.0 => {
+                let _ = self.save();
+            }
+            x if x == kb::FILE_SAVE_AS.0 => {
+                let _ = self.save_as();
+            }
+            x if x == kb::FILE_EXPORT.0 => self.open_export(),
+            x if x == kb::FILE_EXPORT_PDF.0 => self.open_pdf_export(),
+            x if x == kb::FILE_VERSION_HISTORY.0 => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.show_version_history();
+            }
+            x if x == kb::EDIT_UNDO.0 => self.undo(),
+            x if x == kb::EDIT_REDO.0 => self.redo(),
+            x if x == kb::EDIT_CUT.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.cut_selected();
+                }
+            }
+            x if x == kb::EDIT_COPY.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.copy_selected();
+                }
+            }
+            x if x == kb::EDIT_PASTE.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.paste();
+                }
+            }
+            x if x == kb::EDIT_DUPLICATE.0 => match self.mode.get_untracked() {
+                WorkspaceMode::Screens => self.canvas.duplicate_selected(),
+                WorkspaceMode::Flow => {
+                    if let crate::flow_view::FlowSelection::Screen(idx) =
+                        self.flow_view.selection.get_untracked()
+                    {
+                        self.duplicate_screen(idx);
+                    }
+                }
+                WorkspaceMode::Materials => self.materials_view.duplicate_selected(),
+                _ => {}
+            },
+            x if x == kb::EDIT_DELETE.0 => match self.mode.get_untracked() {
+                WorkspaceMode::Screens => self.canvas.delete_selected(),
+                WorkspaceMode::Flow => {
+                    if !self.flow_view.delete_selected_edge()
+                        && let crate::flow_view::FlowSelection::Screen(idx) =
+                            self.flow_view.selection.get_untracked()
+                    {
+                        self.delete_screen(idx);
+                        self.flow_view
+                            .selection
+                            .set(crate::flow_view::FlowSelection::None);
+                    }
+                }
+                WorkspaceMode::Materials => self.materials_view.delete_selected(),
+                _ => {}
+            },
+            x if x == kb::EDIT_SELECT_ALL.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.select_all();
+                }
+            }
+            x if x == kb::EDIT_TOGGLE_LOCK.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.toggle_lock_selected();
+                }
+            }
+            x if x == kb::EDIT_TOGGLE_HIDE.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.toggle_hide_selected();
+                }
+            }
+            x if x == kb::CANVAS_WRAP.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.wrap_selected();
+                }
+            }
+            x if x == kb::CANVAS_UNWRAP.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.unwrap_selected();
+                }
+            }
+            x if x == kb::CANVAS_CREATE_COMPONENT.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.create_component_from_selection();
+                }
+            }
+            x if x == kb::CANVAS_DETACH_INSTANCE.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.detach_selected_instances();
+                }
+            }
+            x if x == kb::CANVAS_SEARCH.0 => self.toggle_search(),
+            x if x == kb::CANVAS_PREVIEW.0 => self.toggle_preview(),
+            x if x == kb::WORKSPACE_SCREENS.0 => self.switch_mode(WorkspaceMode::Screens),
+            x if x == kb::WORKSPACE_FLOW.0 => self.switch_mode(WorkspaceMode::Flow),
+            x if x == kb::WORKSPACE_THEME.0 => self.switch_mode(WorkspaceMode::Theme),
+            x if x == kb::WORKSPACE_MATERIALS.0 => self.switch_mode(WorkspaceMode::Materials),
+            x if x == kb::WORKSPACE_DISTRIBUTE.0 => self.switch_mode(WorkspaceMode::Distribute),
+            x if x == kb::VIEW_ZOOM_IN.0 => match self.mode.get_untracked() {
+                WorkspaceMode::Screens => self.canvas.zoom_in(),
+                WorkspaceMode::Flow => self.flow_view.zoom_in(),
+                _ => {}
+            },
+            x if x == kb::VIEW_ZOOM_OUT.0 => match self.mode.get_untracked() {
+                WorkspaceMode::Screens => self.canvas.zoom_out(),
+                WorkspaceMode::Flow => self.flow_view.zoom_out(),
+                _ => {}
+            },
+            x if x == kb::VIEW_ZOOM_FIT.0 => match self.mode.get_untracked() {
+                WorkspaceMode::Screens => self.canvas.zoom_to_fit(),
+                WorkspaceMode::Flow => self.flow_view.fit_view(),
+                _ => {}
+            },
+            x if x == kb::VIEW_ZOOM_100.0 => match self.mode.get_untracked() {
+                WorkspaceMode::Screens => self.canvas.zoom_to_100(),
+                WorkspaceMode::Flow => self.flow_view.zoom_to_100(),
+                _ => {}
+            },
+            x if x == kb::VIEW_ZOOM_SELECTION.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.zoom_to_selection();
+                }
+            }
+            x if x == kb::VIEW_CYCLE_ARTBOARD_PRESET.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.cycle_preset();
+                }
+            }
+            x if x == kb::VIEW_FLIP_ARTBOARD_ORIENTATION.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.flip_active_artboard_orientation();
+                }
+            }
+            x if x == kb::VIEW_FOCUS_OVERLAY.0 => {
+                if self.is_screens_canvas_active() {
+                    self.canvas.toggle_focus_overlay();
+                }
+            }
+            x if x == kb::VIEW_CYCLE_COLOR_VISION.0 => self.cycle_color_vision(),
+            x if x == kb::VIEW_A11Y_REPORT.0 => self.open_a11y_report(),
+            x if x == kb::VIEW_DESIGN_LINT.0 => self.lint_panel.toggle(),
+            x if x == kb::VIEW_LINT_BADGES.0 => self.toggle_lint_badges(),
+            x if x == kb::VIEW_CANVAS_GRID.0 => self.toggle_canvas_grid(),
+            x if x == kb::APP_PREFERENCES.0 => self.prefs.visible.set(true),
+            x if x == kb::APP_KEYBOARD_DIRECTORY.0 => self.keyboard_directory.open(),
+            x if x == kb::APP_VIEW_GUIDE.0 => self.toggle_active_view_guide(),
+            _ => {
+                // AppBuilder::action()-registered handlers (theme cycle, UI scale,
+                // tools, alignment, focus stops, preview state cycle, quit).
+                lumina_ui::dispatch_action(id);
+            }
+        }
+    }
+
+    /// Executes an item selected from the unified Command Palette by its ID.
+    pub fn execute_command_palette_id(&self, id: &str) {
+        if let Some(rest) = id.strip_prefix("screen:") {
+            if let Ok(idx) = rest.parse::<usize>()
+                && idx < self.project.get_untracked().screens.len()
+            {
+                self.active_component.set(None);
+                self.active_screen.set(idx);
+                self.canvas.selection.update(|s| s.clear());
+                if self.mode.get_untracked() != WorkspaceMode::Screens {
+                    self.switch_mode(WorkspaceMode::Screens);
+                }
+            }
+            return;
+        }
+        if let Some(tpl_id) = id.strip_prefix("template:") {
+            let _ = self.open_template(tpl_id);
+            return;
+        }
+        if let Some(widget_name) = id.strip_prefix("insert:") {
+            if self.mode.get_untracked() != WorkspaceMode::Screens {
+                self.switch_mode(WorkspaceMode::Screens);
+            }
+            self.palette.add_widget(widget_name);
+            return;
+        }
+        if let Some(&action_id) = crate::keybindings::ALL_ACTION_IDS
+            .iter()
+            .find(|a| a.0 == id)
+        {
+            self.execute_action(action_id);
+        }
+    }
+
+    /// Builds the unified `Cmd+K` Command Palette using `lumina_ui::widgets::command_palette`.
+    ///
+    /// Returns an empty sentinel view when closed so project edits incur zero
+    /// palette rebuild cost while the overlay is hidden.
+    fn build_command_palette(&self) -> View {
+        if !self.command_palette_visible.get() {
+            return View::new().key("command-palette-closed");
+        }
+
+        // 1. All registered Builder actions (carrying live remapped shortcuts).
+        let mut items: Vec<widgets::CommandItem> =
+            widgets::CommandItem::from_registry(&self.keyboard_directory.actions)
+                .into_iter()
+                .filter(|item| {
+                    item.id != crate::keybindings::CANVAS_DISMISS.0
+                        && item.id != crate::keybindings::APP_COMMAND_PALETTE.0
+                })
+                .collect();
+
+        // 2. Dynamic Screen switching.
+        let proj = self.project.get();
+        let active_idx = self.active_screen.get();
+        for (idx, screen) in proj.screens.iter().enumerate() {
+            let subtitle = if idx == active_idx {
+                "Active screen"
+            } else {
+                "Switch active screen"
+            };
+            items.push(
+                widgets::CommandItem::new(
+                    format!("screen:{idx}"),
+                    format!("Go to Screen: {}", screen.name),
+                )
+                .category("Screens")
+                .subtitle(subtitle)
+                .keywords(["screen", "page", "switch", screen.name.as_str()]),
+            );
+        }
+
+        // 3. Starter Project Templates.
+        for tpl in crate::templates::TEMPLATES {
+            let tpl_id = tpl.id;
+            items.push(
+                widgets::CommandItem::new(
+                    format!("template:{tpl_id}"),
+                    format!("New from Template: {}", tpl.name),
+                )
+                .category("Templates")
+                .subtitle(tpl.summary)
+                .keywords(["template", "starter", "new", tpl.name]),
+            );
+        }
+
+        // 4. Quick Insert Widget entries from the full catalog.
+        for (cat, name, desc) in crate::palette::catalog_entries() {
+            items.push(
+                widgets::CommandItem::new(format!("insert:{name}"), format!("Insert {name}"))
+                    .category("Insert Widget")
+                    .subtitle(desc)
+                    .keywords(["insert", "add", "widget", cat, name]),
+            );
+        }
+
+        widgets::command_palette(&self.command_palette_visible, items)
+            .state(&self.command_palette_state)
+            .placeholder("Type a command, screen, template, or widget\u{2026}")
+            .empty_message("No matching commands or widgets")
+            .show_recent(true)
+            .width(560.0)
+            .max_height(440.0)
+            .on_select(clone!([self => ws], move |id: &str| {
+                ws.execute_command_palette_id(id);
+            }))
+            .build()
+    }
+
     pub fn toggle_preview(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(id) = self.preview_window.get_untracked() {
@@ -2451,6 +2769,12 @@ impl Workspace {
         children.push(component(
             "search",
             clone!([self => ws], move || ws.build_search_palette()),
+        ));
+
+        // Unified Command Palette floats above the workspace when Cmd+K is active.
+        children.push(component(
+            "command_palette",
+            clone!([self => ws], move || ws.build_command_palette()),
         ));
 
         // Preferences modal (headless — controlled by signal)

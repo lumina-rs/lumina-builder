@@ -100,6 +100,7 @@ mod tests {
         WidgetNode::new(Widget::Table {
             columns: vec![],
             row_count,
+            striped: false,
         })
     }
 

@@ -224,10 +224,28 @@ const CATEGORIES: &[WidgetCategory] = &[
     },
     WidgetCategory {
         name: "Feedback",
-        widgets: &[WidgetEntry {
-            name: "Spinner",
-            description: "Animated loading indicator with optional label",
-        }],
+        widgets: &[
+            WidgetEntry {
+                name: "Spinner",
+                description: "Animated loading indicator with optional label",
+            },
+            WidgetEntry {
+                name: "Alert",
+                description: "Inline status banner for info, success, warning, or error messages",
+            },
+            WidgetEntry {
+                name: "EmptyState",
+                description: "Centered placeholder when a list or view has no content yet",
+            },
+            WidgetEntry {
+                name: "ErrorState",
+                description: "Recoverable error screen with message and retry action",
+            },
+            WidgetEntry {
+                name: "Skeleton",
+                description: "Animated loading placeholder shapes matching upcoming content",
+            },
+        ],
     },
     WidgetCategory {
         name: "Compound",
@@ -260,6 +278,17 @@ const CATEGORIES: &[WidgetCategory] = &[
         ],
     },
 ];
+
+/// Every catalog entry `(category, name, description)` offered by the palette.
+pub(crate) fn catalog_entries() -> impl Iterator<Item = (&'static str, &'static str, &'static str)>
+{
+    CATEGORIES.iter().flat_map(|category| {
+        category
+            .widgets
+            .iter()
+            .map(move |entry| (category.name, entry.name, entry.description))
+    })
+}
 
 /// Every raw widget type name the palette offers (excludes compound presets
 /// like `"Repeater"` which instantiate a configured container).
@@ -414,6 +443,20 @@ impl PaletteState {
         self.custom_widgets = custom_widgets;
         self.custom_widgets_revision = custom_widgets_revision;
         self
+    }
+
+    /// Inserts a built-in palette widget by type name into the active screen or
+    /// component (used by both the palette click-to-add and the Command Palette).
+    pub fn add_widget(&self, type_name: &str) {
+        add_widget_to_project(
+            &self.project,
+            &self.active_screen,
+            &self.active_component,
+            &self.selection,
+            &self.undo,
+            &self.toasts,
+            type_name,
+        );
     }
 
     /// Builds the palette panel view.

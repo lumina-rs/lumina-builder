@@ -1273,13 +1273,16 @@ impl Checker<'_> {
                 self.color("color", color.as_ref());
             }
             Widget::ProgressBar { value, .. } => self.number("value", *value, UNIT),
-            Widget::Table { columns, row_count } => {
+            Widget::Table {
+                columns, row_count, ..
+            } => {
                 for column in columns {
                     self.number("a column's width", column.width, NUMBER);
                 }
                 self.count("row_count", *row_count, TABLE_ROWS);
             }
             Widget::Spinner { size, .. } => self.optional("size", *size, NUMBER),
+            Widget::Skeleton { lines, .. } => self.count("lines", *lines, TABLE_ROWS),
             // An icon button draws its icon as a glyph of this size.
             Widget::IconButton { size, .. } => self.optional("size", *size, FONT_SIZE),
             Widget::DatePicker {
@@ -1341,6 +1344,9 @@ impl Checker<'_> {
             | Widget::ListView { .. }
             | Widget::Breadcrumb { .. }
             | Widget::MenuBar { .. }
+            | Widget::Alert { .. }
+            | Widget::EmptyState { .. }
+            | Widget::ErrorState { .. }
             | Widget::RichLabel { .. }
             | Widget::Menu { .. }
             | Widget::Toolbar
@@ -1467,6 +1473,7 @@ mod tests {
         let at_the_limit = project_of(WidgetNode::new(Widget::Table {
             columns: vec![TableColumnDef::new("Name", 120.0)],
             row_count: MAX_TABLE_ROWS,
+            striped: false,
         }));
         assert_eq!(validate(&at_the_limit), Ok(()));
     }
@@ -1608,6 +1615,7 @@ mod tests {
         let deepest_leaf = || Widget::Table {
             columns: vec![TableColumnDef::new("Name", 120.0)],
             row_count: 3,
+            striped: false,
         };
         let at_the_limit = project_of(nested(MAX_TREE_DEPTH, deepest_leaf()));
         assert_eq!(validate(&at_the_limit), Ok(()));
@@ -1672,6 +1680,7 @@ mod tests {
             root = root.with_child(WidgetNode::new(Widget::ProgressBar {
                 value: 2.0,
                 label: None,
+                indeterminate: false,
             }));
         }
         let invalid = validate(&project_of(root)).expect_err("the project is invalid");
@@ -1686,6 +1695,7 @@ mod tests {
         let table = WidgetNode::new(Widget::Table {
             columns: vec![],
             row_count: MAX_TABLE_ROWS + 1,
+            striped: false,
         })
         .with_name("Orders");
         let id = table.id.0.clone();

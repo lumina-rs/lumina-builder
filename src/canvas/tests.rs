@@ -471,11 +471,9 @@ fn a_table_at_the_deepest_level_builds_on_a_one_mebibyte_stack() {
         .stack_size(1024 * 1024)
         .spawn(move || {
             let mut node = WidgetNode::new(Widget::Table {
-                columns: vec![crate::description::TableColumnDef {
-                    header: "A".into(),
-                    width: 100.0,
-                }],
+                columns: vec![crate::description::TableColumnDef::new("A", 100.0)],
                 row_count: 3,
+                striped: false,
             });
             for _ in 1..depth {
                 node = WidgetNode::new(Widget::VStack { gap: Some(8.0) }).with_child(node);
@@ -1290,6 +1288,10 @@ fn canvas_wrapper_forwards_spacer_percent_width_and_flex_grow() {
                         placeholder: String::new(),
                         value: "Hi".into(),
                         spellcheck: false,
+                        password: false,
+                        reveal_toggle: false,
+                        clearable: false,
+                        leading_icon: None,
                     })
                     .with_style(NodeStyle {
                         width: Some(Dimension::Percent(100.0)),
@@ -1775,6 +1777,10 @@ fn selection_overlay_shows_tooltip_and_validation_badges_and_error_preview() {
         placeholder: "Email".into(),
         value: String::new(),
         spellcheck: false,
+        password: false,
+        reveal_toggle: false,
+        clearable: false,
+        leading_icon: None,
     })
     .with_tooltip(TooltipConfig::new("Enter email"))
     .with_validation(vec![ValidationRule::new(
@@ -2612,6 +2618,10 @@ fn focus_overlay_syncs_badges_steps_selection_and_clears_when_toggled_off() {
         placeholder: "Search".into(),
         value: String::new(),
         spellcheck: false,
+        password: false,
+        reveal_toggle: false,
+        clearable: false,
+        leading_icon: None,
     });
     let input_id = input.id.0.clone();
     let second_btn = WidgetNode::new(Widget::Button {

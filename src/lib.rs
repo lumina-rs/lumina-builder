@@ -44,6 +44,7 @@ mod proptest_project;
 mod recovery_dialog;
 mod ship;
 mod shortcuts;
+mod templates;
 mod theme;
 mod theme_editor;
 mod theme_view;
@@ -1175,6 +1176,8 @@ fn build_workspace_app(ctx: WorkspaceAppContext) -> lumina_ui::AppBuilder {
                     ws.keyboard_directory.cancel_capture();
                 } else if ws.inspector.recording_shortcut.get_untracked().is_some() {
                     ws.inspector.cancel_shortcut_recording();
+                } else if ws.command_palette_visible.get_untracked() {
+                    ws.handle_command_palette_escape();
                 } else if ws.search_visible.get_untracked() {
                     ws.handle_search_escape();
                 } else if ws.preview.active.get_untracked() {

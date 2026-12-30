@@ -16,7 +16,7 @@ Lumina Builder eliminates the gap. The designer's canvas produces the actual `Vi
 
 Every `.lumina` project file feeds five specialized workspaces:
 
-- **Screens** — Compose flexbox widget trees (`VStack`, `HStack`, `ZStack`, `ScrollView`, `SplitView`, `Panel`, and 40+ built-in widgets including `SegmentedControl`, `Combobox`, `DatePicker`, and `Calendar` with 15 ICU4X non-Gregorian calendar systems), configure artboards, transparent windows (`AppBuilder::transparent`), RTL direction, Project **Default Locale** / **Fluent (`.ftl`)** localization (with live **Preview Locale** and **Pseudolocalize (+35%)** simulation), and `Compact`/`Regular`/`Expanded` responsive overrides, apply GPU raster **Texture Masks** (`NodeStyle::texture_mask`) to any widget or container subtree, manage Icons and Assets (including animated GIF/APNG/WebP playback controls and broken-asset Re-link), author Repeaters, Node States, Form Validation rules, Tooltips, and Custom Widgets (`widgets/*.json` manifests or `src/slots.rs` slots).
+- **Screens** — Compose flexbox widget trees (`VStack`, `HStack`, `ZStack`, `ScrollView`, `SplitView`, `Panel`, and 45+ built-in widgets including `Alert`, `EmptyState`, `ErrorState`, `Skeleton`, `SegmentedControl` with icons, `Combobox`, `DatePicker`, and `Calendar` with 15 ICU4X non-Gregorian calendar systems), drag-to-reorder and reparent layers in the **Layers** tree, start from 4 curated **Starter Templates**, jump anywhere with the `Cmd+K` **Command Palette**, configure artboards, transparent windows (`AppBuilder::transparent`), RTL direction, Project **Default Locale** / **Fluent (`.ftl`)** localization (with live **Preview Locale** and **Pseudolocalize (+35%)** simulation), and `Compact`/`Regular`/`Expanded` responsive overrides, apply GPU raster **Texture Masks** (`NodeStyle::texture_mask`) to any widget or container subtree, manage Icons and Assets (including animated GIF/APNG/WebP playback controls and broken-asset Re-link), author Repeaters, Node States, Form Validation rules, Tooltips, and Custom Widgets (`widgets/*.json` manifests or `src/slots.rs` slots).
 - **Flow** — Inspect and edit multi-screen navigation as a pannable graph (`Push`/`Replace`/`Reset`, per-edge transitions, broken-link warnings) and configure Overlay Screens (`Modal`, `Sheet` with detents, `Drawer`, `Fullscreen`).
 - **Theme** — Customize any of 19 built-in themes progressively (`DNA → Tokens → Widgets`) with Single vs. Follow OS appearance, Built-in/Custom/Off High Contrast modes, live Specimen and Split Diff previews, WCAG AA/AAA Contrast Health + Auto-Fix, and `.theme.toml`/`.json` export.
 - **Materials** — Author reusable optical surfaces (backdrop blur, vibrancy, refractive displacement, specular lighting, bevels, shadows) across 17 presets on a live GPU stage, bind them by name, or copy standalone Rust code.
@@ -61,7 +61,8 @@ The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose wi
 | `inspector` | Context-sensitive property, layout, style override, material, validation, state, and event editors |
 | `palette` | Searchable widget catalog sidebar with drag-to-canvas |
 | `icon_browser` + `asset_sidebar` + `assets` | Bundled Lucide/Material SVG icons, user SVG folders, image cache, and broken-asset Re-link |
-| `tree_panel` | Screens list and Layers hierarchy tree |
+| `tree_panel` | Screens list and Layers hierarchy tree with drag-to-reorder, reparenting, and Palette-to-Layer drops |
+| `templates` | Four curated starter project templates (Desktop Sidebar App, Settings, Sign In & Onboarding, Data Dashboard) |
 | `flow_view` | Visual navigation graph (`WorkspaceMode::Flow`) and Flow Inspector |
 | `theme_view` + `theme_editor` | Progressive Theme Studio (`WorkspaceMode::Theme`), Contrast Health, Split Diff, High Contrast, `.theme.toml`/`.json` |
 | `tokens` + `token_inspector` | Design token palette, custom tokens, and token bindings |
@@ -75,7 +76,7 @@ The builder is a **consumer** of `lumina-ui`, not part of it. General-purpose wi
 | `custom_widgets` | Hot-reloading `<project>/widgets/*.json` manifest registry and Slot support |
 | `view_guide` + `docs_links` | On-demand per-view guide popover (`F1`) and browser links into the Builder Manual |
 | `autosave` + `recovery_dialog` + `version_history` | Crash recovery (desktop OS locks & web `localStorage`) and sidecar `.lumina.history/` snapshots |
-| `workspace`, `welcome`, `preferences`, `keybindings`, `keyboard_directory`, `validation`, `undo` | Application shell, startup dialog, settings, 59 remappable shortcuts, invariant validation, undo/redo |
+| `workspace`, `welcome`, `preferences`, `keybindings`, `keyboard_directory`, `validation`, `undo` | Application shell, `Cmd+K` Command Palette, startup dialog, settings, 60 remappable shortcuts, invariant validation, undo/redo |
 
 ## Installing & Building
 

@@ -124,6 +124,7 @@ fn table(row_count: usize) -> Widget {
     Widget::Table {
         columns: vec![],
         row_count,
+        striped: false,
     }
 }
 
@@ -606,6 +607,7 @@ fn select_options_and_table_columns_can_be_added_in_inspector() {
         Widget::Table {
             columns: vec![TableColumnDef::new("Column 1", 120.0)],
             row_count: 4,
+            striped: false,
         }
     );
 }
@@ -861,6 +863,10 @@ fn tooltip_and_validation_sections_render_and_preview_cleanly() {
         placeholder: "you@example.com".into(),
         value: String::new(),
         spellcheck: false,
+        password: false,
+        reveal_toggle: false,
+        clearable: false,
+        leading_icon: None,
     });
     let node_id = inspecting.id.clone();
     inspecting.project.update(|proj| {
@@ -1849,6 +1855,10 @@ fn inspector_exposes_spellcheck_and_populated_variable_font_axes_layout() {
         placeholder: "Write notes".into(),
         value: String::new(),
         spellcheck: true,
+        password: false,
+        reveal_toggle: false,
+        clearable: false,
+        leading_icon: None,
     });
     let node_id = inspecting.id.clone();
     inspecting.project.update(|proj| {

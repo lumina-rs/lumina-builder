@@ -395,6 +395,10 @@ fn render_widget_with_validation_inner(
         | Widget::Badge { .. }
         | Widget::Chip { .. }
         | Widget::Spinner { .. }
+        | Widget::Alert { .. }
+        | Widget::EmptyState { .. }
+        | Widget::ErrorState { .. }
+        | Widget::Skeleton { .. }
         | Widget::RichLabel { .. }
         | Widget::IconButton { .. }
         | Widget::Menu { .. }
@@ -404,7 +408,11 @@ fn render_widget_with_validation_inner(
             render_display_and_chrome_widget(widget, style, ctx, shortcut_hint, is_active_route)
         }
 
-        Widget::Table { columns, row_count } => render_table_widget(columns, *row_count, theme),
+        Widget::Table {
+            columns,
+            row_count,
+            striped,
+        } => render_table_widget(columns, *row_count, *striped, theme),
         Widget::TreeView {
             items, item_icons, ..
         } => render_tree_view_widget(items, item_icons, ctx),
@@ -560,12 +568,32 @@ fn render_input_widget(
             selected,
             full_width,
             label,
+            option_icons,
+            icon_only,
         } => {
             let option_refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
             let active = (!options.is_empty()).then(|| (*selected).min(options.len() - 1));
             let mut sc = widgets::segmented_control_static(&option_refs, active)
                 .full_width(*full_width)
+                .icon_only(*icon_only)
                 .theme(theme);
+            if option_icons
+                .iter()
+                .any(|o| o.as_deref().is_some_and(|s| !s.trim().is_empty()))
+            {
+                let shared = shared_ctx(ctx);
+                let resolved: Vec<Option<widgets::IconSource>> = (0..options.len())
+                    .map(|i| {
+                        option_icons
+                            .get(i)
+                            .and_then(|o| o.as_deref())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .and_then(|name| widget_render::resolve_icon_source(name, &shared))
+                    })
+                    .collect();
+                sc = sc.icons(resolved);
+            }
             if let Some(lbl) = label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 sc = sc.label(lbl);
             }
@@ -585,12 +613,40 @@ fn render_input_widget(
             s.build()
         }
         Widget::TextInput {
-            placeholder, value, ..
+            placeholder,
+            value,
+            password,
+            reveal_toggle,
+            clearable,
+            leading_icon,
+            ..
         } => {
             let state = TextFieldState::new(value);
             let mut ti = widgets::text_input(&state).theme(theme);
             if !placeholder.is_empty() {
                 ti = ti.placeholder(placeholder);
+            }
+            if *password {
+                ti = ti.content_type(lumina::ImeContentType::new(
+                    lumina::ImeContentKind::Password,
+                ));
+                if *reveal_toggle {
+                    let eye = lumina_ui::icons::WidgetIcons::pick_or(|i| i.eye, '•');
+                    ti = ti.trailing_icon(eye);
+                }
+            }
+            if *clearable {
+                ti = ti.clearable(true);
+            }
+            if let Some(name) = leading_icon
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let shared = shared_ctx(ctx);
+                if let Some(src) = widget_render::resolve_icon_source(name, &shared) {
+                    ti = ti.leading_icon(src);
+                }
             }
             if style.monospace == Some(true) {
                 ti = ti.monospace();
@@ -781,9 +837,11 @@ fn render_display_and_chrome_widget(
             let label_refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
             widgets::tabs(&label_refs, &sig).theme(theme).build()
         }
-        Widget::ProgressBar { value, label: lbl } => {
-            widget_render::render_progress_bar(*value, lbl.as_deref(), theme)
-        }
+        Widget::ProgressBar {
+            value,
+            label: lbl,
+            indeterminate,
+        } => widget_render::render_progress_bar(*value, lbl.as_deref(), *indeterminate, theme),
         Widget::Badge { text, variant } => {
             widget_render::render_badge(text, *variant, style, theme)
         }
@@ -798,6 +856,36 @@ fn render_display_and_chrome_widget(
         Widget::Spinner { size, label: lbl } => {
             widget_render::render_spinner(*size, lbl.as_deref(), theme)
         }
+        Widget::Alert {
+            message,
+            title,
+            variant,
+        } => widget_render::render_alert(message, title.as_deref(), *variant, theme),
+        Widget::EmptyState {
+            title,
+            description,
+            icon,
+            action_label,
+        } => widget_render::render_empty_state(
+            title,
+            description.as_deref(),
+            icon.as_deref(),
+            action_label.as_deref(),
+            &shared,
+            None,
+        ),
+        Widget::ErrorState {
+            title,
+            description,
+            retry_label,
+        } => widget_render::render_error_state(
+            title,
+            description.as_deref(),
+            retry_label.as_deref(),
+            theme,
+            None,
+        ),
+        Widget::Skeleton { lines, shape } => widget_render::render_skeleton(*lines, *shape, theme),
         Widget::RichLabel { text } => {
             widget_render::render_rich_label(text, style, theme, ctx.tokens)
         }
@@ -825,11 +913,16 @@ fn render_display_and_chrome_widget(
 fn render_table_widget(
     columns: &[crate::description::TableColumnDef],
     row_count: usize,
+    striped: bool,
     theme: &dyn Theme,
 ) -> View {
     let col_defs: Vec<widgets::TableColumn> = columns
         .iter()
-        .map(|c| widgets::TableColumn::new(&c.header, c.width))
+        .map(|c| {
+            widgets::TableColumn::new(&c.header, c.width)
+                .sortable(c.sortable)
+                .resizable(c.resizable)
+        })
         .collect();
     let rows: Vec<usize> = (0..row_count).collect();
     let text_secondary = theme.colors().text_secondary;
@@ -839,6 +932,7 @@ fn render_table_widget(
             .color(text_secondary)
             .build()
     })
+    .striped(striped)
     .theme(theme)
     .build()
 }

@@ -892,6 +892,188 @@ impl CanvasState {
         }
     }
 
+    /// Reorders or reparents `dragged_id` relative to `target_id` in the active
+    /// screen or component tree (used by Layers panel drag-and-drop).
+    ///
+    /// - When `target_id` accepts children (a container or slotted component
+    ///   instance), reparents `dragged_id` as the last child of `target_id`.
+    /// - Otherwise, moves `dragged_id` into `target_id`'s parent at `target_id`'s
+    ///   slot (above `target_id` when moving up or from another parent, below
+    ///   `target_id` when moving down among siblings).
+    ///
+    /// Rejects self-drops, root drags, locked nodes, cycles, and cross-state
+    /// boundary moves without pushing an undo snapshot. Returns `true` when the
+    /// tree changed.
+    pub fn move_node_in_tree(&self, dragged_id: &str, target_id: &str) -> bool {
+        if dragged_id == target_id {
+            return false;
+        }
+
+        // Pre-flight validation before `edit` so rejected/no-op drops never
+        // push empty entries onto the undo stack.
+        let (target_accepts_children, same_parent_noop) = {
+            let proj = self.project.get_untracked();
+            let Some(root) = self.active_root(&proj) else {
+                return false;
+            };
+            if root.id.0 == dragged_id {
+                return false;
+            }
+            if root.find_state_root_owner(dragged_id).is_some() {
+                return false;
+            }
+            let Some(dragged) = root.find_node(dragged_id) else {
+                return false;
+            };
+            if dragged.locked || dragged.is_ancestor_of(target_id) {
+                return false;
+            }
+            let Some(target) = root.find_node(target_id) else {
+                return false;
+            };
+
+            let dragged_scope: Vec<(String, String)> = root
+                .state_ancestry(dragged_id)
+                .into_iter()
+                .map(|(o, s)| (o.id.0.clone(), s.to_string()))
+                .collect();
+            let target_scope: Vec<(String, String)> = root
+                .state_ancestry(target_id)
+                .into_iter()
+                .map(|(o, s)| (o.id.0.clone(), s.to_string()))
+                .collect();
+            if dragged_scope != target_scope {
+                return false;
+            }
+
+            let accepts = proj.node_accepts_children(target);
+            let noop = if accepts {
+                target
+                    .children
+                    .last()
+                    .is_some_and(|last| last.id.0 == dragged_id)
+            } else {
+                // Leaf target must have a parent to reorder into.
+                if root.find_parent_of(target_id).is_none() {
+                    return false;
+                }
+                false
+            };
+            (accepts, noop)
+        };
+
+        if same_parent_noop {
+            return false;
+        }
+
+        let dragged_owned = dragged_id.to_string();
+        let target_owned = target_id.to_string();
+        let changed = Rc::new(RefCell::new(false));
+        let changed_mut = changed.clone();
+
+        let committed = self.edit_active_root(move |root| {
+            if target_accepts_children {
+                let Some(removed) = root.remove_node(&dragged_owned) else {
+                    return;
+                };
+                if let Some(target) = root.find_node_mut(&target_owned) {
+                    target.children.push(removed);
+                    *changed_mut.borrow_mut() = true;
+                }
+            } else {
+                // Capture target's current parent ID and slot index BEFORE removal
+                // so dragging downward onto a later sibling lands at target's former
+                // index (directly after target) and dragging upward lands directly
+                // before target.
+                let Some((target_parent, target_idx)) = root.find_parent_of(&target_owned) else {
+                    return;
+                };
+                let target_parent_id = target_parent.id.0.clone();
+                let same_parent = root
+                    .find_parent_of(&dragged_owned)
+                    .is_some_and(|(p, _)| p.id.0 == target_parent_id);
+
+                let Some(removed) = root.remove_node(&dragged_owned) else {
+                    return;
+                };
+                if let Some(parent_mut) = root.find_node_mut(&target_parent_id) {
+                    let insert_idx = if same_parent {
+                        target_idx.min(parent_mut.children.len())
+                    } else {
+                        parent_mut
+                            .children
+                            .iter()
+                            .position(|c| c.id.0 == target_owned)
+                            .unwrap_or(parent_mut.children.len())
+                    };
+                    parent_mut.children.insert(insert_idx, removed);
+                    *changed_mut.borrow_mut() = true;
+                }
+            }
+        });
+
+        if committed && *changed.borrow() {
+            self.selection.update(|s| {
+                s.clear();
+                s.insert(dragged_id.to_string());
+            });
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Inserts a Palette widget dropped onto a Layers row: appends into
+    /// `target_id` when it accepts children, or inserts right after `target_id`
+    /// in its parent container when `target_id` is a leaf.
+    pub fn insert_palette_widget_at_node(
+        &self,
+        target_id: &str,
+        payload: &super::PaletteDragPayload,
+    ) -> bool {
+        let target_accepts_children = {
+            let proj = self.project.get_untracked();
+            let Some(root) = self.active_root(&proj) else {
+                return false;
+            };
+            let Some(target) = root.find_node(target_id) else {
+                return false;
+            };
+            proj.node_accepts_children(target)
+        };
+
+        let new_node = payload.to_node();
+        let new_id = new_node.id.0.clone();
+        let target_owned = target_id.to_string();
+        let inserted = Rc::new(RefCell::new(false));
+        let inserted_mut = inserted.clone();
+
+        let committed = self.edit_active_root(move |root| {
+            if target_accepts_children {
+                if let Some(target) = root.find_node_mut(&target_owned) {
+                    target.children.push(new_node);
+                    *inserted_mut.borrow_mut() = true;
+                }
+            } else if let Some((siblings, idx)) = root.find_parent_of_mut(&target_owned) {
+                siblings.insert(idx + 1, new_node);
+                *inserted_mut.borrow_mut() = true;
+            } else {
+                root.children.push(new_node);
+                *inserted_mut.borrow_mut() = true;
+            }
+        });
+
+        if committed && *inserted.borrow() {
+            self.selection.update(|s| {
+                s.clear();
+                s.insert(new_id);
+            });
+            true
+        } else {
+            false
+        }
+    }
+
     /// Detaches any selected [`Widget::ComponentInstance`] nodes in-place.
     pub fn detach_selected_instances(&self) {
         let sel = self.selection.get_untracked();
@@ -1018,5 +1200,164 @@ mod tests {
             multi_msg.contains("Deleted 2 widgets") && multi_msg.contains(&undo_sc),
             "unexpected multi toast message: {multi_msg}"
         );
+    }
+
+    #[test]
+    fn move_node_in_tree_reorders_reparents_rejects_invalid_and_undoes() {
+        let mut proj = Project::new("Layers Drag");
+        let a = WidgetNode::new(Widget::Label { text: "A".into() }).with_name("A");
+        let b = WidgetNode::new(Widget::Label { text: "B".into() }).with_name("B");
+        let c = WidgetNode::new(Widget::Label { text: "C".into() }).with_name("C");
+        let mut locked = WidgetNode::new(Widget::Label {
+            text: "Locked".into(),
+        })
+        .with_name("Locked");
+        locked.locked = true;
+        let container = WidgetNode::new(Widget::Panel { glass: None }).with_name("Box");
+        let nested_child = WidgetNode::new(Widget::Label {
+            text: "Inner".into(),
+        })
+        .with_name("Inner");
+        let nested_id = nested_child.id.0.clone();
+        let container = container.with_child(nested_child);
+
+        let root_id = proj.screens[0].root.id.0.clone();
+        let id_a = a.id.0.clone();
+        let id_b = b.id.0.clone();
+        let id_c = c.id.0.clone();
+        let id_locked = locked.id.0.clone();
+        let id_box = container.id.0.clone();
+        proj.screens[0]
+            .root
+            .children
+            .extend([a, b, c, locked, container]);
+
+        let undo = Rc::new(RefCell::new(UndoStack::new()));
+        let canvas = CanvasState::new(
+            Signal::new(proj),
+            Signal::new(0),
+            undo.clone(),
+            ToastHost::new(),
+        );
+
+        let child_ids = |c: &CanvasState| -> Vec<String> {
+            c.project.get_untracked().screens[0]
+                .root
+                .children
+                .iter()
+                .map(|n| n.id.0.clone())
+                .collect()
+        };
+
+        // Self-drop, root drag, locked drag, and cycle drop are rejected cleanly without pushing undo.
+        assert!(!canvas.move_node_in_tree(&id_a, &id_a));
+        assert!(!canvas.move_node_in_tree(&root_id, &id_a));
+        assert!(!canvas.move_node_in_tree(&id_locked, &id_a));
+        assert!(!canvas.move_node_in_tree(&id_box, &nested_id));
+        assert!(!undo.borrow().can_undo());
+
+        // Reorder sibling downward: drag A (idx 0) onto C (idx 2) -> [B, C, A, Locked, Box].
+        assert!(canvas.move_node_in_tree(&id_a, &id_c));
+        assert_eq!(
+            child_ids(&canvas),
+            vec![
+                id_b.clone(),
+                id_c.clone(),
+                id_a.clone(),
+                id_locked.clone(),
+                id_box.clone()
+            ]
+        );
+        assert!(canvas.selection.get_untracked().contains(&id_a));
+
+        // Reorder sibling upward: drag A (idx 2) onto B (idx 0) -> [A, B, C, Locked, Box].
+        assert!(canvas.move_node_in_tree(&id_a, &id_b));
+        assert_eq!(
+            child_ids(&canvas),
+            vec![
+                id_a.clone(),
+                id_b.clone(),
+                id_c.clone(),
+                id_locked.clone(),
+                id_box.clone()
+            ]
+        );
+
+        // Reparent into container: drag A onto Box -> A becomes last child of Box.
+        assert!(canvas.move_node_in_tree(&id_a, &id_box));
+        assert_eq!(
+            child_ids(&canvas),
+            vec![
+                id_b.clone(),
+                id_c.clone(),
+                id_locked.clone(),
+                id_box.clone()
+            ]
+        );
+        let box_children: Vec<String> = canvas.project.get_untracked().screens[0]
+            .root
+            .find_node(&id_box)
+            .expect("box")
+            .children
+            .iter()
+            .map(|n| n.id.0.clone())
+            .collect();
+        assert_eq!(box_children, vec![nested_id.clone(), id_a.clone()]);
+
+        // Dropping A onto Box again is a no-op because it is already last child.
+        assert!(!canvas.move_node_in_tree(&id_a, &id_box));
+
+        // Dragging A from Box back onto leaf C moves it into root before C.
+        assert!(canvas.move_node_in_tree(&id_a, &id_c));
+        assert_eq!(
+            child_ids(&canvas),
+            vec![
+                id_b.clone(),
+                id_a.clone(),
+                id_c.clone(),
+                id_locked.clone(),
+                id_box.clone()
+            ]
+        );
+    }
+
+    #[test]
+    fn insert_palette_widget_at_node_inserts_into_container_or_after_leaf() {
+        let mut proj = Project::new("Palette Layer Drop");
+        let leaf = WidgetNode::new(Widget::Label {
+            text: "First".into(),
+        });
+        let box_node = WidgetNode::new(Widget::Panel { glass: None });
+        let leaf_id = leaf.id.0.clone();
+        let box_id = box_node.id.0.clone();
+        proj.screens[0].root.children.extend([leaf, box_node]);
+
+        let canvas = CanvasState::new(
+            Signal::new(proj),
+            Signal::new(0),
+            Rc::new(RefCell::new(UndoStack::new())),
+            ToastHost::new(),
+        );
+        let payload = super::super::PaletteDragPayload {
+            widget: Widget::Badge {
+                text: "New".into(),
+                variant: crate::description::BadgeVariant::Success,
+            },
+            name: Some("Inserted Badge".into()),
+            repeater: None,
+        };
+
+        // Drop onto leaf inserts immediately after leaf in parent.
+        assert!(canvas.insert_palette_widget_at_node(&leaf_id, &payload));
+        let root_children = &canvas.project.get_untracked().screens[0].root.children;
+        assert_eq!(root_children.len(), 3);
+        assert_eq!(root_children[1].name.as_deref(), Some("Inserted Badge"));
+
+        // Drop onto container appends as child of that container.
+        assert!(canvas.insert_palette_widget_at_node(&box_id, &payload));
+        let p = canvas.project.get_untracked();
+        let panel = p.screens[0].root.find_node(&box_id).expect("panel");
+        assert_eq!(panel.children.len(), 1);
+        assert_eq!(panel.children[0].name.as_deref(), Some("Inserted Badge"));
     }
 }

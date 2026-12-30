@@ -40,7 +40,11 @@ pub(super) fn available_events_for_project(widget: &Widget, proj: &Project) -> V
 /// Available event names per built-in widget type.
 pub(super) fn available_events(widget: &Widget) -> &'static [&'static str] {
     match widget {
-        Widget::Button { .. } | Widget::Chip { .. } | Widget::IconButton { .. } => &["on_click"],
+        Widget::Button { .. }
+        | Widget::Chip { .. }
+        | Widget::IconButton { .. }
+        | Widget::EmptyState { .. }
+        | Widget::ErrorState { .. } => &["on_click"],
         Widget::Checkbox { .. }
         | Widget::Toggle { .. }
         | Widget::RadioGroup { .. }

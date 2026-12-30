@@ -766,6 +766,8 @@ pub(super) fn build_property_editors(
             selected,
             full_width,
             label,
+            option_icons,
+            icon_only,
         } => {
             vec![
                 option_index_editor(
@@ -785,6 +787,11 @@ pub(super) fn build_property_editors(
                 bool_editor(ctx, "Full Width", *full_width, |w, val| {
                     if let Widget::SegmentedControl { full_width, .. } = w {
                         *full_width = val;
+                    }
+                }),
+                bool_editor(ctx, "Icon Only", *icon_only, |w, val| {
+                    if let Widget::SegmentedControl { icon_only, .. } = w {
+                        *icon_only = val;
                     }
                 }),
                 text_editor(
@@ -807,13 +814,34 @@ pub(super) fn build_property_editors(
                     "Option",
                     |w, list| {
                         if let Widget::SegmentedControl {
-                            options, selected, ..
+                            options,
+                            selected,
+                            option_icons,
+                            ..
                         } = w
                         {
+                            option_icons.truncate(list.len());
                             *options = list;
                             if !options.is_empty() && *selected >= options.len() {
                                 *selected = options.len() - 1;
                             }
+                        }
+                    },
+                ),
+                item_icons_editor(
+                    ctx,
+                    "Option Icons",
+                    "segmented_icon",
+                    options,
+                    option_icons,
+                    |w, idx, val| {
+                        if let Widget::SegmentedControl {
+                            options,
+                            option_icons,
+                            ..
+                        } = w
+                        {
+                            set_indexed_icon(option_icons, options.len(), idx, val);
                         }
                     },
                 ),
@@ -868,8 +896,12 @@ pub(super) fn build_property_editors(
             placeholder,
             value,
             spellcheck,
+            password,
+            reveal_toggle,
+            clearable,
+            leading_icon,
         } => {
-            vec![
+            let mut rows = vec![
                 bindable_prop(ctx, "value", "Value", bctx, || {
                     text_editor(ctx, "Value", value, |w, val| {
                         if let Widget::TextInput { value, .. } = w {
@@ -884,12 +916,54 @@ pub(super) fn build_property_editors(
                         }
                     })
                 }),
-                bool_editor(ctx, "Spell Check", *spellcheck, |w, val| {
-                    if let Widget::TextInput { spellcheck, .. } = w {
-                        *spellcheck = val;
+                optional_text_editor(
+                    ctx,
+                    "Leading Icon",
+                    leading_icon.as_deref(),
+                    "(none)",
+                    |w, val| {
+                        if let Widget::TextInput { leading_icon, .. } = w {
+                            *leading_icon = val;
+                        }
+                    },
+                ),
+                bool_editor(ctx, "Clearable", *clearable, |w, val| {
+                    if let Widget::TextInput { clearable, .. } = w {
+                        *clearable = val;
                     }
                 }),
-            ]
+                bool_editor(ctx, "Password Field", *password, |w, val| {
+                    if let Widget::TextInput {
+                        password,
+                        reveal_toggle,
+                        ..
+                    } = w
+                    {
+                        *password = val;
+                        if !val {
+                            *reveal_toggle = false;
+                        }
+                    }
+                }),
+            ];
+            if *password {
+                rows.push(bool_editor(
+                    ctx,
+                    "Show Password Toggle",
+                    *reveal_toggle,
+                    |w, val| {
+                        if let Widget::TextInput { reveal_toggle, .. } = w {
+                            *reveal_toggle = val;
+                        }
+                    },
+                ));
+            }
+            rows.push(bool_editor(ctx, "Spell Check", *spellcheck, |w, val| {
+                if let Widget::TextInput { spellcheck, .. } = w {
+                    *spellcheck = val;
+                }
+            }));
+            rows
         }
         Widget::TextArea {
             placeholder,
@@ -1732,31 +1806,52 @@ pub(super) fn build_property_editors(
                 }),
             ]
         }
-        Widget::ProgressBar { value, label: lbl } => {
-            vec![
-                bindable_prop(ctx, "value", "Progress (0.0\u{2013}1.0)", bctx, || {
-                    number_editor_with_precision(
-                        ctx,
-                        "Progress (0.0\u{2013}1.0)",
-                        *value,
-                        UNIT,
-                        2,
-                        0.05,
-                        |w, val| {
-                            if let Widget::ProgressBar { value, .. } = w {
-                                *value = val;
-                            }
-                        },
-                    )
-                }),
-                bindable_prop(ctx, "label", "Label", bctx, || {
-                    optional_text_editor(ctx, "Label", lbl.as_deref(), "(none)", |w, val| {
-                        if let Widget::ProgressBar { label, .. } = w {
-                            *label = val;
-                        }
-                    })
-                }),
-            ]
+        Widget::ProgressBar {
+            value,
+            label: lbl,
+            indeterminate,
+        } => {
+            let mut rows = vec![bool_editor(
+                ctx,
+                "Indeterminate",
+                *indeterminate,
+                |w, val| {
+                    if let Widget::ProgressBar { indeterminate, .. } = w {
+                        *indeterminate = val;
+                    }
+                },
+            )];
+            if !*indeterminate {
+                rows.push(bindable_prop(
+                    ctx,
+                    "value",
+                    "Progress (0.0\u{2013}1.0)",
+                    bctx,
+                    || {
+                        number_editor_with_precision(
+                            ctx,
+                            "Progress (0.0\u{2013}1.0)",
+                            *value,
+                            UNIT,
+                            2,
+                            0.05,
+                            |w, val| {
+                                if let Widget::ProgressBar { value, .. } = w {
+                                    *value = val;
+                                }
+                            },
+                        )
+                    },
+                ));
+            }
+            rows.push(bindable_prop(ctx, "label", "Label", bctx, || {
+                optional_text_editor(ctx, "Label", lbl.as_deref(), "(none)", |w, val| {
+                    if let Widget::ProgressBar { label, .. } = w {
+                        *label = val;
+                    }
+                })
+            }));
+            rows
         }
         Widget::Badge { text, variant } => {
             let vi = match variant {
@@ -1973,7 +2068,11 @@ pub(super) fn build_property_editors(
         }
 
         // ── Data ────────────────────────────────────────────────────────
-        Widget::Table { columns, row_count } => {
+        Widget::Table {
+            columns,
+            row_count,
+            striped,
+        } => {
             vec![
                 integer_editor(
                     ctx,
@@ -1986,6 +2085,11 @@ pub(super) fn build_property_editors(
                         }
                     },
                 ),
+                bool_editor(ctx, "Striped Rows", *striped, |w, val| {
+                    if let Widget::Table { striped, .. } = w {
+                        *striped = val;
+                    }
+                }),
                 table_columns_editor(ctx, columns),
             ]
         }
@@ -2087,6 +2191,166 @@ pub(super) fn build_property_editors(
                     )
                 }),
             ]
+        }
+        Widget::Alert {
+            message,
+            title,
+            variant,
+        } => {
+            let vi = crate::description::AlertVariant::ALL
+                .iter()
+                .position(|v| v == variant)
+                .unwrap_or(0);
+            vec![
+                enum_editor(
+                    ctx,
+                    "Severity",
+                    &["Info", "Success", "Warning", "Error"],
+                    vi,
+                    |w, idx| {
+                        if let Widget::Alert { variant, .. } = w
+                            && let Some(&v) = crate::description::AlertVariant::ALL.get(idx)
+                        {
+                            *variant = v;
+                        }
+                    },
+                ),
+                bindable_prop(ctx, "title", "Title", bctx, || {
+                    optional_text_editor(ctx, "Title", title.as_deref(), "(none)", |w, val| {
+                        if let Widget::Alert { title, .. } = w {
+                            *title = val;
+                        }
+                    })
+                }),
+                bindable_prop(ctx, "message", "Message", bctx, || {
+                    text_editor(ctx, "Message", message, |w, val| {
+                        if let Widget::Alert { message, .. } = w {
+                            *message = val;
+                        }
+                    })
+                }),
+            ]
+        }
+        Widget::EmptyState {
+            title,
+            description,
+            icon,
+            action_label,
+        } => {
+            vec![
+                bindable_prop(ctx, "title", "Title", bctx, || {
+                    text_editor(ctx, "Title", title, |w, val| {
+                        if let Widget::EmptyState { title, .. } = w {
+                            *title = val;
+                        }
+                    })
+                }),
+                bindable_prop(ctx, "description", "Description", bctx, || {
+                    optional_text_editor(
+                        ctx,
+                        "Description",
+                        description.as_deref(),
+                        "(none)",
+                        |w, val| {
+                            if let Widget::EmptyState { description, .. } = w {
+                                *description = val;
+                            }
+                        },
+                    )
+                }),
+                optional_text_editor(ctx, "Icon", icon.as_deref(), "(none)", |w, val| {
+                    if let Widget::EmptyState { icon, .. } = w {
+                        *icon = val;
+                    }
+                }),
+                bindable_prop(ctx, "action_label", "Action Button", bctx, || {
+                    optional_text_editor(
+                        ctx,
+                        "Action Button",
+                        action_label.as_deref(),
+                        "(none)",
+                        |w, val| {
+                            if let Widget::EmptyState { action_label, .. } = w {
+                                *action_label = val;
+                            }
+                        },
+                    )
+                }),
+            ]
+        }
+        Widget::ErrorState {
+            title,
+            description,
+            retry_label,
+        } => {
+            vec![
+                bindable_prop(ctx, "title", "Title", bctx, || {
+                    text_editor(ctx, "Title", title, |w, val| {
+                        if let Widget::ErrorState { title, .. } = w {
+                            *title = val;
+                        }
+                    })
+                }),
+                bindable_prop(ctx, "description", "Description", bctx, || {
+                    optional_text_editor(
+                        ctx,
+                        "Description",
+                        description.as_deref(),
+                        "(none)",
+                        |w, val| {
+                            if let Widget::ErrorState { description, .. } = w {
+                                *description = val;
+                            }
+                        },
+                    )
+                }),
+                bindable_prop(ctx, "retry_label", "Retry Button", bctx, || {
+                    optional_text_editor(
+                        ctx,
+                        "Retry Button",
+                        retry_label.as_deref(),
+                        "(none)",
+                        |w, val| {
+                            if let Widget::ErrorState { retry_label, .. } = w {
+                                *retry_label = val;
+                            }
+                        },
+                    )
+                }),
+            ]
+        }
+        Widget::Skeleton { lines, shape } => {
+            let si = crate::description::SkeletonShape::ALL
+                .iter()
+                .position(|s| s == shape)
+                .unwrap_or(0);
+            let mut rows = vec![enum_editor(
+                ctx,
+                "Shape",
+                &["Text Lines", "Block", "Circle"],
+                si,
+                |w, idx| {
+                    if let Widget::Skeleton { shape, .. } = w
+                        && let Some(&s) = crate::description::SkeletonShape::ALL.get(idx)
+                    {
+                        *shape = s;
+                    }
+                },
+            )];
+            if matches!(shape, crate::description::SkeletonShape::Lines) {
+                rows.push(integer_editor(
+                    ctx,
+                    "Lines",
+                    *lines as f32,
+                    TABLE_ROWS.at_least(1.0),
+                    |w, val| {
+                        if let Widget::Skeleton { lines, .. } = w {
+                            *lines = (val as usize).clamp(1, 12);
+                        }
+                    },
+                ));
+            }
+            rows
         }
         // ── Compound ───────────────────────────────────────────────────────
         Widget::RichLabel { text } => {

@@ -761,9 +761,14 @@ pub fn synthesize_announcement(
             adjacent_label.map(str::to_string)
         }
         Widget::TextInput {
-            placeholder, value, ..
+            placeholder,
+            value,
+            password,
+            ..
         } => {
-            if !value.trim().is_empty() {
+            if *password {
+                states.push("password".to_string());
+            } else if !value.trim().is_empty() {
                 states.push(format!("value \"{}\"", value.trim()));
             }
             adjacent_label
@@ -866,9 +871,17 @@ pub fn synthesize_announcement(
             }
             None
         }
-        Widget::ProgressBar { value, label } => {
-            let pct = (value.clamp(0.0, 1.0) * 100.0).round() as i32;
-            states.push(format!("{pct}%"));
+        Widget::ProgressBar {
+            value,
+            label,
+            indeterminate,
+        } => {
+            if *indeterminate {
+                states.push("busy".to_string());
+            } else {
+                let pct = (value.clamp(0.0, 1.0) * 100.0).round() as i32;
+                states.push(format!("{pct}%"));
+            }
             label
                 .as_deref()
                 .and_then(non_empty)
@@ -881,7 +894,9 @@ pub fn synthesize_announcement(
             }
             non_empty(text)
         }
-        Widget::Table { columns, row_count } => {
+        Widget::Table {
+            columns, row_count, ..
+        } => {
             states.push(format!("{} columns, {row_count} rows", columns.len()));
             node.name.as_deref().and_then(non_empty)
         }
@@ -913,6 +928,22 @@ pub fn synthesize_announcement(
                 .as_deref()
                 .and_then(non_empty)
                 .or_else(|| Some("Loading".to_string()))
+        }
+        Widget::Alert {
+            title,
+            message,
+            variant,
+        } => {
+            states.push(variant.label().to_lowercase());
+            title
+                .as_deref()
+                .and_then(non_empty)
+                .or_else(|| non_empty(message))
+        }
+        Widget::EmptyState { title, .. } | Widget::ErrorState { title, .. } => non_empty(title),
+        Widget::Skeleton { .. } => {
+            states.push("loading".to_string());
+            None
         }
         Widget::Toolbar
         | Widget::StatusBar

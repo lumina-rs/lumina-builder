@@ -1779,6 +1779,7 @@ mod tests {
                 node(Widget::ProgressBar {
                     value: 0.4,
                     label: Some("Syncing".to_string()),
+                    indeterminate: false,
                 }),
                 node(Widget::Spinner {
                     size: Some(20.0),
@@ -1882,6 +1883,10 @@ mod tests {
                 placeholder: "sk-\u{2026}".to_string(),
                 value: String::new(),
                 spellcheck: false,
+                password: false,
+                reveal_toggle: false,
+                clearable: false,
+                leading_icon: None,
             },
         );
         disabled_field.style.disabled = Some(true);
@@ -1931,6 +1936,8 @@ mod tests {
                     selected: 1,
                     full_width: true,
                     label: Some("Time range".to_string()),
+                    option_icons: Vec::new(),
+                    icon_only: false,
                 },
             ),
             wired(
@@ -1953,6 +1960,10 @@ mod tests {
                         placeholder: "Search".to_string(),
                         value: "draft".to_string(),
                         spellcheck: false,
+                        password: false,
+                        reveal_toggle: false,
+                        clearable: false,
+                        leading_icon: None,
                     },
                 )
                 .with_tooltip(crate::description::TooltipConfig {
@@ -2135,6 +2146,7 @@ mod tests {
                         TableColumnDef::new("Size", 80.0),
                     ],
                     row_count: 3,
+                    striped: false,
                 }),
                 "on_select",
                 EventAction::handler("LoggedOut"),
@@ -3713,6 +3725,10 @@ mod tests {
                         placeholder: "you@example.com".into(),
                         value: String::new(),
                         spellcheck: false,
+                        password: false,
+                        reveal_toggle: false,
+                        clearable: false,
+                        leading_icon: None,
                     },
                 )
                 .with_tooltip(TooltipConfig {
@@ -3737,6 +3753,10 @@ mod tests {
                         placeholder: "https://".into(),
                         value: String::new(),
                         spellcheck: false,
+                        password: false,
+                        reveal_toggle: false,
+                        clearable: false,
+                        leading_icon: None,
                     },
                 )
                 .with_validation(vec![ValidationRule::new(
@@ -5421,6 +5441,7 @@ mod tests {
                 WidgetNode::new(Widget::ProgressBar {
                     value: 0.5,
                     label: None,
+                    indeterminate: false,
                 })
                 .with_binding("value", "props.progress"),
             )
@@ -5970,6 +5991,8 @@ mod tests {
                     selected: 2,
                     full_width: true,
                     label: Some("View mode".into()),
+                    option_icons: Vec::new(),
+                    icon_only: false,
                 },
             )
             .with_style(NodeStyle {

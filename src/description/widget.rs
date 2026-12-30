@@ -130,8 +130,72 @@ impl BuilderCalendarSystem {
     }
 }
 
+/// Semantic severity variant for [`Widget::Alert`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertVariant {
+    #[default]
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+impl AlertVariant {
+    pub const ALL: &'static [Self] = &[Self::Info, Self::Success, Self::Warning, Self::Error];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Info => "Info",
+            Self::Success => "Success",
+            Self::Warning => "Warning",
+            Self::Error => "Error",
+        }
+    }
+
+    pub const fn to_ui(self) -> lumina_ui::widgets::AlertVariant {
+        match self {
+            Self::Info => lumina_ui::widgets::AlertVariant::Info,
+            Self::Success => lumina_ui::widgets::AlertVariant::Success,
+            Self::Warning => lumina_ui::widgets::AlertVariant::Warning,
+            Self::Error => lumina_ui::widgets::AlertVariant::Error,
+        }
+    }
+
+    pub const fn rust_expr(self) -> &'static str {
+        match self {
+            Self::Info => "AlertVariant::Info",
+            Self::Success => "AlertVariant::Success",
+            Self::Warning => "AlertVariant::Warning",
+            Self::Error => "AlertVariant::Error",
+        }
+    }
+}
+
+/// Visual shape preset for [`Widget::Skeleton`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkeletonShape {
+    #[default]
+    Lines,
+    Block,
+    Circle,
+}
+
+impl SkeletonShape {
+    pub const ALL: &'static [Self] = &[Self::Lines, Self::Block, Self::Circle];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Lines => "Text Lines",
+            Self::Block => "Block",
+            Self::Circle => "Circle",
+        }
+    }
+}
+
 // =============================================================================
-// Widget Enum (27 types)
+// Widget Enum
 // =============================================================================
 
 /// Widget type with type-specific properties.
@@ -228,6 +292,12 @@ pub enum Widget {
         full_width: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        /// Optional per-option icon names parallel to `options`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        option_icons: Vec<Option<String>>,
+        /// Hides visible option labels when icons are set (keeps labels for a11y + tooltips).
+        #[serde(default, skip_serializing_if = "is_false")]
+        icon_only: bool,
     },
     /// Range slider.
     Slider {
@@ -249,6 +319,18 @@ pub enum Widget {
         /// Enables native OS spell checking and right-click suggestions.
         #[serde(default, skip_serializing_if = "is_false")]
         spellcheck: bool,
+        /// Masks entered characters as a password field.
+        #[serde(default, skip_serializing_if = "is_false")]
+        password: bool,
+        /// Adds a show/hide eye toggle button when `password` is enabled.
+        #[serde(default, skip_serializing_if = "is_false")]
+        reveal_toggle: bool,
+        /// Shows an inline clear button when non-empty.
+        #[serde(default, skip_serializing_if = "is_false")]
+        clearable: bool,
+        /// Optional leading icon name from a registered icon set.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leading_icon: Option<String>,
     },
     /// Multi-line text area.
     TextArea {
@@ -407,6 +489,9 @@ pub enum Widget {
         value: f32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        /// Animated indeterminate progress sweep when total duration is unknown.
+        #[serde(default, skip_serializing_if = "is_false")]
+        indeterminate: bool,
     },
     /// Status badge.
     Badge {
@@ -424,11 +509,14 @@ pub enum Widget {
     // ── Data (3) ────────────────────────────────────────────────────────
     /// Data table with typed columns.
     Table {
-        /// Column definitions (header + width).
+        /// Column definitions (header + width + sort/resize flags).
         columns: Vec<TableColumnDef>,
         /// Number of placeholder rows to show on canvas.
         #[serde(default = "default_table_rows")]
         row_count: usize,
+        /// Alternates subtle row background tinting for wide data grids.
+        #[serde(default, skip_serializing_if = "is_false")]
+        striped: bool,
     },
     /// Hierarchical collapsible tree.
     TreeView {
@@ -458,13 +546,46 @@ pub enum Widget {
         labels: Vec<String>,
     },
 
-    // ── Feedback (3) ────────────────────────────────────────────────────
+    // ── Feedback (5) ────────────────────────────────────────────────────
     /// Animated loading spinner.
     Spinner {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         size: Option<f32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+    },
+    /// Inline status alert banner.
+    Alert {
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default)]
+        variant: AlertVariant,
+    },
+    /// Centered empty-state placeholder with optional icon and primary action.
+    EmptyState {
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action_label: Option<String>,
+    },
+    /// Recoverable error-state placeholder with optional retry action.
+    ErrorState {
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retry_label: Option<String>,
+    },
+    /// Animated loading placeholder shape (text lines, block, or circle).
+    Skeleton {
+        #[serde(default = "default_skeleton_lines")]
+        lines: usize,
+        #[serde(default)]
+        shape: SkeletonShape,
     },
     // ── Compound (3) ────────────────────────────────────────────────────
     /// Styled text with inline formatting spans.
@@ -524,6 +645,10 @@ pub struct TableColumnDef {
     pub header: String,
     #[serde(default = "default_column_width")]
     pub width: f32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sortable: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub resizable: bool,
 }
 
 impl TableColumnDef {
@@ -531,8 +656,14 @@ impl TableColumnDef {
         Self {
             header: header.to_string(),
             width,
+            sortable: false,
+            resizable: false,
         }
     }
+}
+
+fn default_skeleton_lines() -> usize {
+    3
 }
 
 fn default_column_width() -> f32 {
@@ -619,6 +750,10 @@ impl Widget {
             | Widget::Breadcrumb { .. }
             | Widget::MenuBar { .. }
             | Widget::Spinner { .. }
+            | Widget::Alert { .. }
+            | Widget::EmptyState { .. }
+            | Widget::ErrorState { .. }
+            | Widget::Skeleton { .. }
             | Widget::RichLabel { .. }
             | Widget::IconButton { .. }
             | Widget::Menu { .. }
@@ -668,6 +803,10 @@ impl Widget {
             | Widget::Breadcrumb { .. }
             | Widget::MenuBar { .. }
             | Widget::Spinner { .. }
+            | Widget::Alert { .. }
+            | Widget::EmptyState { .. }
+            | Widget::ErrorState { .. }
+            | Widget::Skeleton { .. }
             | Widget::RichLabel { .. }
             | Widget::IconButton { .. }
             | Widget::Menu { .. }
@@ -719,6 +858,10 @@ impl Widget {
             | Widget::Breadcrumb { .. }
             | Widget::MenuBar { .. }
             | Widget::Spinner { .. }
+            | Widget::Alert { .. }
+            | Widget::EmptyState { .. }
+            | Widget::ErrorState { .. }
+            | Widget::Skeleton { .. }
             | Widget::RichLabel { .. }
             | Widget::IconButton { .. }
             | Widget::Toolbar
@@ -754,6 +897,9 @@ impl Widget {
             | Widget::Breadcrumb { .. }
             | Widget::MenuBar { .. }
             | Widget::Spinner { .. }
+            | Widget::Alert { .. }
+            | Widget::EmptyState { .. }
+            | Widget::ErrorState { .. }
             | Widget::RichLabel { .. }
             | Widget::IconButton { .. }
             | Widget::Menu { .. }
@@ -772,6 +918,7 @@ impl Widget {
             | Widget::ColorPicker
             | Widget::ProgressBar { .. }
             | Widget::Slider { .. }
+            | Widget::Skeleton { .. }
             | Widget::Toolbar
             | Widget::StatusBar
             | Widget::ComponentInstance { .. }
@@ -790,6 +937,10 @@ impl Widget {
             | Widget::ColorPicker
             | Widget::ScrollView
             | Widget::SplitView { .. }
+            | Widget::Alert { .. }
+            | Widget::EmptyState { .. }
+            | Widget::ErrorState { .. }
+            | Widget::Skeleton { .. }
             | Widget::Toolbar
             | Widget::StatusBar => true,
             Widget::VStack { .. }
@@ -871,6 +1022,10 @@ impl Widget {
             | Widget::Breadcrumb { .. }
             | Widget::MenuBar { .. }
             | Widget::Spinner { .. }
+            | Widget::Alert { .. }
+            | Widget::EmptyState { .. }
+            | Widget::ErrorState { .. }
+            | Widget::Skeleton { .. }
             | Widget::RichLabel { .. }
             | Widget::Menu { .. }
             | Widget::Toolbar
@@ -939,9 +1094,19 @@ impl Widget {
             | Widget::ProgressBar { .. }
             | Widget::Badge { .. }
             | Widget::Spinner { .. }
+            | Widget::Alert { .. }
+            | Widget::Skeleton { .. }
             | Widget::Custom { .. }
             | Widget::ComponentInstance { .. }
             | Widget::ComponentSlot => None,
+            Widget::EmptyState { action_label, .. } => action_label
+                .as_ref()
+                .is_some_and(|s| !s.trim().is_empty())
+                .then_some(WidgetFocusKind::Control),
+            Widget::ErrorState { retry_label, .. } => retry_label
+                .as_ref()
+                .is_some_and(|s| !s.trim().is_empty())
+                .then_some(WidgetFocusKind::Control),
         }
     }
 
@@ -970,6 +1135,9 @@ impl Widget {
             Widget::Tabs { .. } => "tab list",
             Widget::ProgressBar { .. } => "progress bar",
             Widget::Badge { .. } | Widget::Spinner { .. } | Widget::StatusBar => "status",
+            Widget::Alert { .. } => "alert",
+            Widget::EmptyState { .. } | Widget::ErrorState { .. } => "region",
+            Widget::Skeleton { .. } => "loading placeholder",
             Widget::Table { .. } => "table",
             Widget::TreeView { .. } => "tree",
             Widget::ListView { .. } => "list",
@@ -1025,6 +1193,10 @@ impl Widget {
             | Widget::MenuBar { .. }
             | Widget::Menu { .. }
             | Widget::Spinner { .. }
+            | Widget::Alert { .. }
+            | Widget::EmptyState { .. }
+            | Widget::ErrorState { .. }
+            | Widget::Skeleton { .. }
             | Widget::Toolbar
             | Widget::StatusBar
             | Widget::ScrollView
@@ -1081,6 +1253,10 @@ impl Widget {
             | Widget::Breadcrumb { .. }
             | Widget::MenuBar { .. }
             | Widget::Spinner { .. }
+            | Widget::Alert { .. }
+            | Widget::EmptyState { .. }
+            | Widget::ErrorState { .. }
+            | Widget::Skeleton { .. }
             | Widget::RichLabel { .. }
             | Widget::IconButton { .. }
             | Widget::Menu { .. }
@@ -1122,7 +1298,10 @@ impl Widget {
             | Widget::TreeView { .. }
             | Widget::ListView { .. }
             | Widget::ProgressBar { .. }
-            | Widget::Spinner { .. } => WidgetTextContrastModel::SurfaceText,
+            | Widget::Spinner { .. }
+            | Widget::Alert { .. }
+            | Widget::EmptyState { .. }
+            | Widget::ErrorState { .. } => WidgetTextContrastModel::SurfaceText,
             Widget::VStack { .. }
             | Widget::HStack { .. }
             | Widget::ZStack
@@ -1137,6 +1316,7 @@ impl Widget {
             | Widget::Image { .. }
             | Widget::Icon { .. }
             | Widget::IconButton { .. }
+            | Widget::Skeleton { .. }
             | Widget::Toolbar
             | Widget::StatusBar
             | Widget::Custom { .. }
@@ -1187,6 +1367,8 @@ impl Widget {
                 selected: 0,
                 full_width: false,
                 label: None,
+                option_icons: Vec::new(),
+                icon_only: false,
             },
             "Slider" => Widget::Slider {
                 min: 0.0,
@@ -1198,6 +1380,10 @@ impl Widget {
                 placeholder: "Enter text\u{2026}".to_string(),
                 value: String::new(),
                 spellcheck: false,
+                password: false,
+                reveal_toggle: false,
+                clearable: false,
+                leading_icon: None,
             },
             "TextArea" => Widget::TextArea {
                 placeholder: "Enter text\u{2026}".to_string(),
@@ -1275,6 +1461,7 @@ impl Widget {
             "ProgressBar" => Widget::ProgressBar {
                 value: 0.5,
                 label: None,
+                indeterminate: false,
             },
             "Badge" => Widget::Badge {
                 text: "Badge".to_string(),
@@ -1290,6 +1477,7 @@ impl Widget {
                     TableColumnDef::new("Value", 120.0),
                 ],
                 row_count: 3,
+                striped: false,
             },
             "TreeView" => Widget::TreeView {
                 items: vec!["Root".into(), "  Child 1".into(), "  Child 2".into()],
@@ -1308,6 +1496,26 @@ impl Widget {
             "Spinner" => Widget::Spinner {
                 size: None,
                 label: None,
+            },
+            "Alert" => Widget::Alert {
+                message: "Your changes have been saved.".to_string(),
+                title: None,
+                variant: AlertVariant::Info,
+            },
+            "EmptyState" => Widget::EmptyState {
+                title: "Nothing here yet".to_string(),
+                description: Some("Create your first item to get started.".to_string()),
+                icon: None,
+                action_label: Some("New Item".to_string()),
+            },
+            "ErrorState" => Widget::ErrorState {
+                title: "Something went wrong".to_string(),
+                description: Some("Check your connection and try again.".to_string()),
+                retry_label: Some("Try Again".to_string()),
+            },
+            "Skeleton" => Widget::Skeleton {
+                lines: 3,
+                shape: SkeletonShape::Lines,
             },
             "RichLabel" => Widget::RichLabel {
                 text: "Rich text".to_string(),
@@ -1370,6 +1578,10 @@ impl Widget {
             Widget::Breadcrumb { .. } => "Breadcrumb",
             Widget::MenuBar { .. } => "MenuBar",
             Widget::Spinner { .. } => "Spinner",
+            Widget::Alert { .. } => "Alert",
+            Widget::EmptyState { .. } => "EmptyState",
+            Widget::ErrorState { .. } => "ErrorState",
+            Widget::Skeleton { .. } => "Skeleton",
             Widget::RichLabel { .. } => "RichLabel",
             Widget::IconButton { .. } => "IconButton",
             Widget::Menu { .. } => "Menu",
@@ -1488,6 +1700,39 @@ impl Widget {
                     parts.push(l);
                 }
             }
+            Widget::Alert { title, message, .. } => {
+                if let Some(t) = title {
+                    parts.push(t);
+                }
+                parts.push(message);
+            }
+            Widget::EmptyState {
+                title,
+                description,
+                action_label,
+                ..
+            } => {
+                parts.push(title);
+                if let Some(d) = description {
+                    parts.push(d);
+                }
+                if let Some(a) = action_label {
+                    parts.push(a);
+                }
+            }
+            Widget::ErrorState {
+                title,
+                description,
+                retry_label,
+            } => {
+                parts.push(title);
+                if let Some(d) = description {
+                    parts.push(d);
+                }
+                if let Some(r) = retry_label {
+                    parts.push(r);
+                }
+            }
             Widget::RichLabel { text } => parts.push(text),
             Widget::IconButton { icon, label, .. } => {
                 parts.push(icon);
@@ -1521,6 +1766,7 @@ impl Widget {
             | Widget::NumberInput { .. }
             | Widget::ColorPicker
             | Widget::Table { .. }
+            | Widget::Skeleton { .. }
             | Widget::Toolbar
             | Widget::StatusBar => {}
         }

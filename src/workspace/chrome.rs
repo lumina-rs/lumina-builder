@@ -88,6 +88,9 @@ impl Workspace {
                 ws.forget_recent(&p)
             })),
             open_sample: Rc::new(clone!([self => ws], move || ws.open_sample())),
+            open_template: Rc::new(clone!([self => ws], move |id: &'static str| {
+                ws.open_template(id)
+            })),
             recent_projects: Rc::new(clone!([self.settings => settings], move || {
                 settings.borrow().project.recent_projects.clone()
             })),
@@ -253,6 +256,28 @@ impl Workspace {
                                 ws.welcome.visible.set(false);
                             }
                         }))
+                        .into(),
+                    menu_item("New from Template")
+                        .submenu(
+                            crate::templates::TEMPLATES
+                                .iter()
+                                .map(|tpl| {
+                                    let id = tpl.id;
+                                    menu_item(tpl.name)
+                                        .key(format!("template-{id}"))
+                                        .action(clone!([self => ws], move || {
+                                            let from_welcome = ws.is_only_welcome_modal_open();
+                                            if (!ws.has_open_modal() || from_welcome)
+                                                && ws.open_template(id)
+                                                && from_welcome
+                                            {
+                                                ws.welcome.visible.set(false);
+                                            }
+                                        }))
+                                        .into()
+                                })
+                                .collect(),
+                        )
                         .into(),
                     menu_item("Open\u{2026}")
                         .shortcut_opt(sc(keybindings::FILE_OPEN))
@@ -548,6 +573,18 @@ impl Workspace {
                 let sim = self.canvas.a11y_simulation.get();
                 #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                 let mut view_items = vec![
+                    menu_item("Command Palette\u{2026}")
+                        .shortcut_opt(sc(keybindings::APP_COMMAND_PALETTE))
+                        .action(clone!([self => ws], move || {
+                            if ws.command_palette_visible.get_untracked() {
+                                ws.toggle_command_palette();
+                            } else if !ws.has_open_modal() || ws.is_only_welcome_modal_open() {
+                                ws.welcome.visible.set(false);
+                                ws.toggle_command_palette();
+                            }
+                        }))
+                        .into(),
+                    menu_separator(),
                     menu_item("Screens Workspace")
                         .shortcut_opt(sc(keybindings::WORKSPACE_SCREENS))
                         .checked(!live_active && active_mode == WorkspaceMode::Screens)

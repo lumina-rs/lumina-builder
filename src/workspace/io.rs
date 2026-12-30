@@ -437,6 +437,29 @@ impl Workspace {
         false
     }
 
+    /// Creates a new untitled project seeded from a built-in starter template
+    /// (`crate::templates::TEMPLATES`). Returns `true` if loaded synchronously,
+    /// `false` if awaiting unsaved-changes confirmation or unknown ID.
+    pub fn open_template(&self, template_id: &str) -> bool {
+        let Some(project) = crate::templates::build_template(template_id) else {
+            return false;
+        };
+        if !self.is_dirty() {
+            let file = ProjectFile::untitled(&project);
+            self.replace_project(project, file);
+            return true;
+        }
+        let ws = self.clone();
+        let tid = template_id.to_string();
+        self.confirm_discard_unsaved_then("New from Template", move || {
+            if let Some(proj) = crate::templates::build_template(&tid) {
+                let file = ProjectFile::untitled(&proj);
+                ws.replace_project(proj, file);
+            }
+        });
+        false
+    }
+
     /// Saves to the current path, or falls through to [`save_as`] if the
     /// project has never been saved before. Returns `true` on synchronous save.
     #[cfg(not(target_arch = "wasm32"))]

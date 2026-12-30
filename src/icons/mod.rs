@@ -144,6 +144,10 @@ impl TreeIcons {
             "Table" | "TreeView" | "ListView" => LIST_SVG,
 
             "Badge" | "Chip" | "Spinner" => BADGE_SVG,
+            "Alert" => lumina_ui::icons::INFO_SVG,
+            "ErrorState" => lumina_ui::icons::ERROR_SVG,
+            "EmptyState" => lumina_ui::icons::DOCUMENT_SVG,
+            "Skeleton" => PROGRESS_SVG,
 
             "ProgressBar" => PROGRESS_SVG,
 

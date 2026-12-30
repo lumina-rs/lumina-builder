@@ -287,6 +287,10 @@ pub fn distribute_vertically() -> Shortcut {
 
 // ── App ─────────────────────────────────────────────────────────────────
 
+pub fn command_palette() -> Shortcut {
+    primary(Key::K)
+}
+
 pub fn preferences() -> Shortcut {
     primary(Key::Comma)
 }

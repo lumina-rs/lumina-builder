@@ -1086,6 +1086,52 @@ pub fn apply_prop_bindings(
                 *label = if s.is_empty() { None } else { Some(s) };
             }
         }
+        Widget::Alert { .. } => {
+            if let Some(s) = lookup_str("title")
+                && let Widget::Alert { title, .. } = ensure_widget!()
+            {
+                *title = if s.is_empty() { None } else { Some(s) };
+            }
+            if let Some(s) = lookup_str("message")
+                && let Widget::Alert { message, .. } = ensure_widget!()
+            {
+                *message = s;
+            }
+        }
+        Widget::EmptyState { .. } => {
+            if let Some(s) = lookup_str("title")
+                && let Widget::EmptyState { title, .. } = ensure_widget!()
+            {
+                *title = s;
+            }
+            if let Some(s) = lookup_str("description")
+                && let Widget::EmptyState { description, .. } = ensure_widget!()
+            {
+                *description = if s.is_empty() { None } else { Some(s) };
+            }
+            if let Some(s) = lookup_str("action_label")
+                && let Widget::EmptyState { action_label, .. } = ensure_widget!()
+            {
+                *action_label = if s.is_empty() { None } else { Some(s) };
+            }
+        }
+        Widget::ErrorState { .. } => {
+            if let Some(s) = lookup_str("title")
+                && let Widget::ErrorState { title, .. } = ensure_widget!()
+            {
+                *title = s;
+            }
+            if let Some(s) = lookup_str("description")
+                && let Widget::ErrorState { description, .. } = ensure_widget!()
+            {
+                *description = if s.is_empty() { None } else { Some(s) };
+            }
+            if let Some(s) = lookup_str("retry_label")
+                && let Widget::ErrorState { retry_label, .. } = ensure_widget!()
+            {
+                *retry_label = if s.is_empty() { None } else { Some(s) };
+            }
+        }
         Widget::Divider { .. } => {
             if let Some(s) = lookup_str("color")
                 && let Widget::Divider { color, .. } = ensure_widget!()

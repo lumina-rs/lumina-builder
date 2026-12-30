@@ -2324,6 +2324,8 @@ impl<'a> Lowerer<'a> {
                 selected,
                 full_width,
                 label,
+                option_icons,
+                icon_only,
             } => {
                 let clamped = if options.is_empty() {
                     0
@@ -2342,6 +2344,30 @@ impl<'a> Lowerer<'a> {
                 );
                 if *full_width {
                     e = e.method("full_width", vec![Expr::atom("true")]);
+                }
+                let has_icons = option_icons
+                    .iter()
+                    .any(|o| o.as_deref().is_some_and(|s| !s.trim().is_empty()));
+                if has_icons {
+                    let icon_items: Vec<Expr> = (0..options.len())
+                        .map(|i| {
+                            match option_icons
+                                .get(i)
+                                .and_then(|o| o.as_deref())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                Some(name) => {
+                                    Expr::call("Some", vec![self.lower_icon_source(name)])
+                                }
+                                None => Expr::atom("None"),
+                            }
+                        })
+                        .collect();
+                    e = e.method("icons", vec![Expr::Vector(icon_items)]);
+                }
+                if *icon_only {
+                    e = e.method("icon_only", vec![Expr::atom("true")]);
                 }
                 if let Some(lbl) = label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                     e = e.method("label", vec![string(lbl)]);
@@ -2395,6 +2421,10 @@ impl<'a> Lowerer<'a> {
                 placeholder,
                 value,
                 spellcheck,
+                password,
+                reveal_toggle,
+                clearable,
+                leading_icon,
             } => {
                 let field = if let Some((p, _)) = resolve_prop_param(node, "value", ctx) {
                     format!("TextFieldState::new({p})")
@@ -2416,6 +2446,53 @@ impl<'a> Lowerer<'a> {
                     ctx,
                 ) {
                     e = e.method("placeholder", vec![ph]);
+                }
+                if *password {
+                    e = e.method(
+                        "content_type",
+                        vec![Expr::atom(
+                            "lumina::ImeContentType::new(lumina::ImeContentKind::Password)",
+                        )],
+                    );
+                    if *reveal_toggle {
+                        let rev_field = self.claim_named(
+                            node,
+                            ctx,
+                            "reveal",
+                            "Signal<bool>",
+                            "Signal::new(false)",
+                        );
+                        e = e
+                            .method("reveal", vec![Expr::atom(format!("{rev_field}.get()"))])
+                            .method(
+                                "trailing_icon",
+                                vec![Expr::atom(format!(
+                                    "if {rev_field}.get() {{ lumina_ui::icons::WidgetIcons::pick_or(|i| i.eye_off, '\u{2022}') }} else {{ lumina_ui::icons::WidgetIcons::pick_or(|i| i.eye, '\u{2022}') }}"
+                                ))],
+                            )
+                            .method(
+                                "on_trailing_icon",
+                                vec![
+                                    Expr::atom(format!(
+                                        "if {rev_field}.get() {{ \"Hide password\" }} else {{ \"Show password\" }}"
+                                    )),
+                                    Expr::atom(format!(
+                                        "{{ let sig = {rev_field}.clone(); move || sig.set(!sig.get_untracked()) }}"
+                                    )),
+                                ],
+                            );
+                    }
+                }
+                if *clearable {
+                    e = e.method("clearable", vec![Expr::atom("true")]);
+                }
+                if let Some(name) = leading_icon
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let src = self.lower_icon_source(name);
+                    e = e.method("leading_icon", vec![src]);
                 }
                 if style.monospace == Some(true) {
                     e = e.method0("monospace");
@@ -3096,11 +3173,18 @@ impl<'a> Lowerer<'a> {
                 }
                 e.method0("build")
             }
-            Widget::ProgressBar { value, label } => {
+            Widget::ProgressBar {
+                value,
+                label,
+                indeterminate,
+            } => {
                 let mut e = Expr::call(
                     "progress_bar",
                     vec![bound_val_ctx(node, "value", num(*value), ctx)],
                 );
+                if *indeterminate {
+                    e = e.method("indeterminate", vec![Expr::atom("true")]);
+                }
                 if let Some(text) = bound_opt_str_ctx(node, "label", label.as_deref(), ctx) {
                     e = e.method("label", vec![text]);
                 }
@@ -3130,7 +3214,11 @@ impl<'a> Lowerer<'a> {
             }
 
             // ── Data ────────────────────────────────────────────────────
-            Widget::Table { columns, row_count } => {
+            Widget::Table {
+                columns,
+                row_count,
+                striped,
+            } => {
                 let mut e = Expr::call(
                     "table",
                     vec![
@@ -3145,6 +3233,9 @@ impl<'a> Lowerer<'a> {
                         },
                     ],
                 );
+                if *striped {
+                    e = e.method("striped", vec![Expr::atom("true")]);
+                }
                 if let Some(event) = wired.take("on_select") {
                     e = e.method("on_activate", vec![handler(&event, "move |_|")]);
                 }
@@ -3293,6 +3384,119 @@ impl<'a> Lowerer<'a> {
                 }
                 e.method0("build")
             }
+            Widget::Alert {
+                message,
+                title,
+                variant,
+            } => {
+                let mut e = if let Some(t) = bound_opt_str_ctx(
+                    node,
+                    "title",
+                    title.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                    ctx,
+                ) {
+                    Expr::call("alert", vec![t])
+                        .method("detail", vec![bound_str_ctx(node, "message", message, ctx)])
+                } else {
+                    Expr::call("alert", vec![bound_str_ctx(node, "message", message, ctx)])
+                };
+                if !matches!(variant, crate::description::AlertVariant::Info) {
+                    e = e.method("variant", vec![Expr::atom(variant.rust_expr())]);
+                }
+                e.method0("build")
+            }
+            Widget::EmptyState {
+                title,
+                description,
+                icon,
+                action_label,
+            } => {
+                let mut e = Expr::call(
+                    "empty_state",
+                    vec![bound_str_ctx(node, "title", title, ctx)],
+                );
+                if let Some(desc) = bound_opt_str_ctx(
+                    node,
+                    "description",
+                    description
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty()),
+                    ctx,
+                ) {
+                    e = e.method("description", vec![desc]);
+                }
+                if let Some(name) = icon.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    let src = self.lower_icon_source(name);
+                    e = e.method("icon", vec![src]);
+                }
+                if let Some(lbl) = bound_opt_str_ctx(
+                    node,
+                    "action_label",
+                    action_label
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty()),
+                    ctx,
+                ) {
+                    let cb = if let Some(event) = wired.take("on_click") {
+                        handler(&event, "move ||")
+                    } else {
+                        Expr::atom("|| {}")
+                    };
+                    e = e.method("action", vec![lbl, cb]);
+                }
+                e.method0("build")
+            }
+            Widget::ErrorState {
+                title,
+                description,
+                retry_label,
+            } => {
+                let mut e = Expr::call(
+                    "error_state",
+                    vec![bound_str_ctx(node, "title", title, ctx)],
+                );
+                if let Some(desc) = bound_opt_str_ctx(
+                    node,
+                    "description",
+                    description
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty()),
+                    ctx,
+                ) {
+                    e = e.method("description", vec![desc]);
+                }
+                if let Some(lbl) = bound_opt_str_ctx(
+                    node,
+                    "retry_label",
+                    retry_label
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty()),
+                    ctx,
+                ) {
+                    let cb = if let Some(event) = wired.take("on_click") {
+                        handler(&event, "move ||")
+                    } else {
+                        Expr::atom("|| {}")
+                    };
+                    e = e.method("retry", vec![lbl, cb]);
+                }
+                e.method0("build")
+            }
+            Widget::Skeleton { lines, shape } => match shape {
+                crate::description::SkeletonShape::Lines => Expr::call0("skeleton")
+                    .method("lines", vec![Expr::atom((*lines).clamp(1, 12).to_string())])
+                    .method0("build"),
+                crate::description::SkeletonShape::Block => {
+                    Expr::call("skeleton_block", vec![num(200.0), num(96.0)])
+                }
+                crate::description::SkeletonShape::Circle => {
+                    Expr::call("skeleton_circle", vec![num(48.0)])
+                }
+            },
 
             // ── Compound ────────────────────────────────────────────────
             Widget::RichLabel { text } => {
@@ -5304,10 +5508,17 @@ fn hex_color_source(value: Option<&ColorValue>) -> Option<String> {
 }
 
 fn table_column(column: &TableColumnDef) -> Expr {
-    Expr::call(
+    let mut e = Expr::call(
         "TableColumn::new",
         vec![string(&column.header), num(column.width)],
-    )
+    );
+    if column.sortable {
+        e = e.method("sortable", vec![Expr::atom("true")]);
+    }
+    if column.resizable {
+        e = e.method("resizable", vec![Expr::atom("true")]);
+    }
+    e
 }
 
 /// `&["a", "b"]` — the option list the list-shaped widgets take.
@@ -6157,6 +6368,10 @@ mod tests {
             placeholder: "API key".into(),
             value: String::new(),
             spellcheck: false,
+            password: false,
+            reveal_toggle: false,
+            clearable: false,
+            leading_icon: None,
         })
         .with_style(NodeStyle {
             monospace: Some(true),
@@ -6226,6 +6441,10 @@ mod tests {
             placeholder: "Subject".into(),
             value: String::new(),
             spellcheck: true,
+            password: false,
+            reveal_toggle: false,
+            clearable: false,
+            leading_icon: None,
         })
         .with_style(NodeStyle {
             font_variations: Some(std::collections::BTreeMap::from([(

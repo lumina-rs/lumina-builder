@@ -83,6 +83,7 @@ pub const ALIGN_CENTER_V: ActionId = ActionId("alignment.center_v");
 pub const ALIGN_DISTRIBUTE_H: ActionId = ActionId("alignment.distribute_h");
 pub const ALIGN_DISTRIBUTE_V: ActionId = ActionId("alignment.distribute_v");
 
+pub const APP_COMMAND_PALETTE: ActionId = ActionId("app.command_palette");
 pub const APP_PREFERENCES: ActionId = ActionId("app.preferences");
 pub const APP_KEYBOARD_DIRECTORY: ActionId = ActionId("app.keyboard_directory");
 pub const APP_VIEW_GUIDE: ActionId = ActionId("app.view_guide");
@@ -284,6 +285,9 @@ pub fn spec_for(id: ActionId) -> ActionSpec {
             .category("Alignment")
             .default_shortcut(shortcuts::distribute_vertically()),
 
+        "app.command_palette" => ActionSpec::new(APP_COMMAND_PALETTE, "Command Palette")
+            .category("App")
+            .default_shortcut(shortcuts::command_palette()),
         "app.preferences" => ActionSpec::new(APP_PREFERENCES, "Preferences")
             .category("App")
             .default_shortcut(shortcuts::preferences()),
@@ -360,6 +364,7 @@ pub const ALL_ACTION_IDS: &[ActionId] = &[
     ALIGN_CENTER_V,
     ALIGN_DISTRIBUTE_H,
     ALIGN_DISTRIBUTE_V,
+    APP_COMMAND_PALETTE,
     APP_PREFERENCES,
     APP_KEYBOARD_DIRECTORY,
     APP_VIEW_GUIDE,

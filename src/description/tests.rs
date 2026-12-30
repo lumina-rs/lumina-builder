@@ -458,6 +458,10 @@ fn all_27_type_names_unique() {
             placeholder: String::new(),
             value: String::new(),
             spellcheck: false,
+            password: false,
+            reveal_toggle: false,
+            clearable: false,
+            leading_icon: None,
         },
         Widget::TextArea {
             placeholder: String::new(),
@@ -502,6 +506,7 @@ fn all_27_type_names_unique() {
         Widget::ProgressBar {
             value: 0.0,
             label: None,
+            indeterminate: false,
         },
         Widget::Badge {
             text: String::new(),
@@ -1351,6 +1356,10 @@ fn tooltip_and_validation_serde_roundtrip() {
         placeholder: "Email".into(),
         value: String::new(),
         spellcheck: false,
+        password: false,
+        reveal_toggle: false,
+        clearable: false,
+        leading_icon: None,
     })
     .with_tooltip(TooltipConfig {
         text: "Enter your work email".into(),

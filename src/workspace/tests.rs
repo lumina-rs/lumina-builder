@@ -2663,3 +2663,55 @@ fn p0_11_delete_screen_and_component_emit_undo_toast_with_shortcut() {
         "component delete toast must include live undo shortcut `{undo_sc}`"
     );
 }
+
+#[test]
+fn command_palette_toggle_two_step_escape_and_executes_screens_templates_widgets_and_actions() {
+    let ws = test_workspace();
+    assert!(!ws.command_palette_visible.get_untracked());
+
+    // Toggle open and confirm modal gating tracks it.
+    ws.toggle_command_palette();
+    assert!(ws.command_palette_visible.get_untracked());
+    assert!(ws.has_open_modal());
+
+    // Two-step Escape clears non-empty query first, then closes on second Escape.
+    ws.command_palette_state.query().set("alert");
+    ws.handle_command_palette_escape();
+    assert!(ws.command_palette_visible.get_untracked());
+    assert!(ws.command_palette_state.query().get_untracked().is_empty());
+    ws.handle_command_palette_escape();
+    assert!(!ws.command_palette_visible.get_untracked());
+
+    // Build command palette view while open and verify it mounts cleanly.
+    ws.toggle_command_palette();
+    let palette_view = ws.build_command_palette();
+    let mut tree = lumina::ViewTree::new(palette_view).expect("command palette tree");
+    tree.compute_layout(1280.0, 800.0).expect("palette layout");
+    assert!(tree.find_view_by_key("command-palette-closed").is_none());
+    ws.toggle_command_palette();
+
+    // Load starter template cleanly before making unsaved edits.
+    ws.execute_command_palette_id("template:dashboard");
+    assert_eq!(
+        ws.project.get_untracked().metadata.name,
+        "Analytics Dashboard"
+    );
+
+    // Execute screen switch, widget insertion, and workspace mode action via palette IDs.
+    ws.add_screen();
+    assert_eq!(ws.active_screen.get_untracked(), 1);
+    ws.execute_command_palette_id("screen:0");
+    assert_eq!(ws.active_screen.get_untracked(), 0);
+
+    let before_count = ws.project.get_untracked().screens[0].root.children.len();
+    ws.execute_command_palette_id("insert:Alert");
+    let after_children = &ws.project.get_untracked().screens[0].root.children;
+    assert_eq!(after_children.len(), before_count + 1);
+    assert!(matches!(
+        after_children.last().map(|n| &n.widget),
+        Some(Widget::Alert { .. })
+    ));
+
+    ws.execute_command_palette_id(crate::keybindings::WORKSPACE_FLOW.0);
+    assert_eq!(ws.mode.get_untracked(), WorkspaceMode::Flow);
+}
