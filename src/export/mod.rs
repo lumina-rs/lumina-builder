@@ -7368,4 +7368,36 @@ fn granular_rebuild_isolation_and_scaling() {
             }
         }
     }
+
+    #[test]
+    fn exports_intrinsic_dimensions_and_flex_wrap_with_imports() {
+        let mut project = Project::new("FlexWrapExport");
+        let mut chip_row =
+            WidgetNode::new(Widget::HStack { gap: Some(8.0) }).with_style(NodeStyle {
+                width: Some(Dimension::FitContent),
+                height: Some(Dimension::MinContent),
+                flex_basis: Some(Dimension::MaxContent),
+                flex_wrap: Some(crate::description::FlexWrap::Balance),
+                ..NodeStyle::default()
+            });
+        chip_row
+            .children
+            .push(WidgetNode::new(Widget::Label { text: "Tag".into() }));
+        project.screens[0].root.children.push(chip_row);
+
+        let generated = generate(&project).expect("export succeeds");
+        assert!(generated.ui_rs.contains("Dimension::FitContent"));
+        assert!(generated.ui_rs.contains("Dimension::MinContent"));
+        assert!(generated.ui_rs.contains("Dimension::MaxContent"));
+        assert!(
+            generated
+                .ui_rs
+                .contains("s = s.flex_wrap(FlexWrap::Balance);")
+        );
+        assert!(
+            generated.ui_rs.contains("FlexWrap"),
+            "ui.rs should import FlexWrap: {}",
+            generated.ui_rs
+        );
+    }
 }

@@ -445,7 +445,7 @@ impl From<TextTier> for lumina_ui::theme::TextTier {
 
 // AlignItems and JustifyContent are re-exported from lumina (with serde
 // derives behind the "serde" feature gate).
-pub use lumina::{AlignItems, JustifyContent};
+pub use lumina::{AlignItems, FlexWrap, JustifyContent};
 
 // =============================================================================
 // Dimension & Edges
@@ -873,6 +873,8 @@ pub struct NodeStyle {
     pub flex_shrink: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flex_basis: Option<Dimension>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flex_wrap: Option<FlexWrap>,
 
     // ── Visual ──────────────────────────────────────────────────────────
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -997,6 +999,7 @@ impl NodeStyle {
             flex_grow: override_style.flex_grow.or(self.flex_grow),
             flex_shrink: override_style.flex_shrink.or(self.flex_shrink),
             flex_basis: override_style.flex_basis.or(self.flex_basis),
+            flex_wrap: override_style.flex_wrap.or(self.flex_wrap),
             background: override_style
                 .background
                 .clone()

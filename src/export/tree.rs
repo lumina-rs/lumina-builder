@@ -3991,6 +3991,9 @@ impl<'a> Lowerer<'a> {
         if let Some(dim) = style.flex_basis {
             out.push(format!("s.flex_basis = {};", dimension(dim)));
         }
+        if let Some(wrap) = style.flex_wrap {
+            out.push(format!("s = s.flex_wrap({});", flex_wrap(wrap)));
+        }
         if let Some((param, ComponentPropKind::F32 { .. })) =
             resolve_prop_param(node, "style.opacity", ctx)
         {
@@ -5447,11 +5450,26 @@ fn justify_content(justify: crate::description::JustifyContent) -> &'static str 
     }
 }
 
+fn flex_wrap(wrap: crate::description::FlexWrap) -> &'static str {
+    use crate::description::FlexWrap as W;
+    match wrap {
+        W::NoWrap => "FlexWrap::NoWrap",
+        W::Wrap => "FlexWrap::Wrap",
+        W::WrapReverse => "FlexWrap::WrapReverse",
+        W::Balance => "FlexWrap::Balance",
+        W::BalanceReverse => "FlexWrap::BalanceReverse",
+        _ => "FlexWrap::NoWrap",
+    }
+}
+
 fn dimension(dim: Dimension) -> String {
     match dim {
         Dimension::Auto => "Dimension::Auto".to_string(),
         Dimension::Px(px) => format!("Dimension::Px({})", float(px)),
         Dimension::Percent(pct) => format!("Dimension::Percent({})", float(pct)),
+        Dimension::MinContent => "Dimension::MinContent".to_string(),
+        Dimension::MaxContent => "Dimension::MaxContent".to_string(),
+        Dimension::FitContent => "Dimension::FitContent".to_string(),
         _ => "Dimension::Auto".to_string(),
     }
 }

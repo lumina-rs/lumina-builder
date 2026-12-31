@@ -2318,6 +2318,24 @@ fn style_inspector_3d_perspective_section_collapsed_by_default_and_layouts_clean
             .contains("3D & Perspective")
     );
 
+    // Flex wrap counts under the Flex section and round-trips through JSON cleanly.
+    let wrapped_style = NodeStyle {
+        width: Some(Dimension::FitContent),
+        flex_wrap: Some(crate::description::FlexWrap::Balance),
+        ..NodeStyle::default()
+    };
+    let wrapped_counts = super::style::style_override_counts(&wrapped_style);
+    assert_eq!(
+        wrapped_counts
+            .iter()
+            .find(|(n, _)| *n == "Flex")
+            .map(|&(_, c)| c),
+        Some(1)
+    );
+    let json = serde_json::to_string(&wrapped_style).expect("serialize");
+    let decoded: NodeStyle = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(decoded, wrapped_style);
+
     // 2. Populated container widget with all 3D controls + sibling Dimensions/Visual overrides
     //    lays out cleanly with zero collapsed controls or horizontal overflow at 260px and 300px.
     for inspector_width in [260.0_f32, 300.0_f32] {

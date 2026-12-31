@@ -1150,7 +1150,7 @@ const UI_HEADER_PLACEHOLDERS: &str = "\
 /// re-export, paired with the module they come from. The import list is built
 /// by looking for them in the emitted source, so it can never name something
 /// the bodies stopped using.
-const EXTRA_IMPORTS: [(&str, &str); 31] = [
+const EXTRA_IMPORTS: [(&str, &str); 32] = [
     ("lumina", "AdaptiveVibrancyConfig"),
     ("lumina", "AlignItems"),
     ("lumina", "BackdropConfig"),
@@ -1162,6 +1162,7 @@ const EXTRA_IMPORTS: [(&str, &str); 31] = [
     ("lumina", "ColorScheme"),
     ("lumina", "Dimension"),
     ("lumina", "DisplacementShape"),
+    ("lumina", "FlexWrap"),
     ("lumina", "FontWeight"),
     ("lumina", "GlassVariant"),
     ("lumina", "ImageFit"),

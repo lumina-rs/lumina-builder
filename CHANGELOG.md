@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Intrinsic sizing keywords and Flexbox line wrapping (`description`, `canvas`, `preview`, `inspector`, `export`, `live_connect`):**
+  - Added **Fit Content**, **Min Content**, and **Max Content** (`Dimension::{FitContent, MinContent, MaxContent}`) options to the **Width**, **Height**, and **Flex Basis** editors in both the Style Inspector and Live Connect Inspector, with full Canvas/Preview rendering and Rust codegen parity.
+  - Added `NodeStyle::flex_wrap` (**Wrap**: `No Wrap`, `Wrap`, `Wrap Reverse`, `Balance`, `Balance Reverse`) under the Inspector's **Flex** section for container nodes, applied live on Canvas & Preview and exported as `.flex_wrap(FlexWrap::...)` with automatic `lumina::FlexWrap` imports.
+
 ## [0.4.2] - 2026-12-30
 
 ### Added

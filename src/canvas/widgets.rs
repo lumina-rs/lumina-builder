@@ -1112,9 +1112,10 @@ pub(crate) fn apply_node_style(
         None
     };
 
-    // Alignment — lumina's types used directly.
+    // Alignment & container wrapping — lumina's types used directly.
     let align_items = style.align_items;
     let justify_content = style.justify_content;
+    let flex_wrap = style.flex_wrap;
     let direction = style.direction.map(|d| d.to_lumina());
 
     // 3D & Perspective
@@ -1225,12 +1226,15 @@ pub(crate) fn apply_node_style(
         if let Some(tc) = text_color {
             s.text_color = Some(tc);
         }
-        // Alignment
+        // Alignment & container wrapping
         if let Some(ai) = align_items {
             s.align_items = ai;
         }
         if let Some(jc) = justify_content {
             s.justify_content = jc;
+        }
+        if let Some(fw) = flex_wrap {
+            s.flex_wrap = fw;
         }
         if let Some(dir) = direction {
             s = s.direction(dir);

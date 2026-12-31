@@ -13,8 +13,8 @@ use lumina_ui::widgets::{
 
 use crate::description::{
     AlignItems, BackfaceVisibilityKind, BorderColors, ColorValue, ControlSize as DescControlSize,
-    Dimension, Edges, FontWeight as DescFontWeight, ImageFit, JustifyContent, LayoutDirection,
-    MaterialDef, MaterialPreset, MaterialRef, NodeStyle, Project, ShadowToken,
+    Dimension, Edges, FlexWrap, FontWeight as DescFontWeight, ImageFit, JustifyContent,
+    LayoutDirection, MaterialDef, MaterialPreset, MaterialRef, NodeStyle, Project, ShadowToken,
     TextTier as DescTextTier, TextureMaskFit, TextureMaskMode, TextureMaskStyle,
     TransformStyleKind, Widget,
 };
@@ -117,7 +117,8 @@ pub(super) fn slider_row(
     vstack(vec![header, row]).gap(Space::Xs).build()
 }
 
-/// Dimension editor — mode select (Default/Auto/Px/%) + number input for value.
+/// Dimension editor — mode select (Default/Auto/Px/% plus optional intrinsic
+/// Fit/Min/Max Content keywords) + number input for numeric modes.
 ///
 /// Uses `select_items` with per-item `on_select` closures so each option
 /// carries its own write action. No index mapping.
@@ -125,6 +126,7 @@ pub(super) fn dimension_editor(
     ctx: NodeEditorCtx<'_>,
     label_text: &str,
     value: &Option<Dimension>,
+    allow_intrinsic: bool,
     updater: fn(&mut NodeStyle, Option<Dimension>),
 ) -> View {
     let (mode_idx, num_val) = match value {
@@ -132,6 +134,9 @@ pub(super) fn dimension_editor(
         Some(Dimension::Auto) => (1, 0.0),
         Some(Dimension::Px(v)) => (2, *v),
         Some(Dimension::Percent(v)) => (3, *v),
+        Some(Dimension::FitContent) if allow_intrinsic => (4, 0.0),
+        Some(Dimension::MinContent) if allow_intrinsic => (5, 0.0),
+        Some(Dimension::MaxContent) if allow_intrinsic => (6, 0.0),
         Some(_) => (1, 0.0),
     };
 
@@ -159,24 +164,24 @@ pub(super) fn dimension_editor(
             }))
         };
 
-    let options = vec![
-        select_option("Default").on_select({
-            let handle = ctx.handle();
-            move || {
-                handle.update_style(move |style| updater(style, None));
-            }
-        }),
-        select_option("Auto").on_select({
-            let handle = ctx.handle();
-            move || {
-                handle.update_style(move |style| {
-                    updater(style, Some(Dimension::Auto));
-                });
-            }
-        }),
+    let make_keyword = |name: &str, dim: Option<Dimension>| -> SelectOption {
+        let handle = ctx.handle();
+        select_option(name).on_select(move || {
+            handle.update_style(move |style| updater(style, dim));
+        })
+    };
+
+    let mut options = vec![
+        make_keyword("Default", None),
+        make_keyword("Auto", Some(Dimension::Auto)),
         make_option("Pixels", 0.0, |v| Some(Dimension::Px(v))),
         make_option("%", 100.0, |v| Some(Dimension::Percent(v))),
     ];
+    if allow_intrinsic {
+        options.push(make_keyword("Fit Content", Some(Dimension::FitContent)));
+        options.push(make_keyword("Min Content", Some(Dimension::MinContent)));
+        options.push(make_keyword("Max Content", Some(Dimension::MaxContent)));
+    }
 
     let has_numeric_value = matches!(mode_idx, 2 | 3);
 
@@ -921,7 +926,8 @@ pub(super) fn style_override_counts(style: &NodeStyle) -> [(&'static str, usize)
         + usize::from(style.tokens.gap.is_some());
     let flex_count = usize::from(style.flex_grow.is_some())
         + usize::from(style.flex_shrink.is_some())
-        + usize::from(style.flex_basis.is_some());
+        + usize::from(style.flex_basis.is_some())
+        + usize::from(style.flex_wrap.is_some());
     let visual_count = [
         style.opacity.is_some() || style.tokens.opacity.is_some(),
         style.corner_radius.is_some() || style.tokens.corner_radius.is_some(),
@@ -2059,24 +2065,39 @@ pub(super) fn build_style_editors(
                 (
                     "Width",
                     &style.width,
+                    true,
                     NodeStyle::set_width as fn(&mut NodeStyle, Option<Dimension>),
                 ),
-                ("Height", &style.height, NodeStyle::set_height as _),
-                ("Min Width", &style.min_width, NodeStyle::set_min_width as _),
+                ("Height", &style.height, true, NodeStyle::set_height as _),
+                (
+                    "Min Width",
+                    &style.min_width,
+                    false,
+                    NodeStyle::set_min_width as _,
+                ),
                 (
                     "Min Height",
                     &style.min_height,
+                    false,
                     NodeStyle::set_min_height as _,
                 ),
-                ("Max Width", &style.max_width, NodeStyle::set_max_width as _),
+                (
+                    "Max Width",
+                    &style.max_width,
+                    false,
+                    NodeStyle::set_max_width as _,
+                ),
                 (
                     "Max Height",
                     &style.max_height,
+                    false,
                     NodeStyle::set_max_height as _,
                 ),
             ]
             .into_iter()
-            .map(|(name, value, updater)| dimension_editor(ctx, name, value, updater))
+            .map(|(name, value, allow_intrinsic, updater)| {
+                dimension_editor(ctx, name, value, allow_intrinsic, updater)
+            })
             .collect()
         },
     ));
@@ -2150,7 +2171,7 @@ pub(super) fn build_style_editors(
         expanded_signal,
         theme,
         || {
-            vec![
+            let mut rows = vec![
                 slider_row(
                     ctx,
                     StyleSliderSpec {
@@ -2185,9 +2206,37 @@ pub(super) fn build_style_editors(
                     ctx,
                     "Flex Basis",
                     &style.flex_basis,
+                    true,
                     NodeStyle::set_flex_basis,
                 ),
-            ]
+            ];
+            if widget.is_container() || style.flex_wrap.is_some() {
+                rows.push(style_select_editor(
+                    ctx,
+                    "Wrap",
+                    make_enum_options(
+                        ctx,
+                        &[
+                            ("No Wrap", FlexWrap::NoWrap),
+                            ("Wrap", FlexWrap::Wrap),
+                            ("Wrap Reverse", FlexWrap::WrapReverse),
+                            ("Balance", FlexWrap::Balance),
+                            ("Balance Reverse", FlexWrap::BalanceReverse),
+                        ],
+                        |s, v| s.flex_wrap = v,
+                    ),
+                    match &style.flex_wrap {
+                        None => 0,
+                        Some(FlexWrap::NoWrap) => 1,
+                        Some(FlexWrap::Wrap) => 2,
+                        Some(FlexWrap::WrapReverse) => 3,
+                        Some(FlexWrap::Balance) => 4,
+                        Some(FlexWrap::BalanceReverse) => 5,
+                        Some(_) => 0,
+                    },
+                ));
+            }
+            rows
         },
     ));
 

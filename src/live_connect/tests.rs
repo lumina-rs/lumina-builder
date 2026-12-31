@@ -544,6 +544,15 @@ fn format_live_overrides_rust_covers_single_multi_mut_and_leaf_text() {
     assert!(auto_code.contains("s.width = Dimension::Auto;"));
     assert!(auto_code.contains("s.min_width = Dimension::Percent(50.0);"));
     assert!(auto_code.contains("s = s.opacity(0.5);"));
+
+    // Intrinsic sizing keywords emit ergonomic builder methods on width/height.
+    let mut with_fit = LiveStyleSnapshot::default();
+    with_fit.width = Dimension::FitContent;
+    with_fit.height = Dimension::MinContent;
+    with_fit.overridden_fields = vec![LivePropertyField::Width, LivePropertyField::Height];
+    let fit_code = format_live_overrides_rust(&with_fit).expect("fit snippet");
+    assert!(fit_code.contains(".width_fit_content()"));
+    assert!(fit_code.contains(".height_min_content()"));
 }
 
 #[test]

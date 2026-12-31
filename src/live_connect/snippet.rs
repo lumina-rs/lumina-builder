@@ -288,6 +288,27 @@ fn push_dimension_op(
             }
         }
         Dimension::Auto => out.push(StyleOp::Assign(format!("s.{field} = Dimension::Auto"))),
+        Dimension::FitContent => match field {
+            "width" => out.push(StyleOp::Method("width_fit_content()".to_string())),
+            "height" => out.push(StyleOp::Method("height_fit_content()".to_string())),
+            _ => out.push(StyleOp::Assign(format!(
+                "s.{field} = Dimension::FitContent"
+            ))),
+        },
+        Dimension::MinContent => match field {
+            "width" => out.push(StyleOp::Method("width_min_content()".to_string())),
+            "height" => out.push(StyleOp::Method("height_min_content()".to_string())),
+            _ => out.push(StyleOp::Assign(format!(
+                "s.{field} = Dimension::MinContent"
+            ))),
+        },
+        Dimension::MaxContent => match field {
+            "width" => out.push(StyleOp::Method("width_max_content()".to_string())),
+            "height" => out.push(StyleOp::Method("height_max_content()".to_string())),
+            _ => out.push(StyleOp::Assign(format!(
+                "s.{field} = Dimension::MaxContent"
+            ))),
+        },
         _ => {}
     }
 }

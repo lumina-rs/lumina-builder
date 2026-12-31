@@ -543,6 +543,7 @@ fn build_layout_section(
         "Width",
         LivePropertyField::Width,
         style.width,
+        true,
         theme,
         LiveProperty::Width,
     );
@@ -552,6 +553,7 @@ fn build_layout_section(
         "Height",
         LivePropertyField::Height,
         style.height,
+        true,
         theme,
         LiveProperty::Height,
     );
@@ -748,6 +750,7 @@ fn build_layout_section(
             "Min Width",
             LivePropertyField::MinWidth,
             style.min_width,
+            false,
             theme,
             LiveProperty::MinWidth,
         ));
@@ -757,6 +760,7 @@ fn build_layout_section(
             "Min Height",
             LivePropertyField::MinHeight,
             style.min_height,
+            false,
             theme,
             LiveProperty::MinHeight,
         ));
@@ -766,6 +770,7 @@ fn build_layout_section(
             "Max Width",
             LivePropertyField::MaxWidth,
             style.max_width,
+            false,
             theme,
             LiveProperty::MaxWidth,
         ));
@@ -775,6 +780,7 @@ fn build_layout_section(
             "Max Height",
             LivePropertyField::MaxHeight,
             style.max_height,
+            false,
             theme,
             LiveProperty::MaxHeight,
         ));
@@ -1237,6 +1243,7 @@ fn dimension_editor(
     label_text: &str,
     field: LivePropertyField,
     value: Dimension,
+    allow_intrinsic: bool,
     theme: &dyn Theme,
     build_prop: fn(Dimension) -> LiveProperty,
 ) -> View {
@@ -1245,6 +1252,9 @@ fn dimension_editor(
         Dimension::Auto => (0usize, 0.0),
         Dimension::Px(v) => (1, v),
         Dimension::Percent(v) => (2, v),
+        Dimension::FitContent if allow_intrinsic => (3, 0.0),
+        Dimension::MinContent if allow_intrinsic => (4, 0.0),
+        Dimension::MaxContent if allow_intrinsic => (5, 0.0),
         _ => (0, 0.0),
     };
 
@@ -1267,7 +1277,7 @@ fn dimension_editor(
     );
 
     let id = style.id;
-    let options: Vec<SelectOption> = vec![
+    let mut options: Vec<SelectOption> = vec![
         select_option("Auto").on_select(clone!([state], move || {
             state.set_live_property(id, build_prop(Dimension::Auto))
         })),
@@ -1282,6 +1292,23 @@ fn dimension_editor(
             state.set_live_property(id, build_prop(Dimension::Percent(v)));
         })),
     ];
+    if allow_intrinsic {
+        options.push(
+            select_option("Fit Content").on_select(clone!([state], move || {
+                state.set_live_property(id, build_prop(Dimension::FitContent))
+            })),
+        );
+        options.push(
+            select_option("Min Content").on_select(clone!([state], move || {
+                state.set_live_property(id, build_prop(Dimension::MinContent))
+            })),
+        );
+        options.push(
+            select_option("Max Content").on_select(clone!([state], move || {
+                state.set_live_property(id, build_prop(Dimension::MaxContent))
+            })),
+        );
+    }
 
     let mode_select = select_items_with_state(&options, &mode_state)
         .size(ControlSize::Small)
