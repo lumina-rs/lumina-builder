@@ -39,7 +39,7 @@ profiler = ["lumina/profiler", "lumina-ui/profiler"]
 
 [dependencies]
 lumina = { package = "lumina-engine", version = "0.4.3", features = ["serde", "webgpu", "pdf"] }
-lumina-ui = { version = "0.4.3", features = ["serde", "raster-images-extra", "fluent", "pdf"] }
+lumina-ui = { version = "0.4.4", features = ["serde", "raster-images-extra", "fluent", "pdf"] }
 
 # Serialization for UI description format & theme documents
 serde = { version = "1", features = ["derive"] }
@@ -62,7 +62,7 @@ time = { version = "0.3", features = ["local-offset"] }
 cargo-ship = { package = "cargo-ship-cli", version = "0.2.3", default-features = false }
 # Wire protocol types and WebSocket client for Live Connect (§5)
 lumina-devtools = { version = "0.4.0", default-features = false, features = ["trace-capture"] }
-lumina-ui = { version = "0.4.3", features = ["trace-viewer"] }
+lumina-ui = { version = "0.4.4", features = ["trace-viewer"] }
 base64 = "0.22"
 tungstenite = "0.28"
 
@@ -72,7 +72,7 @@ lumina-devtools = { version = "0.4.0", features = ["websocket"] }
 # Stateful property testing for Project mutations, validation, JSON round-trip, and export codegen.
 proptest = "1.11"
 # CPU-first TestHarness for driving real Builder panels through pointer/key input.
-lumina-ui = { version = "0.4.3", features = ["test-harness"] }
+lumina-ui = { version = "0.4.4", features = ["test-harness"] }
 
 # Web-only dependencies
 [target.'cfg(target_arch = "wasm32")'.dependencies]

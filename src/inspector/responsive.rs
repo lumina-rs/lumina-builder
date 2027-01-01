@@ -755,6 +755,7 @@ pub(super) fn build_presentation_section(
         vstack(vec![
             label("Style").body().secondary().build(),
             select_items_with_state(&style_options, &style_state)
+                .label("Presentation style")
                 .theme(theme)
                 .build()
                 .fill_width(),
@@ -904,6 +905,7 @@ pub(super) fn build_presentation_section(
                 vstack(vec![
                     label("Detent").body().secondary().build(),
                     select_items_with_state(&mode_opts, &mode_state)
+                        .label("Sheet detent")
                         .theme(theme)
                         .build()
                         .fill_width(),
@@ -1008,6 +1010,7 @@ pub(super) fn build_presentation_section(
                 vstack(vec![
                     label("Edge").body().secondary().build(),
                     select_items_with_state(&edge_opts, &edge_state)
+                        .label("Drawer edge")
                         .theme(theme)
                         .build()
                         .fill_width(),
@@ -1338,6 +1341,7 @@ pub(super) fn build_presentation_section(
                 vstack(vec![
                     label("Window Backdrop").caption().build(),
                     select_items_with_state(&win_backdrop_opts, &win_backdrop_state)
+                        .label("Window Backdrop")
                         .theme(theme)
                         .build()
                         .key("inspector-window-backdrop")
@@ -1651,6 +1655,7 @@ pub(super) fn build_presentation_section(
             vstack(vec![
                 label("Preview Underneath").body().secondary().build(),
                 select_items_with_state(&under_opts, &under_state)
+                    .label("Preview Underneath")
                     .theme(theme)
                     .build()
                     .fill_width(),

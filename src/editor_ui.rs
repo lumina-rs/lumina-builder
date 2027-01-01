@@ -77,18 +77,20 @@ pub(crate) fn slider_num_row_with_tip(
     let (slider_min, slider_max) = slider_range;
 
     let sig = state.signal();
-    let mut s = slider(&sig).range(slider_min, slider_max).on_change(
-        clone!([on_change => cb, state => st], move |v| {
+    let mut s = slider(&sig)
+        .label(title)
+        .range(slider_min, slider_max)
+        .on_change(clone!([on_change => cb, state => st], move |v| {
             st.set(v);
             cb(v);
-        }),
-    );
+        }));
     if let Some(key) = slider_key {
         s = s.key(key);
     }
     let s = s.build().flex_fill();
 
     let ni = number_input(state)
+        .label(title)
         .range(bounds.min, bounds.max)
         .step(step)
         .precision(precision)
@@ -134,9 +136,9 @@ pub(crate) fn toggle_row_with_tip(
     hstack([
         lbl,
         toggle(checked, "")
+            .a11y_label(title)
             .on_change(on_change)
-            .build()
-            .label(title),
+            .build(),
     ])
     .build()
 }
@@ -199,6 +201,7 @@ pub(crate) fn select_row_with_tip(
     vstack([
         heading,
         select_with_state(options, state)
+            .label(title)
             .on_change(move |idx, _| on_change(idx))
             .build()
             .fill_width(),

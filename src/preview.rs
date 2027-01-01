@@ -3832,7 +3832,9 @@ impl PreviewState {
         if let Some(role) = node.accessibility.role {
             view = view.role(role.to_lumina_role());
         }
-        if let Some(lbl) = node.accessibility.effective_label() {
+        if !widget_render::widget_consumes_a11y_label(&eff_widget)
+            && let Some(lbl) = node.accessibility.effective_label()
+        {
             view = view.label(lbl);
         }
         if let Some(desc) = node.accessibility.effective_description() {
@@ -4083,21 +4085,25 @@ impl PreviewState {
                 let sig = self.widget_state.bool(id, *checked);
                 let is_checked = sig.get();
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
-                widgets::checkbox(is_checked, lbl)
-                    .theme(theme)
-                    .build()
-                    .on_click_event(move |_| {
-                        sig.set(!sig.get_untracked());
-                        if let Some(ref f) = cb {
-                            f();
-                        }
-                        EventResult::Consume
-                    })
+                let mut w = widgets::checkbox(is_checked, lbl).theme(theme);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    w = w.a11y_label(a11y);
+                }
+                w.build().on_click_event(move |_| {
+                    sig.set(!sig.get_untracked());
+                    if let Some(ref f) = cb {
+                        f();
+                    }
+                    EventResult::Consume
+                })
             }
             Widget::Toggle { label: lbl, on } => {
                 let sig = self.widget_state.bool(id, *on);
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let mut t = widgets::toggle(&sig, lbl).theme(theme);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    t = t.a11y_label(a11y);
+                }
                 if let Some(f) = cb {
                     t = t.on_change(move |_| f());
                 }
@@ -4108,6 +4114,9 @@ impl PreviewState {
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
                 let mut rg = widgets::radio_group(&refs, &sig).theme(theme);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    rg = rg.label(a11y);
+                }
                 if let Some(f) = cb {
                     rg = rg.on_change(move |_| f());
                 }
@@ -4150,7 +4159,11 @@ impl PreviewState {
                         .collect();
                     sc = sc.icons(resolved);
                 }
-                if let Some(lbl) = label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(lbl) = node
+                    .accessibility
+                    .effective_label()
+                    .or_else(|| label.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+                {
                     sc = sc.label(lbl);
                 }
                 if let Some(f) = cb {
@@ -4167,6 +4180,9 @@ impl PreviewState {
                 let sig = self.widget_state.f32(id, *value);
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let mut s = widgets::slider(&sig).range(*min, *max).theme(theme);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    s = s.label(a11y);
+                }
                 if let Some(st) = step {
                     s = s.step(*st);
                 }
@@ -4186,6 +4202,9 @@ impl PreviewState {
             } => {
                 let state = self.widget_state.text_draft(id, value);
                 let mut ti = widgets::text_input(&state).theme(theme);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    ti = ti.label(a11y);
+                }
                 if !placeholder.is_empty() {
                     ti = ti.placeholder(placeholder);
                 }
@@ -4294,6 +4313,9 @@ impl PreviewState {
             } => {
                 let state = self.widget_state.text_draft(id, value);
                 let mut ta = widgets::text_area(&state).theme(theme);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    ta = ta.label(a11y);
+                }
                 if !placeholder.is_empty() {
                     ta = ta.placeholder(placeholder);
                 }
@@ -4354,6 +4376,9 @@ impl PreviewState {
             } => {
                 let state = self.widget_state.number_draft(id, *value);
                 let mut ni = widgets::number_input(&state).theme(theme);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    ni = ni.label(a11y);
+                }
                 if let (Some(lo), Some(hi)) = (min, max) {
                     ni = ni.range(*lo, *hi);
                 }
@@ -4436,6 +4461,9 @@ impl PreviewState {
                     })
                     .collect();
                 let mut sel = select_items(&opts, &sig, &open).theme(theme);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    sel = sel.label(a11y);
+                }
                 if !placeholder.is_empty() {
                     sel = sel.placeholder(placeholder);
                 }
@@ -4495,6 +4523,9 @@ impl PreviewState {
                         .allow_custom(*allow_custom)
                         .clearable(*clearable)
                         .theme(theme);
+                    if let Some(a11y) = node.accessibility.effective_label() {
+                        w = w.label(a11y);
+                    }
                     if let Some(px) = explicit_width {
                         w = w.width(px);
                     }
@@ -4535,6 +4566,9 @@ impl PreviewState {
                         .allow_custom(*allow_custom)
                         .clearable(*clearable)
                         .theme(theme);
+                    if let Some(a11y) = node.accessibility.effective_label() {
+                        w = w.label(a11y);
+                    }
                     if let Some(px) = explicit_width {
                         w = w.width(px);
                     }
@@ -4574,6 +4608,9 @@ impl PreviewState {
                 let cb = self.make_event_callback(node, "on_change", item_ctx);
                 let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
                 let mut t = widgets::tabs(&refs, &sig).theme(theme);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    t = t.label(a11y);
+                }
                 if let Some(f) = cb {
                     t = t.on_tab_change(move |_| f());
                 }
@@ -4738,6 +4775,9 @@ impl PreviewState {
                     .clearable(*clearable)
                     .show_today(*show_today)
                     .theme(theme);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    dp = dp.label(a11y);
+                }
                 if !placeholder.is_empty() {
                     dp = dp.placeholder(placeholder);
                 }
@@ -4809,6 +4849,9 @@ impl PreviewState {
                     .show_today(*show_today)
                     .show_clear(*show_clear)
                     .theme(theme);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    cal = cal.label(a11y);
+                }
                 if *monday_first {
                     cal = cal.week_start(widgets::Weekday::Monday);
                 }
@@ -7291,5 +7334,198 @@ mod tests {
                 prev_right = Some(cb.x + cb.width);
             }
         }
+    }
+
+    #[test]
+    fn validated_form_controls_attach_a11y_label_to_inner_control_in_preview() {
+        use crate::description::{ValidationRule, ValidationType};
+        use lumina::Role;
+
+        let req = || {
+            vec![ValidationRule::with_default_message(
+                ValidationType::Required,
+            )]
+        };
+
+        let email = WidgetNode::new(Widget::TextInput {
+            placeholder: "you@example.com".into(),
+            value: String::new(),
+            spellcheck: false,
+            password: false,
+            reveal_toggle: false,
+            clearable: false,
+            leading_icon: None,
+        })
+        .with_a11y_label("Email address")
+        .with_validation(req());
+        let email_id = email.id.0.clone();
+
+        let bio = WidgetNode::new(Widget::TextArea {
+            placeholder: "Bio".into(),
+            value: String::new(),
+            rows: Some(3),
+            spellcheck: false,
+        })
+        .with_a11y_label("Biography")
+        .with_validation(req());
+        let bio_id = bio.id.0.clone();
+
+        let port = WidgetNode::new(Widget::NumberInput {
+            value: 8080.0,
+            min: Some(1.0),
+            max: Some(65535.0),
+            step: Some(1.0),
+            precision: Some(0),
+        })
+        .with_a11y_label("Listen port")
+        .with_validation(vec![ValidationRule::with_default_message(
+            ValidationType::Range {
+                min: 1.0,
+                max: 1024.0,
+            },
+        )]);
+        let port_id = port.id.0.clone();
+
+        let region = WidgetNode::new(Widget::Select {
+            options: vec!["US East".into(), "EU West".into()],
+            selected: None,
+            placeholder: "Choose region".into(),
+        })
+        .with_a11y_label("Deploy region")
+        .with_validation(req());
+        let region_id = region.id.0.clone();
+
+        let toggle_node = WidgetNode::new(Widget::Toggle {
+            label: String::new(),
+            on: true,
+        })
+        .with_a11y_label("Auto-update");
+
+        let checkbox_node = WidgetNode::new(Widget::Checkbox {
+            label: String::new(),
+            checked: false,
+        })
+        .with_a11y_label("Accept terms");
+
+        let mut proj = Project::new("PreviewA11y");
+        proj.screens[0].root.children.extend([
+            email,
+            bio,
+            port,
+            region,
+            toggle_node,
+            checkbox_node,
+        ]);
+
+        let preview = PreviewState::new(Signal::new(proj));
+        preview.open_at(Some(0));
+
+        // Force validation errors so lumina-ui wraps each validated control in an
+        // outer error-drawer column (Role::GenericContainer).
+        let req_rules =
+            vec![ValidationRule::with_default_message(ValidationType::Required).to_field_rule()];
+        let range_rules = vec![
+            ValidationRule::with_default_message(ValidationType::Range {
+                min: 1.0,
+                max: 1024.0,
+            })
+            .to_field_rule(),
+        ];
+        assert!(!preview.validation.validate_field(&email_id, "", &req_rules));
+        assert!(!preview.validation.validate_field(&bio_id, "", &req_rules));
+        assert!(
+            !preview
+                .validation
+                .validate_field(&port_id, "8080", &range_rules)
+        );
+        assert!(
+            !preview
+                .validation
+                .validate_field(&region_id, "", &req_rules)
+        );
+
+        let mut tree = lumina::ViewTree::new(preview.build()).expect("preview tree");
+        tree.compute_layout(1280.0, 900.0).expect("layout");
+
+        let mut text_field_labels = Vec::new();
+        let mut combobox_labels = Vec::new();
+        let mut button_labels = Vec::new();
+        let mut switch_info = Vec::new();
+        let mut checkbox_info = Vec::new();
+        let mut generic_with_control_label = Vec::new();
+
+        tree.for_each_view(|v| {
+            let a11y = v.a11y();
+            match a11y.role {
+                Role::TextField => {
+                    if let Some(l) = a11y.label.as_deref() {
+                        text_field_labels.push(l.to_string());
+                    }
+                }
+                Role::ComboBox => {
+                    if let Some(l) = a11y.label.as_deref() {
+                        combobox_labels.push(l.to_string());
+                    }
+                }
+                Role::Button => {
+                    if let Some(l) = a11y.label.as_deref() {
+                        button_labels.push(l.to_string());
+                    }
+                }
+                Role::Switch => {
+                    if let Some(l) = a11y.label.as_deref() {
+                        switch_info.push((l.to_string(), v.child_views().len()));
+                    }
+                }
+                Role::Checkbox => {
+                    if let Some(l) = a11y.label.as_deref() {
+                        checkbox_info.push((l.to_string(), v.child_views().len()));
+                    }
+                }
+                Role::GenericContainer => {
+                    if let Some(l) = a11y.label.as_deref()
+                        && matches!(
+                            l,
+                            "Email address" | "Biography" | "Listen port" | "Deploy region"
+                        )
+                    {
+                        generic_with_control_label.push(l.to_string());
+                    }
+                }
+                _ => {}
+            }
+        });
+
+        for expected in ["Email address", "Biography", "Listen port"] {
+            assert!(
+                text_field_labels.iter().any(|l| l == expected),
+                "expected inner Role::TextField labeled {expected:?}, found {text_field_labels:?}"
+            );
+        }
+        assert!(
+            button_labels.iter().any(|l| l == "Increase Listen port")
+                && button_labels.iter().any(|l| l == "Decrease Listen port"),
+            "expected contextual NumberInput stepper labels, found {button_labels:?}"
+        );
+        assert!(
+            combobox_labels.iter().any(|l| l == "Deploy region"),
+            "expected inner Role::ComboBox labeled \"Deploy region\", found {combobox_labels:?}"
+        );
+        assert!(
+            generic_with_control_label.is_empty(),
+            "outer validation wrapper must not steal control labels: {generic_with_control_label:?}"
+        );
+        assert!(
+            switch_info
+                .iter()
+                .any(|(l, n)| l == "Auto-update" && *n == 1),
+            "captionless Toggle should name Role::Switch without empty label child: {switch_info:?}"
+        );
+        assert!(
+            checkbox_info
+                .iter()
+                .any(|(l, n)| l == "Accept terms" && *n == 1),
+            "captionless Checkbox should name Role::Checkbox without empty label child: {checkbox_info:?}"
+        );
     }
 }

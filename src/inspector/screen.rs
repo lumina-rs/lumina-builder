@@ -470,6 +470,7 @@ pub(super) fn build_screen_inspector(
     let device_picker = vstack(vec![
         label("Device Preset").caption().build(),
         select_items_with_state(&device_opts, &dev_state)
+            .label("Device Preset")
             .theme(theme)
             .build()
             .fill_width(),
@@ -626,6 +627,7 @@ pub(super) fn build_screen_inspector(
     let project_dir_row = vstack(vec![
         label("Layout Direction").caption().build(),
         select_items_with_state(&dir_opts, &dir_state)
+            .label("Layout Direction")
             .theme(theme)
             .build()
             .fill_width(),
@@ -699,6 +701,7 @@ pub(super) fn build_screen_inspector(
     let project_locale_row = vstack(vec![
         label("Default Locale").caption().build(),
         select_items_with_state(&loc_opts, &loc_state)
+            .label("Default Locale")
             .theme(theme)
             .build()
             .fill_width(),
@@ -941,6 +944,7 @@ pub(super) fn build_screen_inspector(
         vstack(vec![
             label("Window Backdrop").caption().build(),
             select_items_with_state(&backdrop_opts, &backdrop_state)
+                .label("Window Backdrop")
                 .theme(theme)
                 .build()
                 .key("inspector-window-chrome-backdrop")
@@ -1200,6 +1204,7 @@ pub(super) fn build_screen_inspector(
     let default_transition_field = vstack(vec![
         label("Default Transition").caption().build(),
         select_items_with_state(&def_tr_options, &def_tr_state)
+            .label("Default Transition")
             .theme(theme)
             .build()
             .fill_width(),
@@ -1265,6 +1270,7 @@ pub(super) fn build_screen_inspector(
         vstack(vec![
             label("Close Behavior").caption().build(),
             select_items_with_state(&close_policy_options, &close_policy_state)
+                .label("Close Behavior")
                 .theme(theme)
                 .build()
                 .key("inspector-project-close-policy")

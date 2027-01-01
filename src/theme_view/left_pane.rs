@@ -403,6 +403,7 @@ impl ThemeViewState {
             let theme_name = self.controls.text("theme_name", &doc.name);
             active_rows.push(
                 text_input(&theme_name)
+                    .label("Theme name")
                     .placeholder("Theme name")
                     .on_change(clone!([self => st], move |text| {
                         let trimmed = text.trim().to_string();
@@ -741,6 +742,7 @@ impl ThemeViewState {
         );
         let add_pal_row = hstack([
             text_input(&new_palette_name)
+                .label("New saved color name")
                 .placeholder("Brand gold")
                 .on_submit(clone!([add_palette_entry => add], move |_| add()))
                 .build()

@@ -1516,3 +1516,48 @@ fn split_diff_curtain_slider_operates_via_keyboard_and_left_pane_poles_stay_boun
     assert!(tree.handle_key_event(&mut ctx, KeyEvent::down(Key::Enter, Modifiers::none())));
     assert!((st.curtain_ratio.get_untracked() - 0.5).abs() < 0.001);
 }
+
+#[test]
+fn segmented_control_widgets_tab_and_specimen_layout_with_joined_style() {
+    use lumina::Role;
+
+    let st = test_state();
+    st.right_tab.set(2);
+    st.selected_widget.set(WidgetSection::SegmentedControl);
+    st.edit_doc(|doc, _| {
+        doc.set_widget_str(WidgetSection::SegmentedControl, "style", "joined");
+    });
+
+    let root = View::new()
+        .style(Style::new().size(1280.0, 800.0).column())
+        .child(st.build());
+    let mut tree = lumina::ViewTree::new(root).expect("theme tree");
+    tree.compute_layout(1280.0, 800.0).expect("layout");
+
+    let mut combobox_labels = Vec::new();
+    let mut saw_view_mode_seg = false;
+    tree.for_each_view(|v| {
+        let a11y = v.a11y();
+        if a11y.role == Role::ComboBox
+            && let Some(lbl) = a11y.label.as_deref()
+        {
+            combobox_labels.push(lbl.to_string());
+        }
+        if a11y.label.as_deref() == Some("View mode") {
+            let b = tree.get_bounds(v.id()).expect("seg bounds");
+            assert!(
+                b.width > 60.0 && b.height >= 20.0,
+                "Specimen SegmentedControl collapsed: {b:?}"
+            );
+            saw_view_mode_seg = true;
+        }
+    });
+    assert!(
+        saw_view_mode_seg,
+        "Specimen stage must render live SegmentedControl labeled \"View mode\""
+    );
+    assert!(
+        combobox_labels.iter().any(|l| l == "Layout Style"),
+        "Widgets tab for Segmented Control must expose Layout Style picker, got {combobox_labels:?}"
+    );
+}

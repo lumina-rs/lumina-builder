@@ -10,8 +10,9 @@ use std::collections::BTreeMap;
 
 use lumina::{Color, MaterialConfig};
 use lumina_ui::{
-    BUILTIN_THEME_NAMES, ContrastGrade, ThemeColorRole, ThemeConfig, ThemeError, ThemePolarity,
-    ThemeSeed, best_ink, composite_over, contrast_ratio, nudge_for_contrast, resolve_builtin_theme,
+    BUILTIN_THEME_NAMES, ContrastGrade, SegmentedControlStyle, ThemeColorRole, ThemeConfig,
+    ThemeError, ThemePolarity, ThemeSeed, best_ink, composite_over, contrast_ratio,
+    nudge_for_contrast, resolve_builtin_theme,
 };
 
 use crate::description::{
@@ -907,6 +908,15 @@ impl ThemeDocument {
         self.set_nested_field(section.key(), field, serde_json::json!(value));
     }
 
+    /// Sets an explicit string-serialized enum override on a widget sub-theme field.
+    pub fn set_widget_str(&mut self, section: WidgetSection, field: &str, value: &str) {
+        self.set_nested_field(
+            section.key(),
+            field,
+            serde_json::Value::String(value.to_string()),
+        );
+    }
+
     /// Clears a single override field on a widget sub-theme.
     pub fn clear_widget_field(&mut self, section: WidgetSection, field: &str) {
         self.clear_nested_field(section.key(), field);
@@ -1149,6 +1159,7 @@ pub enum WidgetSection {
     TextInput,
     Checkbox,
     Toggle,
+    SegmentedControl,
     Slider,
     Panel,
     List,
@@ -1169,6 +1180,7 @@ impl WidgetSection {
         Self::TextInput,
         Self::Checkbox,
         Self::Toggle,
+        Self::SegmentedControl,
         Self::Slider,
         Self::Panel,
         Self::List,
@@ -1189,6 +1201,7 @@ impl WidgetSection {
             Self::TextInput => "text_input",
             Self::Checkbox => "checkbox",
             Self::Toggle => "toggle",
+            Self::SegmentedControl => "segmented_control",
             Self::Slider => "slider",
             Self::Panel => "panel",
             Self::List => "list",
@@ -1210,6 +1223,7 @@ impl WidgetSection {
             Self::TextInput => "Text Input",
             Self::Checkbox => "Checkbox",
             Self::Toggle => "Toggle",
+            Self::SegmentedControl => "Segmented Control",
             Self::Slider => "Slider",
             Self::Panel => "Panel",
             Self::List => "List",
@@ -1228,9 +1242,11 @@ impl WidgetSection {
     pub const fn category(self) -> WidgetCategory {
         match self {
             Self::Button | Self::Toolbar => WidgetCategory::Actions,
-            Self::TextInput | Self::Checkbox | Self::Toggle | Self::Slider => {
-                WidgetCategory::Inputs
-            }
+            Self::TextInput
+            | Self::Checkbox
+            | Self::Toggle
+            | Self::SegmentedControl
+            | Self::Slider => WidgetCategory::Inputs,
             Self::Panel | Self::Dialog => WidgetCategory::Containers,
             Self::Tabs => WidgetCategory::Navigation,
             Self::Menu | Self::Tooltip => WidgetCategory::Overlays,
@@ -1269,6 +1285,11 @@ pub enum WidgetFieldKind {
         bounds: Bounds,
         step: f32,
         precision: usize,
+    },
+    /// Editable string-serialized enum choice (`(serialized_value, display_label)`).
+    Choice {
+        selected: usize,
+        options: &'static [(&'static str, &'static str)],
     },
 }
 
@@ -1515,6 +1536,102 @@ pub fn widget_section_specs(
                     positive,
                     1.0,
                     0,
+                ),
+            ]
+        }
+        WidgetSection::SegmentedControl => {
+            const STYLE_OPTIONS: &[(&str, &str)] = &[
+                ("track", "Track (Sliding Pill)"),
+                ("joined", "Joined (Flush Capsule)"),
+            ];
+            let sc = &resolved.segmented_control;
+            let is_joined = sc.style == SegmentedControlStyle::Joined;
+            let default_border_w = if is_joined {
+                1.0
+            } else {
+                resolved.button.border_width
+            };
+            let default_track_pad = sc.track_padding.unwrap_or(2.0);
+            vec![
+                WidgetFieldSpec {
+                    field: "style",
+                    label: "Layout Style",
+                    kind: WidgetFieldKind::Choice {
+                        selected: usize::from(is_joined),
+                        options: STYLE_OPTIONS,
+                    },
+                },
+                col(
+                    "track_background",
+                    "Track Fill",
+                    sc.track_background.unwrap_or(c.background),
+                ),
+                col(
+                    "track_border",
+                    "Track Border",
+                    sc.track_border.unwrap_or(c.border),
+                ),
+                col(
+                    "active_background",
+                    "Active Fill",
+                    sc.active_background.unwrap_or(c.selection),
+                ),
+                col(
+                    "active_border",
+                    "Active Border",
+                    sc.active_border
+                        .unwrap_or_else(|| c.primary.with_alpha(0.55)),
+                ),
+                col(
+                    "active_text",
+                    "Active Ink",
+                    sc.active_text.unwrap_or(c.text),
+                ),
+                col(
+                    "inactive_text",
+                    "Inactive Ink",
+                    sc.inactive_text.unwrap_or(c.text_secondary),
+                ),
+                num(
+                    "padding_horizontal",
+                    "Segment Padding",
+                    sc.padding_horizontal
+                        .unwrap_or(resolved.button.padding_horizontal),
+                    4.0,
+                    28.0,
+                    NON_NEGATIVE,
+                    1.0,
+                    0,
+                ),
+                num(
+                    "border_width",
+                    "Border Width",
+                    sc.border_width.unwrap_or(default_border_w),
+                    0.0,
+                    4.0,
+                    NON_NEGATIVE,
+                    0.5,
+                    1,
+                ),
+                num(
+                    "track_padding",
+                    "Track Inset",
+                    default_track_pad,
+                    0.0,
+                    8.0,
+                    NON_NEGATIVE,
+                    0.5,
+                    1,
+                ),
+                num(
+                    "segment_gap",
+                    "Segment Gap",
+                    sc.segment_gap.unwrap_or(default_track_pad),
+                    0.0,
+                    12.0,
+                    NON_NEGATIVE,
+                    0.5,
+                    1,
                 ),
             ]
         }
@@ -3015,5 +3132,76 @@ mod tests {
         assert_eq!(doc.monospace_font_family, None);
         assert_eq!(doc.font_features, None);
         assert_eq!(doc.override_count(), 0);
+    }
+
+    #[test]
+    fn segmented_control_section_round_trips_joined_style_and_tokens() {
+        assert!(WidgetSection::ALL.contains(&WidgetSection::SegmentedControl));
+        assert_eq!(WidgetSection::SegmentedControl.key(), "segmented_control");
+
+        let mut doc = ThemeDocument::from_builtin("frosted");
+        let base_cfg = doc.resolve().expect("base resolves");
+        let base_specs = widget_section_specs(WidgetSection::SegmentedControl, &base_cfg);
+        let style_spec = base_specs
+            .iter()
+            .find(|s| s.field == "style")
+            .expect("style field spec");
+        assert!(
+            matches!(
+                style_spec.kind,
+                WidgetFieldKind::Choice { selected: 0, options }
+                    if options.len() == 2 && options[0].0 == "track" && options[1].0 == "joined"
+            ),
+            "expected Track/Joined Choice spec, got {:?}",
+            style_spec.kind
+        );
+
+        doc.set_widget_str(WidgetSection::SegmentedControl, "style", "joined");
+        doc.set_widget_f32(WidgetSection::SegmentedControl, "padding_horizontal", 14.0);
+        doc.set_widget_color(
+            WidgetSection::SegmentedControl,
+            "active_border",
+            Color::hex(0x114488),
+        );
+        assert_eq!(
+            doc.section_override_count(WidgetSection::SegmentedControl),
+            3
+        );
+
+        let toml_src = doc.to_source().expect("serialize toml");
+        assert!(toml_src.contains("[segmented_control]"));
+        assert!(toml_src.contains("style = \"joined\""));
+
+        let decoded = ThemeDocument::from_source("JoinedTest", ThemeFileFormat::Toml, &toml_src)
+            .expect("parse toml");
+        let resolved = decoded.resolve().expect("resolve config");
+        assert_eq!(
+            resolved.segmented_control.style,
+            SegmentedControlStyle::Joined
+        );
+        assert_eq!(resolved.segmented_control.padding_horizontal, Some(14.0));
+        assert_eq!(
+            resolved
+                .segmented_control
+                .active_border
+                .map(format_color_hex),
+            Some("#114488".to_string())
+        );
+
+        let joined_specs = widget_section_specs(WidgetSection::SegmentedControl, &resolved);
+        let joined_style = joined_specs
+            .iter()
+            .find(|s| s.field == "style")
+            .expect("style spec");
+        assert!(matches!(
+            joined_style.kind,
+            WidgetFieldKind::Choice { selected: 1, .. }
+        ));
+
+        doc.clear_section_overrides(WidgetSection::SegmentedControl);
+        assert_eq!(
+            doc.section_override_count(WidgetSection::SegmentedControl),
+            0
+        );
     }
 }

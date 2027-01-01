@@ -79,6 +79,7 @@ impl ThemeViewState {
         let provenance_banner = self.build_provenance_banner();
 
         let tab_bar = tabs(&["DNA", "Tokens", "Widgets"], &self.right_tab)
+            .label("Theme editor inspector")
             .build()
             .no_shrink();
 
@@ -769,6 +770,7 @@ impl ThemeViewState {
         let font_block = vstack([
             label("Font Family (empty = Inter)").caption().build(),
             text_input(&font_family_state)
+                .label("Font Family")
                 .placeholder("System (Inter)")
                 .on_change(clone!([self => st], move |text| {
                     let trimmed = text.trim().to_string();
@@ -792,6 +794,7 @@ impl ThemeViewState {
         let mono_block = vstack([
             label("Monospace Family (empty = System)").caption().build(),
             text_input(&mono_family_state)
+                .label("Monospace Family")
                 .placeholder("System (monospace)")
                 .on_change(clone!([self => st], move |text| {
                     let trimmed = text.trim().to_string();
@@ -866,6 +869,7 @@ impl ThemeViewState {
         let extra_tags_block = vstack([
             label("Extra OpenType Tags").caption().build(),
             text_input(&extra_tags_state)
+                .label("Extra OpenType Tags")
                 .placeholder("cv11, ss01, -cv05, salt=2")
                 .on_change(clone!([self => st], move |text| {
                     let parsed = parse_font_feature_tags(text);
@@ -1839,6 +1843,52 @@ impl ThemeViewState {
                         precision,
                         clone!([self => st], move |v| {
                             st.edit_doc(|d, _| d.set_widget_f32(section, field, v));
+                        }),
+                    );
+                    if overridden {
+                        rows.push(
+                            hstack([
+                                control.flex_fill(),
+                                Tooltip::new(format!("Reset {} to theme default", spec.label))
+                                    .trigger(
+                                        widgets::icon_button(
+                                            lumina_ui::WidgetIcons::builtin().undo,
+                                            format!("Reset {} to theme default", spec.label),
+                                        )
+                                        .size(13.0)
+                                        .color(tc.text_secondary)
+                                        .on_click(clone!([self => st], move || {
+                                            st.edit_doc(|d, _| d.clear_widget_field(section, field));
+                                        }))
+                                        .build(),
+                                    )
+                                    .build()
+                                    .no_shrink(),
+                            ])
+                            .gap(Space::Xs)
+                            .build(),
+                        );
+                    } else {
+                        rows.push(control);
+                    }
+                }
+                WidgetFieldKind::Choice { selected, options } => {
+                    if modified_only && !overridden {
+                        continue;
+                    }
+                    let sel_state = self
+                        .controls
+                        .select_index(&format!("widget_choice:{section:?}:{field}"), selected);
+                    let labels: Vec<&str> = options.iter().map(|(_, lbl)| *lbl).collect();
+                    rendered_any = true;
+                    let control = select_row(
+                        spec.label,
+                        &labels,
+                        &sel_state,
+                        clone!([self => st], move |idx| {
+                            if let Some(&(serialized, _)) = options.get(idx) {
+                                st.edit_doc(|d, _| d.set_widget_str(section, field, serialized));
+                            }
                         }),
                     );
                     if overridden {

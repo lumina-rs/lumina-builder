@@ -174,6 +174,7 @@ pub(super) fn item_icons_editor(
         };
         let handle = ctx.handle();
         let input = text_input(&state)
+            .label(format!("Icon for {item_label}"))
             .placeholder(format!("Icon for {item_label}"))
             .theme(ctx.theme)
             .on_change(clone!([setter => setter_clone], move |val| {
@@ -219,6 +220,7 @@ pub(super) fn optional_number_editor(
     if let Some(val) = value {
         let state = ctx.number_state(label_text, val);
         let input = widgets::number_input(&state)
+            .label(label_text)
             .range(bounds.min, bounds.max)
             .precision(precision)
             .step(step)
@@ -284,6 +286,7 @@ pub(super) fn optional_text_editor(
 
     let lbl = label(label_text).body().secondary().build();
     let input = text_input(&state)
+        .label(label_text)
         .placeholder(placeholder)
         .on_change({
             let handle = ctx.handle();
@@ -317,6 +320,7 @@ pub(super) fn optional_date_editor(
 
     let lbl = label(label_text).body().secondary().build();
     let picker = widgets::date_picker(&state)
+        .label(label_text)
         .key(format!("insp-{}-{label_text}", ctx.node_id))
         .placeholder(placeholder)
         .clearable(true)
@@ -444,6 +448,7 @@ pub(super) fn option_index_editor(
 
     let lbl = label(label_text).body().secondary().build();
     let sel = select_items_with_state(&select_opts, &sel_state)
+        .label(label_text)
         .theme(ctx.theme)
         .build()
         .fill_width();
@@ -479,6 +484,7 @@ pub(super) fn string_list_editor(
     for (i, item) in items.iter().enumerate() {
         let state = ctx.text_state(&format!("__list_{cache_prefix}_{i}__"), item);
         let input = text_input(&state)
+            .label(format!("{new_item_prefix} {}", i + 1))
             .on_change(clone!(
                 [handle, items_owned => snapshot],
                 move |new_text: &str| {
@@ -561,6 +567,7 @@ pub(super) fn table_columns_editor(ctx: NodeEditorCtx<'_>, columns: &[TableColum
         let w_state = ctx.number_state(&format!("__tbl_col_w_{i}__"), col.width);
 
         let h_input = text_input(&h_state)
+            .label(format!("Column {} header", i + 1))
             .placeholder("Header")
             .on_change({
                 let handle = ctx.handle();
@@ -579,6 +586,7 @@ pub(super) fn table_columns_editor(ctx: NodeEditorCtx<'_>, columns: &[TableColum
             .flex_fill();
 
         let w_input = widgets::number_input(&w_state)
+            .label(format!("Column {} width", i + 1))
             .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
             .step(10.0)
             .on_change({
@@ -691,6 +699,7 @@ pub(super) fn text_editor(
 
     let lbl = label(label_text).caption().build();
     let input = text_input(&state)
+        .label(label_text)
         .on_change({
             let handle = ctx.handle();
             let coalesce_key = format!("text:{}:{label_text}", ctx.node_id);
@@ -743,6 +752,7 @@ pub(super) fn number_editor_with_precision(
 
     let lbl = label(label_text).caption().build();
     let input = widgets::number_input(&state)
+        .label(label_text)
         .range(bounds.min, bounds.max)
         .precision(precision)
         .step(step)
@@ -771,6 +781,7 @@ pub(super) fn enum_editor(
 
     let lbl = label(label_text).caption().build();
     let sel = widgets::select_with_state(options, &sel_state)
+        .label(label_text)
         .on_change({
             let handle = ctx.handle();
             move |idx: usize, _label: &str| {
@@ -815,6 +826,7 @@ pub(super) fn name_editor(ctx: NodeEditorCtx<'_>, current_name: &str) -> View {
 
     let lbl = label("Name").caption().build();
     let input = text_input(&state)
+        .label("Widget name")
         .placeholder("(unnamed)")
         .on_change({
             let handle = ctx.handle();

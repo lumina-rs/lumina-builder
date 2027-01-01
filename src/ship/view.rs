@@ -841,6 +841,7 @@ impl DistributeViewState {
 
         // ── Crate Directory ─────────────────────────────────────────────
         let dir_input = widgets::text_input(&self.export_dir)
+            .label("Export Crate Directory")
             .key("distribute-export-dir")
             .placeholder("/path/to/exported-crate")
             .build()
@@ -1120,6 +1121,7 @@ impl DistributeViewState {
                 );
 
                 let cat_select = widgets::select_with_state(LINUX_CATEGORIES, &self.linux_cat)
+                    .label("Menu category")
                     .on_change(clone!([self => st], move |idx, lbl| {
                         st.linux_cat.set(Some(idx));
                         let cat = lbl.to_string();
@@ -1194,6 +1196,7 @@ impl DistributeViewState {
         let name_field = labeled_input(
             "App Name",
             widgets::text_input(&self.app_name)
+                .label("App Name")
                 .key("dist-app-name")
                 .placeholder("My App")
                 .on_change(clone!([self => st], move |val| {
@@ -1208,6 +1211,7 @@ impl DistributeViewState {
         let version_field = labeled_input(
             "Version",
             widgets::text_input(&self.app_version)
+                .label("Version")
                 .key("dist-app-version")
                 .placeholder("0.1.0")
                 .on_change(clone!([self => st], move |val| {
@@ -1222,6 +1226,7 @@ impl DistributeViewState {
         let mut id_children = vec![labeled_input(
             "Bundle Identifier",
             widgets::text_input(&self.bundle_id)
+                .label("Bundle Identifier")
                 .key("dist-bundle-id")
                 .placeholder("com.example.my-app")
                 .on_change(clone!([self => st], move |val| {
@@ -1239,6 +1244,7 @@ impl DistributeViewState {
         let desc_field = labeled_input(
             "Description",
             widgets::text_input(&self.app_description)
+                .label("Description")
                 .key("dist-description")
                 .placeholder("Short description for installers and metadata")
                 .on_change(clone!([self => st], move |val| {
@@ -1253,6 +1259,7 @@ impl DistributeViewState {
         let authors_field = labeled_input(
             "Authors (comma-separated)",
             widgets::text_input(&self.app_authors)
+                .label("Authors")
                 .key("dist-authors")
                 .placeholder("Jane Doe, Acme Studio")
                 .on_change(clone!([self => st], move |val| {
@@ -1304,6 +1311,7 @@ impl DistributeViewState {
                 labeled_input(
                     "Signing Identity (optional, \"-\" for ad-hoc)",
                     widgets::text_input(&self.macos_signing_identity)
+                        .label("Signing Identity")
                         .key("dist-macos-sign-id")
                         .placeholder("Developer ID Application: Name (TEAMID)")
                         .on_change(clone!([self => st], move |val| {
@@ -1319,6 +1327,7 @@ impl DistributeViewState {
                     labeled_input(
                         "API Key ID (recommended)",
                         widgets::text_input(&self.macos_api_key_id)
+                            .label("API Key ID")
                             .key("dist-macos-api-key-id")
                             .placeholder("ABC123DEF4")
                             .on_change(clone!([self => st], move |val| {
@@ -1334,6 +1343,7 @@ impl DistributeViewState {
                     labeled_input(
                         "API Issuer UUID",
                         widgets::text_input(&self.macos_api_issuer)
+                            .label("API Issuer UUID")
                             .key("dist-macos-api-issuer")
                             .placeholder("00000000-0000-0000-0000-000000000000")
                             .on_change(clone!([self => st], move |val| {
@@ -1366,6 +1376,7 @@ impl DistributeViewState {
                     labeled_input(
                         "Apple ID",
                         widgets::text_input(&self.macos_apple_id)
+                            .label("Apple ID")
                             .key("dist-macos-apple-id")
                             .placeholder("you@example.com")
                             .on_change(clone!([self => st], move |val| {
@@ -1381,6 +1392,7 @@ impl DistributeViewState {
                     labeled_input(
                         "Team ID",
                         widgets::text_input(&self.macos_team_id)
+                            .label("Team ID")
                             .key("dist-macos-team-id")
                             .placeholder("TEAMID")
                             .on_change(clone!([self => st], move |val| {
@@ -1423,6 +1435,7 @@ impl DistributeViewState {
                     labeled_input(
                         "Certificate Thumbprint",
                         widgets::text_input(&self.windows_thumbprint)
+                            .label("Certificate Thumbprint")
                             .key("dist-win-thumbprint")
                             .placeholder("SHA-1 / SHA-256 thumbprint")
                             .on_change(clone!([self => st], move |val| {
@@ -1437,6 +1450,7 @@ impl DistributeViewState {
                     labeled_input(
                         "Timestamp Server URL",
                         widgets::text_input(&self.windows_timestamp_url)
+                            .label("Timestamp Server URL")
                             .key("dist-win-timestamp")
                             .placeholder("http://timestamp.digicert.com")
                             .on_change(clone!([self => st], move |val| {

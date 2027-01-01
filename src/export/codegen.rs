@@ -3514,6 +3514,19 @@ pub(super) fn lumina_dep_version_req() -> String {
     )
 }
 
+/// Returns the minimum Cargo SemVer requirement for exported `lumina-ui`
+/// dependencies (raised to `"0.4.4"` on the `0.4` line because exported form
+/// controls use `0.4.4`'s pre-`.build()` `.label(...)` and `.a11y_label(...)`
+/// builders).
+pub(super) fn lumina_ui_dep_version_req() -> String {
+    let dep = lumina_dep_version_req();
+    if dep == "0.4" {
+        "0.4.4".to_string()
+    } else {
+        dep
+    }
+}
+
 fn lumina_dep_version_req_for(major: &str, minor: &str) -> String {
     if major == "0" {
         format!("0.{minor}")
@@ -3541,7 +3554,9 @@ fn cargo_toml(
     } else {
         dep_version.clone()
     };
-    let ui_dep_version = if (has_multi_window || uses_preserve_3d) && dep_version == "0.3" {
+    let ui_dep_version = if dep_version == "0.4" {
+        lumina_ui_dep_version_req()
+    } else if (has_multi_window || uses_preserve_3d) && dep_version == "0.3" {
         "0.3.5".to_string()
     } else {
         dep_version.clone()
@@ -4188,11 +4203,12 @@ mod tests {
         assert!(toml.contains("authors = [\"Ada <ada@example.com>\"]"));
         assert!(toml.contains("[workspace]"));
         let ver = lumina_dep_version_req();
+        let ui_ver = lumina_ui_dep_version_req();
         assert!(toml.contains(&format!(
             "lumina = {{ package = \"lumina-engine\", version = \"{ver}\", default-features = false }}"
         )));
         assert!(toml.contains(&format!(
-            "lumina-ui = {{ version = \"{ver}\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\"] }}"
+            "lumina-ui = {{ version = \"{ui_ver}\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\"] }}"
         )));
         assert!(toml.contains(
             "[features]\ndevtools = [\"lumina-ui/devtools\", \"lumina-ui/trace-capture\"]\ntrace-capture = [\"lumina-ui/trace-capture\"]\ntrace-viewer = [\"lumina-ui/trace-viewer\"]"

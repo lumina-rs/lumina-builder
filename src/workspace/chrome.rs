@@ -2516,6 +2516,7 @@ impl Workspace {
             .placement(OverlayAlignment::Top)
             .trigger(
                 widgets::select_with_state(&theme_names, &self.app_theme)
+                    .label("App theme")
                     .in_status_bar()
                     .on_change(clone!([self => ws], move |idx: usize, _label: &str| {
                         ws.select_status_bar_theme(idx, has_custom);

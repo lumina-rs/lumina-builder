@@ -3243,7 +3243,7 @@ mod tests {
             );
             let expected_dep = format!(
                 "lumina-ui = {{ version = \"{}\", default-features = false, features = [\"a11y\", \"app-runner\", \"clipboard\", \"default-fonts\", \"serde\"] }}",
-                codegen::lumina_dep_version_req()
+                codegen::lumina_ui_dep_version_req()
             );
             assert!(
                 generated.cargo_toml.contains(&expected_dep),

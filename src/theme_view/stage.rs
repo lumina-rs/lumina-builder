@@ -13,7 +13,7 @@ use lumina_ui::theme::{StyledText, TextTier, Theme, ThemeContext, contrast_ratio
 use lumina_ui::widgets::{
     self, BadgeVariant, ButtonVariant, ControlSize, IconSource, ScrollController, ScrollbarGutter,
     badge, checkbox, chip, icon, interactive_surface, panel, progress_bar, scroll_view,
-    select_with_state, slider, split_view, tabs, text_input, toggle,
+    segmented_control, select_with_state, slider, split_view, tabs, text_input, toggle,
 };
 use lumina_ui::{ThemeColorRole, ThemeConfig, ThemePolarity, best_ink};
 
@@ -1263,11 +1263,13 @@ impl ThemeViewState {
         let spec_toggle_on = self.controls.bool("spec_toggle_on", true);
         let spec_toggle_off = self.controls.bool("spec_toggle_off", false);
         let spec_tab = self.controls.usize("spec_tab", 0);
+        let spec_seg = self.controls.usize("spec_seg", 0);
         let spec_slider = self.controls.f32("spec_slider", 0.65);
 
         let input_and_toggles = if compact {
             vstack([
                 text_input(&spec_input)
+                    .label("Specimen search")
                     .placeholder("Search or filter\u{2026}")
                     .build()
                     .with_style(|s| s.width_percent(100.0).min_width(0.0)),
@@ -1288,6 +1290,7 @@ impl ThemeViewState {
         } else {
             hstack([
                 text_input(&spec_input)
+                    .label("Specimen search")
                     .min_width(225.0)
                     .placeholder("Search or filter\u{2026}")
                     .build()
@@ -1339,11 +1342,40 @@ impl ThemeViewState {
             .build()
         };
 
+        let tabs_view = tabs(&["General", "Access", "Tokens"], &spec_tab)
+            .label("Specimen tabs")
+            .build();
+        let seg_view = self.inspect_wrap(
+            segmented_control(&["List", "Grid", "Split"], &spec_seg)
+                .label("View mode")
+                .build(),
+            ThemeColorRole::Selection,
+            &[
+                ThemeColorRole::Selection,
+                ThemeColorRole::Primary,
+                ThemeColorRole::Border,
+            ],
+            WidgetSection::SegmentedControl,
+            enable_inspect,
+            pc.primary,
+        );
+        let tabs_and_seg = if compact {
+            vstack([tabs_view, seg_view]).gap(Space::Xs).build()
+        } else {
+            hstack([tabs_view, spacer().into(), seg_view])
+                .gap(Space::Sm)
+                .build()
+        };
+
         let form_controls = vstack([
-            tabs(&["General", "Access", "Tokens"], &spec_tab).build(),
+            tabs_and_seg,
             input_and_toggles,
             hstack([
-                slider(&spec_slider).range(0.0, 1.0).build().flex_fill(),
+                slider(&spec_slider)
+                    .label("Specimen progress")
+                    .range(0.0, 1.0)
+                    .build()
+                    .flex_fill(),
                 progress_bar(spec_slider.get())
                     .build()
                     .with_style(move |s| s.width(if compact { 88.0 } else { 120.0 })),

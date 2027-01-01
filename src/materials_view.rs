@@ -874,6 +874,7 @@ impl MaterialsViewState {
 
                 if is_renaming {
                     let input = widgets::text_input(&self.rename_buffer)
+                        .label("Material name")
                         .key(format!("mat-rename-{name}"))
                         .on_submit(clone!([self => st], move |_| st.commit_rename()))
                         .on_blur(clone!([self => st], move || st.commit_rename()))
@@ -1141,6 +1142,7 @@ impl MaterialsViewState {
         let backdrop_picker = Tooltip::new("Choose the test backdrop behind the preview card")
             .trigger(
                 select_with_state(StageBackdrop::LABELS, &self.backdrop_select)
+                    .label("Stage backdrop")
                     .on_change(clone!([self => st], move |idx, _| {
                         st.backdrop.set(StageBackdrop::from_index(idx));
                     }))
@@ -1207,6 +1209,7 @@ impl MaterialsViewState {
             )
             .trigger(
                 number_input(&self.card_radius)
+                    .label("Preview card radius")
                     .key("mat-card-radius")
                     .range(0.0, DEFAULT_CARD_H * 0.5)
                     .step(2.0)

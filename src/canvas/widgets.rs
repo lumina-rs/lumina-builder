@@ -284,7 +284,7 @@ pub(super) fn render_widget(
     children: Vec<View>,
     ctx: &RenderContext<'_>,
 ) -> View {
-    render_widget_with_validation(widget, style, children, ctx, None, None, false, false)
+    render_widget_with_validation(widget, style, children, ctx, None, None, None, false, false)
 }
 
 #[inline(never)]
@@ -295,6 +295,7 @@ pub(super) fn render_widget_with_validation(
     children: Vec<View>,
     ctx: &RenderContext<'_>,
     validation: Option<lumina_ui::ValidationResult>,
+    a11y_label: Option<&str>,
     shortcut_hint: Option<lumina::Shortcut>,
     is_active_route: bool,
     elevated_panel: bool,
@@ -307,6 +308,7 @@ pub(super) fn render_widget_with_validation(
                 children,
                 ctx,
                 validation,
+                a11y_label,
                 shortcut_hint,
                 is_active_route,
                 elevated_panel,
@@ -319,6 +321,7 @@ pub(super) fn render_widget_with_validation(
         children,
         ctx,
         validation,
+        a11y_label,
         shortcut_hint,
         is_active_route,
         elevated_panel,
@@ -333,6 +336,7 @@ fn render_widget_with_validation_inner(
     children: Vec<View>,
     ctx: &RenderContext<'_>,
     validation: Option<lumina_ui::ValidationResult>,
+    a11y_label: Option<&str>,
     shortcut_hint: Option<lumina::Shortcut>,
     is_active_route: bool,
     elevated_panel: bool,
@@ -383,6 +387,7 @@ fn render_widget_with_validation_inner(
             style,
             ctx,
             validation,
+            a11y_label,
             shortcut_hint,
             is_active_route,
         ),
@@ -404,9 +409,14 @@ fn render_widget_with_validation_inner(
         | Widget::Menu { .. }
         | Widget::Breadcrumb { .. }
         | Widget::MenuBar { .. }
-        | Widget::Custom { .. } => {
-            render_display_and_chrome_widget(widget, style, ctx, shortcut_hint, is_active_route)
-        }
+        | Widget::Custom { .. } => render_display_and_chrome_widget(
+            widget,
+            style,
+            ctx,
+            a11y_label,
+            shortcut_hint,
+            is_active_route,
+        ),
 
         Widget::Table {
             columns,
@@ -529,6 +539,7 @@ fn render_input_widget(
     style: &NodeStyle,
     ctx: &RenderContext<'_>,
     validation: Option<lumina_ui::ValidationResult>,
+    a11y_label: Option<&str>,
     shortcut_hint: Option<lumina::Shortcut>,
     is_active_route: bool,
 ) -> View {
@@ -551,17 +562,29 @@ fn render_input_widget(
         Widget::Checkbox {
             label: lbl,
             checked,
-        } => widgets::checkbox(*checked, lbl).theme(theme).build(),
+        } => {
+            let mut w = widgets::checkbox(*checked, lbl).theme(theme);
+            if let Some(a11y) = a11y_label {
+                w = w.a11y_label(a11y);
+            }
+            w.build()
+        }
         Widget::Toggle { label: lbl, on } => {
             let sig = Signal::new(*on);
-            widgets::toggle(&sig, lbl).theme(theme).build()
+            let mut w = widgets::toggle(&sig, lbl).theme(theme);
+            if let Some(a11y) = a11y_label {
+                w = w.a11y_label(a11y);
+            }
+            w.build()
         }
         Widget::RadioGroup { options, selected } => {
             let sig = Signal::new(*selected);
             let option_refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
-            widgets::radio_group(&option_refs, &sig)
-                .theme(theme)
-                .build()
+            let mut w = widgets::radio_group(&option_refs, &sig).theme(theme);
+            if let Some(a11y) = a11y_label {
+                w = w.label(a11y);
+            }
+            w.build()
         }
         Widget::SegmentedControl {
             options,
@@ -594,7 +617,9 @@ fn render_input_widget(
                     .collect();
                 sc = sc.icons(resolved);
             }
-            if let Some(lbl) = label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(lbl) =
+                a11y_label.or_else(|| label.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            {
                 sc = sc.label(lbl);
             }
             sc.build()
@@ -607,6 +632,9 @@ fn render_input_widget(
         } => {
             let sig = Signal::new(*value);
             let mut s = widgets::slider(&sig).range(*min, *max).theme(theme);
+            if let Some(a11y) = a11y_label {
+                s = s.label(a11y);
+            }
             if let Some(st) = step {
                 s = s.step(*st);
             }
@@ -623,6 +651,9 @@ fn render_input_widget(
         } => {
             let state = TextFieldState::new(value);
             let mut ti = widgets::text_input(&state).theme(theme);
+            if let Some(a11y) = a11y_label {
+                ti = ti.label(a11y);
+            }
             if !placeholder.is_empty() {
                 ti = ti.placeholder(placeholder);
             }
@@ -667,6 +698,9 @@ fn render_input_widget(
         } => {
             let state = TextFieldState::new(value);
             let mut ta = widgets::text_area(&state).theme(theme);
+            if let Some(a11y) = a11y_label {
+                ta = ta.label(a11y);
+            }
             if !placeholder.is_empty() {
                 ta = ta.placeholder(placeholder);
             }
@@ -693,6 +727,9 @@ fn render_input_widget(
         } => {
             let state = NumberInputState::new(*value);
             let mut ni = widgets::number_input(&state).theme(theme);
+            if let Some(a11y) = a11y_label {
+                ni = ni.label(a11y);
+            }
             if let Some(st) = step {
                 ni = ni.step(*st);
             }
@@ -726,6 +763,7 @@ fn render_input_widget(
             min_date.as_deref(),
             max_date.as_deref(),
             validation,
+            a11y_label,
             theme,
         ),
         Widget::Calendar {
@@ -748,6 +786,7 @@ fn render_input_widget(
             *calendar_system,
             min_date.as_deref(),
             max_date.as_deref(),
+            a11y_label,
             theme,
         ),
         Widget::Select {
@@ -757,6 +796,9 @@ fn render_input_widget(
         } => {
             let option_refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
             let mut sel = widgets::select_static(&option_refs, *selected).theme(theme);
+            if let Some(a11y) = a11y_label {
+                sel = sel.label(a11y);
+            }
             if let Some(v) = validation {
                 sel = sel.validation(v);
             }
@@ -789,6 +831,7 @@ fn render_input_widget(
                 *max_visible_chips,
                 explicit_width,
                 validation,
+                a11y_label,
                 theme,
             )
         }
@@ -801,6 +844,7 @@ fn render_display_and_chrome_widget(
     widget: &Widget,
     style: &NodeStyle,
     ctx: &RenderContext<'_>,
+    a11y_label: Option<&str>,
     shortcut_hint: Option<lumina::Shortcut>,
     is_active_route: bool,
 ) -> View {
@@ -835,7 +879,11 @@ fn render_display_and_chrome_widget(
         Widget::Tabs { labels, active } => {
             let sig = Signal::new(*active);
             let label_refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
-            widgets::tabs(&label_refs, &sig).theme(theme).build()
+            let mut w = widgets::tabs(&label_refs, &sig).theme(theme);
+            if let Some(a11y) = a11y_label {
+                w = w.label(a11y);
+            }
+            w.build()
         }
         Widget::ProgressBar {
             value,

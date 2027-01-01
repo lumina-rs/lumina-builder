@@ -79,6 +79,7 @@ pub(super) fn slider_row(
     let header = hstack(header_items).gap(Space::Xs).build().fill_width();
 
     let s = widgets::slider(&sig)
+        .label(spec.label)
         .key(spec.slider_key)
         .range(slider_min, slider_max)
         .on_change({
@@ -94,6 +95,7 @@ pub(super) fn slider_row(
 
     let bounds = spec.bounds;
     let ni = widgets::number_input(&num)
+        .label(spec.label)
         .range(bounds.min, bounds.max)
         .step(if spec.precision == 0 {
             1.0
@@ -186,6 +188,7 @@ pub(super) fn dimension_editor(
     let has_numeric_value = matches!(mode_idx, 2 | 3);
 
     let mode_select = select_items_with_state(&options, &mode_state)
+        .label(format!("{label_text} unit"))
         .theme(ctx.theme)
         .build()
         .flex_fill();
@@ -193,6 +196,7 @@ pub(super) fn dimension_editor(
     let row = if has_numeric_value {
         let handle = ctx.handle();
         let ni = widgets::number_input(&val_num)
+            .label(label_text)
             .range(NUMBER.min, NUMBER.max)
             .step(1.0)
             .on_change(clone!([mode_state], move |val: f32| {
@@ -220,6 +224,7 @@ pub(super) fn dimension_editor(
 fn token_select_row(
     ctx: NodeEditorCtx<'_>,
     cache_key: &str,
+    a11y_label: &str,
     bound: Option<&str>,
     entries: &[(String, String)],
     on_select_token: impl Fn(Option<String>) + Clone + 'static,
@@ -242,6 +247,7 @@ fn token_select_row(
 
     let sel_state = ctx.select_state(&format!("__tok_sel_{cache_key}__"), selected_idx);
     select_items_with_state(&options, &sel_state)
+        .label(a11y_label)
         .theme(ctx.theme)
         .build()
         .fill_width()
@@ -303,23 +309,30 @@ pub(super) fn edges_editor(
             (name, disp)
         })
         .collect();
-    let tok_picker = token_select_row(ctx, label_text, bound_token, &spacing_entries, {
-        let handle = ctx.handle();
-        let current_px = top;
-        move |tok| {
-            handle.update_style(move |style| {
-                if let Some(name) = tok {
-                    token_updater(style, Some(name));
-                    updater(style, None);
-                } else {
-                    token_updater(style, None);
-                    if current_px > 0.001 {
-                        updater(style, Some(Edges::Uniform(current_px)));
+    let tok_picker = token_select_row(
+        ctx,
+        label_text,
+        &format!("{label_text} token"),
+        bound_token,
+        &spacing_entries,
+        {
+            let handle = ctx.handle();
+            let current_px = top;
+            move |tok| {
+                handle.update_style(move |style| {
+                    if let Some(name) = tok {
+                        token_updater(style, Some(name));
+                        updater(style, None);
+                    } else {
+                        token_updater(style, None);
+                        if current_px > 0.001 {
+                            updater(style, Some(Edges::Uniform(current_px)));
+                        }
                     }
-                }
-            });
-        }
-    });
+                });
+            }
+        },
+    );
 
     // Anchor the Individual checkbox and optional Clear button in a fixed header
     // row so toggling between uniform and per-side modes never jumps vertically.
@@ -403,6 +416,7 @@ pub(super) fn edges_editor(
             let handle = ctx.handle();
             let label_t = label_text.to_string();
             let ni = widgets::number_input(&num)
+                .label(format!("{label_text} {name}"))
                 .range(NUMBER.min, NUMBER.max)
                 .step(1.0)
                 .on_change(clone!([ctx.cache => cache_ref], move |_val: f32| {
@@ -459,6 +473,7 @@ pub(super) fn edges_editor(
         // Uniform: single number input
         let num = ctx.number_state(&format!("__edges_{label_text}_uniform__"), top);
         let ni = widgets::number_input(&num)
+            .label(label_text)
             .range(NUMBER.min, NUMBER.max)
             .step(1.0)
             .on_change({
@@ -560,6 +575,7 @@ pub(super) fn color_editor(
     let tok_picker = token_select_row(
         ctx,
         &format!("color_{label_text}"),
+        &format!("{label_text} token"),
         bound_token,
         &color_entries,
         {
@@ -778,6 +794,7 @@ pub(super) fn border_editor(
         for (i, (edge_label, side_slug)) in EDGES.into_iter().enumerate() {
             let num_state = ctx.number_state(&format!("__style_border_w_{i}__"), widths[i]);
             let ni = widgets::number_input(&num_state)
+                .label(format!("Border {edge_label} width"))
                 .key(format!("style-border-{side_slug}-w"))
                 .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
                 .step(0.5)
@@ -896,6 +913,7 @@ pub(super) fn style_select_editor(
     let lbl = label(label_text).caption().build();
 
     let sel = select_items_with_state(&options, &sel_state)
+        .label(label_text)
         .theme(ctx.theme)
         .build()
         .fill_width();
@@ -1150,6 +1168,7 @@ pub(super) fn material_picker_row(
     let sel_state = ctx.select_state("__style_material__", selected_idx);
 
     let picker = select_items_with_state(&options, &sel_state)
+        .label("Material")
         .build()
         .fill_width();
 
@@ -1426,6 +1445,7 @@ pub(super) fn texture_mask_editor(
     // Source path
     let src_state = ctx.text_state("__style_texture_mask_source__", &mask.source);
     let src_input = widgets::text_input(&src_state)
+        .label("Mask Source")
         .key("style-texture-mask-source")
         .placeholder("assets/mask.png")
         .on_change({
@@ -1470,6 +1490,7 @@ pub(super) fn texture_mask_editor(
         vstack(vec![
             label("Mask Fit").caption().build(),
             select_items_with_state(&fit_opts, &fit_state)
+                .label("Mask Fit")
                 .build()
                 .key("style-texture-mask-fit")
                 .fill_width(),
@@ -1502,6 +1523,7 @@ pub(super) fn texture_mask_editor(
         vstack(vec![
             label("Mask Mode").caption().build(),
             select_items_with_state(&mode_opts, &mode_state)
+                .label("Mask Mode")
                 .build()
                 .key("style-texture-mask-mode")
                 .fill_width(),
@@ -1534,6 +1556,7 @@ pub(super) fn texture_mask_editor(
     let blur_num = ctx.number_state("__style_texture_mask_blur__", mask.blur_radius);
     let blur_sig = blur_num.signal();
     let blur_slider = widgets::slider(&blur_sig)
+        .label("Mask Blur")
         .key("style-texture-mask-blur")
         .range(MASK_BLUR_RADIUS.min, MASK_BLUR_RADIUS.max)
         .on_change({
@@ -1550,6 +1573,7 @@ pub(super) fn texture_mask_editor(
         .build()
         .flex_fill();
     let blur_input = widgets::number_input(&blur_num)
+        .label("Mask Blur")
         .range(MASK_BLUR_RADIUS.min, MASK_BLUR_RADIUS.max)
         .step(1.0)
         .precision(1)
@@ -1585,6 +1609,7 @@ pub(super) fn texture_mask_editor(
     let ox_cell = vstack(vec![
         label("Offset X").caption().build(),
         widgets::number_input(&ox_num)
+            .label("Mask Offset X")
             .key("style-texture-mask-offset-x")
             .range(NUMBER.min, NUMBER.max)
             .step(1.0)
@@ -1609,6 +1634,7 @@ pub(super) fn texture_mask_editor(
     let oy_cell = vstack(vec![
         label("Offset Y").caption().build(),
         widgets::number_input(&oy_num)
+            .label("Mask Offset Y")
             .key("style-texture-mask-offset-y")
             .range(NUMBER.min, NUMBER.max)
             .step(1.0)
@@ -1722,6 +1748,7 @@ fn build_three_d_section_rows(
                 .trigger(label("Perspective Depth").caption().build())
                 .build(),
                 select_items_with_state(&depth_opts, &depth_sel_state)
+                    .label("Perspective Depth")
                     .theme(theme)
                     .build()
                     .key("style-3d-perspective-preset")
@@ -1739,6 +1766,7 @@ fn build_three_d_section_rows(
                     label("Pixels").caption().build(),
                     spacer().into(),
                     widgets::number_input(&depth_num)
+                        .label("Perspective Depth (px)")
                         .key("style-3d-perspective-px")
                         .range(100.0, 4000.0)
                         .step(50.0)
@@ -1781,6 +1809,7 @@ fn build_three_d_section_rows(
             let ox_cell = vstack(vec![
                 label("Horizontal %").caption().build(),
                 widgets::number_input(&ox_num)
+                    .label("Transform Origin Horizontal %")
                     .key("style-3d-origin-x")
                     .range(0.0, 100.0)
                     .step(5.0)
@@ -1809,6 +1838,7 @@ fn build_three_d_section_rows(
             let oy_cell = vstack(vec![
                 label("Vertical %").caption().build(),
                 widgets::number_input(&oy_num)
+                    .label("Transform Origin Vertical %")
                     .key("style-3d-origin-y")
                     .range(0.0, 100.0)
                     .step(5.0)
@@ -1898,6 +1928,7 @@ fn build_three_d_section_rows(
                 .trigger(label(caption).caption().build())
                 .build(),
             widgets::number_input(&num)
+                .label(caption)
                 .key(view_key)
                 .range(lo, hi)
                 .step(step)
@@ -2143,13 +2174,19 @@ pub(super) fn build_style_editors(
                 if let Some(ref tok) = style.tokens.gap {
                     gap_hdr.push(token_pill(tok, theme));
                 }
-                let gap_picker =
-                    token_select_row(ctx, "gap", style.tokens.gap.as_deref(), &spacing_entries, {
+                let gap_picker = token_select_row(
+                    ctx,
+                    "gap",
+                    "Gap token",
+                    style.tokens.gap.as_deref(),
+                    &spacing_entries,
+                    {
                         let handle = ctx.handle();
                         move |tok| {
                             handle.update_style(move |s| s.tokens.gap = tok);
                         }
-                    });
+                    },
+                );
                 rows.push(
                     vstack(vec![
                         hstack(gap_hdr).gap(Space::Xs).build().fill_width(),
@@ -2292,6 +2329,7 @@ pub(super) fn build_style_editors(
             let opacity_tok_picker = token_select_row(
                 ctx,
                 "opacity",
+                "Opacity token",
                 style.tokens.opacity.as_deref(),
                 &opacity_entries,
                 {
@@ -2328,6 +2366,7 @@ pub(super) fn build_style_editors(
             let radius_tok_picker = token_select_row(
                 ctx,
                 "corner_radius",
+                "Corner radius token",
                 style.tokens.corner_radius.as_deref(),
                 &radius_entries,
                 {
@@ -2479,6 +2518,7 @@ pub(super) fn build_style_editors(
                 let font_size = vstack(vec![
                     hstack(fs_header).gap(Space::Xs).build().fill_width(),
                     widgets::number_input(&fs_num)
+                        .label("Font Size")
                         .range(FONT_SIZE.min, FONT_SIZE.max)
                         .precision(1)
                         .step(1.0)
@@ -2557,6 +2597,7 @@ pub(super) fn build_style_editors(
                         vstack(vec![
                             hstack(ls_header).gap(Space::Xs).build().fill_width(),
                             widgets::number_input(&ls_num)
+                                .label("Letter Spacing")
                                 .range(-4.0, 16.0)
                                 .step(0.1)
                                 .precision(2)
@@ -2683,6 +2724,7 @@ pub(super) fn build_style_editors(
                                     .build()
                                     .fill_width(),
                                     widgets::number_input(&num_state)
+                                        .label(axis_label)
                                         .range(min_v, max_v)
                                         .step(step_v)
                                         .precision(prec)
@@ -2726,6 +2768,7 @@ pub(super) fn build_style_editors(
                         let sel_state = ctx.select_state("__style_font_var_add__", 0);
                         axis_rows.push(
                             select_items_with_state(&opts, &sel_state)
+                                .label("Add Variable Font Axis")
                                 .theme(theme)
                                 .build()
                                 .fill_width(),

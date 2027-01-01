@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Theme Editor `SegmentedControlTheme` & `SegmentedControlStyle::Joined` parity (`theme_editor`, `theme_view`):**
+  - Added **Segmented Control** (`segmented_control`) to the Theme Editor's **Widgets** tab with a **Layout Style** (`Track (Sliding Pill)` / `Joined (Flush Capsule)`) picker plus track/active color and spacing/border token overrides, and added a live interactive `SegmentedControl` to the Theme Editor Specimen stage with click-to-inspect provenance.
+- **Screen-reader labels across Builder's own panels (`editor_ui`, `preferences_dialog`, `inspector`, `token_inspector`, `ship`, `theme_view`):**
+  - Adopted `lumina-ui 0.4.4`'s `.label(...)` and `.a11y_label(...)` builders across shared row helpers (`slider_num_row`, `toggle_row`, `select_row`), Preferences, the Property/Style/Section Inspectors, the Token Inspector, Build & Distribute, and the Theme Editor so two-column and stacked controls publish explicit accessible names to screen readers.
+
+### Fixed
+- **Validated form-input accessibility labels in exported codegen, Live Preview, and Canvas (`export`, `preview`, `canvas`, `widget_render`, `Cargo.toml`):**
+  - Updated Rust export codegen, Live Preview, and Canvas builders to emit/apply `.label(...)` before `.build()` on `TextInput`, `TextArea`, `NumberInput`, `Select`, `Combobox`, `DatePicker`, `Calendar`, `Slider`, `RadioGroup`, `Tabs`, and `SegmentedControl` — and `.a11y_label(...)` before `.build()` on `Toggle` and `Checkbox` — so accessible names attach directly to the inner semantic control (`Role::TextField` / `Role::ComboBox` / `Role::Switch` / `Role::Checkbox`) even when validation wraps the input in an error-drawer container, without emitting duplicate post-`.build()` `.label(...)` calls.
+  - Bumped `lumina-builder`'s `lumina-ui` dependency and exported `Cargo.toml` version floor to `0.4.4`.
+
 ## [0.4.3] - 2026-12-30
 
 ### Added

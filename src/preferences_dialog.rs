@@ -633,6 +633,7 @@ impl PreferencesState {
         items.push(pref_row_resettable(
             "Builder Theme",
             widgets::select_with_state(&theme_labels, &self.builder_theme)
+                .label("Builder Theme")
                 .on_change(clone!(
                     [self.live => live, self.theme_file_path => path_field],
                     move |idx, _| {
@@ -664,6 +665,7 @@ impl PreferencesState {
 
         if active_theme_idx == BuilderTheme::CUSTOM_FILE_INDEX {
             let path_input = widgets::text_input(&self.theme_file_path)
+                .label("Theme File")
                 .placeholder("/path/to/my.theme.toml or .json")
                 .on_change(clone!([self.live => live], move |text: &str| {
                     live.set_builder_theme(BuilderTheme::File(text.to_string()));
@@ -787,6 +789,7 @@ impl PreferencesState {
         items.push(pref_row_resettable(
             "UI Size",
             widgets::select_with_state(&size_labels, &self.size)
+                .label("UI Size")
                 .on_change(clone!(
                     [self.live => live],
                     move |idx, _| live.set_size(SizePreset::from_index(idx))
@@ -815,6 +818,7 @@ impl PreferencesState {
             items.push(pref_row_resettable(
                 "Color Scheme",
                 widgets::select_with_state(&scheme_labels, &self.scheme)
+                    .label("Color Scheme")
                     .on_change(clone!(
                         [self.live => live],
                         move |idx, _| live.set_scheme(&SchemePreference::from_index(idx))
@@ -904,6 +908,7 @@ impl PreferencesState {
             "Backdrop color behind artboards on the Screens canvas.",
             "prefs-tip-canvas-bg",
             widgets::select_with_state(&bg_labels, &self.canvas_bg)
+                .label("Canvas Background")
                 .on_change(clone!(
                     [self.live => live, self.canvas_bg_swatch => swatch],
                     move |idx, _| {
@@ -964,6 +969,7 @@ impl PreferencesState {
             "Hover delay before toolbar and control tooltips appear.",
             "prefs-tip-tooltip-delay",
             widgets::number_input(&self.tooltip_delay_ms)
+                .label("Tooltip delay (ms)")
                 .key("prefs-tooltip-delay")
                 .range(MIN_TOOLTIP_DELAY_MS as f32, MAX_TOOLTIP_DELAY_MS as f32)
                 .step(50.0)
@@ -1000,6 +1006,7 @@ impl PreferencesState {
         let _ = self.settings_revision.get();
 
         let dir_input = widgets::text_input(&self.save_dir)
+            .label("Default Save Directory")
             .key("prefs-save-dir")
             .placeholder("Documents/Lumina Projects")
             .build()
@@ -1064,6 +1071,7 @@ impl PreferencesState {
             .build();
 
         let export_dir_input = widgets::text_input(&self.export_dir)
+            .label("Default Export Directory")
             .key("prefs-export-dir")
             .placeholder("Same as project directory (default)")
             .build()
@@ -1304,6 +1312,7 @@ impl PreferencesState {
             pref_row_resettable(
                 "Max interval (s)",
                 widgets::number_input(&self.autosave_interval_secs)
+                    .label("Max interval (s)")
                     .key("prefs-autosave-interval")
                     .range(
                         MIN_AUTOSAVE_INTERVAL_SECS as f32,
@@ -1337,6 +1346,7 @@ impl PreferencesState {
             "Prune unrecovered crash drafts older than this many days on startup (0 = keep forever).",
             "prefs-tip-recovery-retention",
             widgets::number_input(&self.recovery_retention_days)
+                .label("Draft retention (days)")
                 .key("prefs-recovery-retention")
                 .range(0.0, MAX_RECOVERY_RETENTION_DAYS as f32)
                 .step(1.0)
@@ -1359,7 +1369,9 @@ impl PreferencesState {
             "Default theme format",
             "Serialization format used when customizing a built-in theme in a project.",
             "prefs-tip-theme-format",
-            widgets::select_with_state(&theme_fmt_labels, &self.default_theme_format).build(),
+            widgets::select_with_state(&theme_fmt_labels, &self.default_theme_format)
+                .label("Default theme format")
+                .build(),
             tc.text_secondary,
             small,
             field_reset_btn(
@@ -1400,6 +1412,7 @@ impl PreferencesState {
             items.push(pref_row_resettable(
                 "Max snapshots",
                 widgets::number_input(&self.max_history_snapshots)
+                    .label("Max snapshots")
                     .key("prefs-max-history-snapshots")
                     .range(MIN_HISTORY_SNAPSHOTS as f32, MAX_HISTORY_SNAPSHOTS as f32)
                     .step(5.0)
@@ -1576,6 +1589,7 @@ impl PreferencesState {
             pref_row_resettable(
                 "Default zoom (%)",
                 widgets::number_input(&self.default_zoom)
+                    .label("Default zoom (%)")
                     .key("prefs-default-zoom")
                     .range(
                         crate::canvas::MIN_ZOOM * 100.0,
@@ -1640,6 +1654,7 @@ impl PreferencesState {
                 "Base grid cell size at 100% zoom. Scales cleanly by powers of 2 as you zoom in or out.",
                 "prefs-tip-grid-spacing",
                 widgets::number_input(&self.grid_spacing)
+                    .label("Grid spacing (px)")
                     .key("prefs-grid-spacing")
                     .range(MIN_GRID_SPACING, MAX_GRID_SPACING)
                     .step(4.0)
@@ -1753,7 +1768,9 @@ impl PreferencesState {
                 "Default WCAG level",
                 "Initial conformance target when opening the Accessibility Report.",
                 "prefs-tip-wcag-level",
-                widgets::select_with_state(&wcag_labels, &self.default_wcag_level).build(),
+                widgets::select_with_state(&wcag_labels, &self.default_wcag_level)
+                    .label("Default WCAG level")
+                    .build(),
                 tc.text_secondary,
                 small,
                 field_reset_btn(
@@ -1837,6 +1854,7 @@ impl PreferencesState {
                 "Reverse-DNS organization prefix used when initializing new Distribute bundle IDs.",
                 "prefs-tip-bundle-prefix",
                 widgets::text_input(&self.default_bundle_id_prefix)
+                    .label("Bundle ID prefix")
                     .key("prefs-bundle-id-prefix")
                     .placeholder(DEFAULT_BUNDLE_ID_PREFIX)
                     .build(),
@@ -1856,6 +1874,7 @@ impl PreferencesState {
                 "Prefilled as Cargo package authors when opening Distribute on a project without authors.",
                 "prefs-tip-default-author",
                 widgets::text_input(&self.default_author)
+                    .label("Default author(s)")
                     .key("prefs-default-author")
                     .placeholder("Your Name <you@example.com>")
                     .build(),
@@ -1873,6 +1892,7 @@ impl PreferencesState {
                 "Default code-signing identity name (non-secret) prefilled in Distribute for macOS builds.",
                 "prefs-tip-macos-signing",
                 widgets::text_input(&self.default_macos_signing_identity)
+                    .label("macOS Signing ID")
                     .key("prefs-macos-signing-id")
                     .placeholder("Developer ID Application: …")
                     .build(),
@@ -1892,6 +1912,7 @@ impl PreferencesState {
                 "Default Apple ID email (non-secret) prefilled for macOS notarization.",
                 "prefs-tip-macos-apple-id",
                 widgets::text_input(&self.default_macos_apple_id)
+                    .label("macOS Apple ID")
                     .key("prefs-macos-apple-id")
                     .placeholder("dev@example.com")
                     .build(),
@@ -1911,6 +1932,7 @@ impl PreferencesState {
                 "Default 10-character Apple Developer Team ID prefilled for macOS notarization.",
                 "prefs-tip-macos-team-id",
                 widgets::text_input(&self.default_macos_team_id)
+                    .label("macOS Team ID")
                     .key("prefs-macos-team-id")
                     .placeholder("ABCDE12345")
                     .build(),
@@ -1930,6 +1952,7 @@ impl PreferencesState {
                 "Default App Store Connect API Key ID (non-secret) prefilled for macOS notarization.",
                 "prefs-tip-macos-api-key-id",
                 widgets::text_input(&self.default_macos_api_key_id)
+                    .label("macOS API Key ID")
                     .key("prefs-macos-api-key-id")
                     .placeholder("ABC123DEF4")
                     .build(),
@@ -1949,6 +1972,7 @@ impl PreferencesState {
                 "Default App Store Connect API Issuer UUID (non-secret) prefilled for macOS notarization.",
                 "prefs-tip-macos-api-issuer",
                 widgets::text_input(&self.default_macos_api_issuer)
+                    .label("macOS API Issuer")
                     .key("prefs-macos-api-issuer")
                     .placeholder("00000000-0000-0000-0000-000000000000")
                     .build(),
@@ -1968,6 +1992,7 @@ impl PreferencesState {
                 "Default Authenticode RFC-3161 timestamp server URL prefilled for Windows code signing.",
                 "prefs-tip-win-ts-url",
                 widgets::text_input(&self.default_windows_timestamp_url)
+                    .label("Windows Timestamp")
                     .key("prefs-win-timestamp-url")
                     .placeholder("http://timestamp.digicert.com")
                     .build(),
@@ -1993,6 +2018,7 @@ impl PreferencesState {
                 "Default host:port prefilled in the Live Connect address bar.",
                 "prefs-tip-live-connect-addr",
                 widgets::text_input(&self.default_live_connect_address)
+                    .label("Default Live Connect address")
                     .key("prefs-live-connect-addr")
                     .placeholder(DEFAULT_LIVE_CONNECT_ADDRESS)
                     .build(),
@@ -2663,6 +2689,35 @@ mod tests {
                 .view_by_key(key)
                 .unwrap_or_else(|| panic!("expected developer reset button {key}"));
             assert!(b.width > 16.0 && b.height > 12.0, "{key} collapsed: {b:?}");
+        }
+    }
+
+    #[test]
+    fn preferences_form_controls_publish_explicit_screen_reader_names() {
+        use lumina::Role;
+
+        let settings = Settings::default();
+        let state = PreferencesState::new(&settings, LiveAppearance::from_settings(&settings));
+
+        for cat in 0..=3 {
+            state.select_category(cat);
+            let mut tree = ViewTree::new(state.build_dialog()).expect("prefs tree");
+            tree.compute_layout_with_text(1400.0, 900.0, &mut FlatMeasurer)
+                .expect("layout");
+            let mut unnamed = Vec::new();
+            tree.for_each_view(|v| {
+                let a11y = v.a11y();
+                if matches!(a11y.role, Role::ComboBox | Role::TextField | Role::Switch) {
+                    let lbl = a11y.label.as_deref().unwrap_or("").trim();
+                    if lbl.is_empty() || lbl == "Select" {
+                        unnamed.push((a11y.role, v.get_key().map(str::to_string)));
+                    }
+                }
+            });
+            assert!(
+                unnamed.is_empty(),
+                "Preferences category {cat} has unnamed form controls: {unnamed:?}"
+            );
         }
     }
 }

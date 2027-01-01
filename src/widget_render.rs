@@ -45,6 +45,30 @@ pub(crate) enum WidgetRenderMode {
     LivePreview,
 }
 
+/// Returns `true` when this widget consumes `node.accessibility.effective_label()`
+/// directly on its `lumina-ui` builder before `.build()` (via `.label(...)` or
+/// `.a11y_label(...)`), so post-`.build()` accessibility wiring must not attach
+/// a duplicate or mis-targeted `.label(...)` to the outer `View` (such as a
+/// validation error-drawer column).
+pub(crate) fn widget_consumes_a11y_label(widget: &Widget) -> bool {
+    matches!(
+        widget,
+        Widget::TextInput { .. }
+            | Widget::TextArea { .. }
+            | Widget::NumberInput { .. }
+            | Widget::Select { .. }
+            | Widget::Combobox { .. }
+            | Widget::DatePicker { .. }
+            | Widget::Calendar { .. }
+            | Widget::Slider { .. }
+            | Widget::RadioGroup { .. }
+            | Widget::Tabs { .. }
+            | Widget::SegmentedControl { .. }
+            | Widget::Toggle { .. }
+            | Widget::Checkbox { .. }
+    )
+}
+
 /// Shared read-only environment needed by both Canvas and Preview when building
 /// individual widget views.
 pub(crate) struct SharedWidgetCtx<'a> {
@@ -736,6 +760,7 @@ pub(crate) fn render_date_picker_static(
     min_date: Option<&str>,
     max_date: Option<&str>,
     validation: Option<lumina_ui::ValidationResult>,
+    a11y_label: Option<&str>,
     theme: &dyn Theme,
 ) -> View {
     let state = DatePickerState::new(parse_optional_date(value));
@@ -746,6 +771,9 @@ pub(crate) fn render_date_picker_static(
         .theme(theme);
     if !placeholder.is_empty() {
         dp = dp.placeholder(placeholder);
+    }
+    if let Some(lbl) = a11y_label {
+        dp = dp.label(lbl);
     }
     if monday_first {
         dp = dp.week_start(Weekday::Monday);
@@ -776,6 +804,7 @@ pub(crate) fn render_calendar_static(
     calendar_system: Option<crate::description::BuilderCalendarSystem>,
     min_date: Option<&str>,
     max_date: Option<&str>,
+    a11y_label: Option<&str>,
     theme: &dyn Theme,
 ) -> View {
     let start = parse_optional_date(value);
@@ -789,6 +818,9 @@ pub(crate) fn render_calendar_static(
         .show_today(show_today)
         .show_clear(show_clear)
         .theme(theme);
+    if let Some(lbl) = a11y_label {
+        cal = cal.label(lbl);
+    }
     if monday_first {
         cal = cal.week_start(Weekday::Monday);
     }
@@ -817,6 +849,7 @@ pub(crate) fn render_combobox_static(
     max_visible_chips: Option<usize>,
     width: Option<f32>,
     validation: Option<lumina_ui::ValidationResult>,
+    a11y_label: Option<&str>,
     theme: &dyn Theme,
 ) -> View {
     if multiple {
@@ -834,7 +867,7 @@ pub(crate) fn render_combobox_static(
         } else {
             placeholder
         };
-        return widgets::multi_combobox_static(
+        let v = widgets::multi_combobox_static(
             &selected_labels,
             ph,
             chip_mode,
@@ -843,6 +876,10 @@ pub(crate) fn render_combobox_static(
             width.unwrap_or(220.0),
             theme,
         );
+        return match a11y_label {
+            Some(lbl) => v.label(lbl),
+            None => v,
+        };
     }
 
     let option_refs: Vec<&str> = options.iter().map(|s| s.as_str()).collect();
@@ -852,6 +889,9 @@ pub(crate) fn render_combobox_static(
         .theme(theme);
     if !placeholder.is_empty() {
         cb = cb.placeholder(placeholder);
+    }
+    if let Some(lbl) = a11y_label {
+        cb = cb.label(lbl);
     }
     if let Some(v) = validation {
         cb = cb.validation(v);

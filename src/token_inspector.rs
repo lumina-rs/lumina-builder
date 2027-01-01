@@ -473,6 +473,7 @@ impl TokenInspectorState {
 
         // ── Sticky Header & Search Bar ──────────────────────────────────
         let search_box = text_input(&self.search)
+            .label("Filter tokens")
             .key("token-inspector-search")
             .placeholder("Filter tokens\u{2026}")
             .build()
@@ -876,6 +877,7 @@ impl TokenInspectorState {
             _ => "overlay-dim",
         };
         let name_input = text_input(&self.new_token_name)
+            .label("New token name")
             .key("token-add-name-input")
             .placeholder(placeholder)
             .on_submit(clone!([self => st], move |_| st.commit_add_custom_token()))
@@ -888,6 +890,7 @@ impl TokenInspectorState {
                 .build()
         } else if kind == 3 {
             number_input(&self.new_token_num)
+                .label("New token opacity")
                 .range(0.0, 1.0)
                 .step(0.05)
                 .precision(2)
@@ -895,6 +898,7 @@ impl TokenInspectorState {
                 .with_style(|s| s.width(68.0).flex_shrink(0.0))
         } else {
             number_input(&self.new_token_num)
+                .label("New token pixels")
                 .range(0.0, 256.0)
                 .step(1.0)
                 .precision(0)
@@ -1686,6 +1690,7 @@ impl TokenInspectorState {
                 let mut edit_row = vec![
                     label("Pixels").caption().build(),
                     number_input(&self.edit_scalar)
+                        .label("Spacing pixels")
                         .key("token-inline-spacing-input")
                         .range(NON_NEGATIVE.min, 256.0)
                         .step(1.0)
@@ -1822,6 +1827,7 @@ impl TokenInspectorState {
                 let mut edit_row = vec![
                     label("Radius (px)").caption().build(),
                     number_input(&self.edit_scalar)
+                        .label("Corner radius pixels")
                         .key("token-inline-radius-input")
                         .range(NON_NEGATIVE.min, 9999.0)
                         .step(1.0)
@@ -1941,6 +1947,7 @@ impl TokenInspectorState {
                         hstack([
                             label("Size (px)").caption().build(),
                             number_input(&self.edit_scalar)
+                                .label("Font size (px)")
                                 .key("token-inline-type-input")
                                 .range(FONT_SIZE.min, FONT_SIZE.max)
                                 .step(1.0)
@@ -1973,6 +1980,7 @@ impl TokenInspectorState {
                         hstack([
                             label("Line Height").caption().build(),
                             number_input(&self.edit_line_height)
+                                .label("Line Height")
                                 .key("token-inline-type-lh")
                                 .range(0.8, 2.5)
                                 .step(0.05)
@@ -2007,6 +2015,7 @@ impl TokenInspectorState {
                         hstack([
                             label("Letter Spacing").caption().build(),
                             number_input(&self.edit_letter_spacing)
+                                .label("Letter Spacing")
                                 .key("token-inline-type-tracking")
                                 .range(-4.0, 16.0)
                                 .step(0.1)
@@ -2080,6 +2089,7 @@ impl TokenInspectorState {
                         hstack([
                             label("Blur").caption().build(),
                             number_input(&self.edit_shadow_blur)
+                                .label("Shadow blur")
                                 .key("token-inline-shadow-blur")
                                 .range(0.0, 64.0)
                                 .step(1.0)
@@ -2108,6 +2118,7 @@ impl TokenInspectorState {
                                 .flex_fill(),
                             label("Y").caption().build(),
                             number_input(&self.edit_shadow_y)
+                                .label("Shadow Y offset")
                                 .key("token-inline-shadow-y")
                                 .range(-32.0, 48.0)
                                 .step(1.0)
@@ -2166,6 +2177,7 @@ impl TokenInspectorState {
                 let mut edit_row = vec![
                     label("Opacity").caption().build(),
                     number_input(&self.edit_scalar)
+                        .label("Opacity")
                         .key("token-inline-opacity-input")
                         .range(UNIT.min, UNIT.max)
                         .step(0.05)

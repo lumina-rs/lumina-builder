@@ -65,6 +65,7 @@ pub(super) fn build_repeater_editors(
             vstack(vec![
                 label("Collection").body().secondary().build(),
                 text_input(&coll_state)
+                    .label("Collection")
                     .placeholder("e.g. tasks")
                     .on_change({
                         let handle = ctx.handle();
@@ -89,6 +90,7 @@ pub(super) fn build_repeater_editors(
             vstack(vec![
                 label("Item Variable").body().secondary().build(),
                 text_input(&var_state)
+                    .label("Item Variable")
                     .placeholder("e.g. task")
                     .on_change({
                         let handle = ctx.handle();
@@ -113,6 +115,7 @@ pub(super) fn build_repeater_editors(
             vstack(vec![
                 label("Preview Count").body().secondary().build(),
                 widgets::number_input(&count_num)
+                    .label("Preview Count")
                     .range(1.0, PREVIEW_COUNT.max)
                     .step(1.0)
                     .on_change({
@@ -138,6 +141,7 @@ pub(super) fn build_repeater_editors(
             vstack(vec![
                 label("Key Field (optional)").body().secondary().build(),
                 text_input(&key_state)
+                    .label("Key Field")
                     .placeholder("e.g. id")
                     .on_change({
                         let handle = ctx.handle();
@@ -173,6 +177,7 @@ pub(super) fn build_repeater_editors(
 
         let mut sample_body: Vec<View> = vec![
             widgets::text_area(&sample_state)
+                .label("Sample Data JSON")
                 .key(format!("repeater-sample-json-{}", ctx.node_id))
                 .placeholder("[{\"id\": \"1\", \"name\": \"Item 1\"}]")
                 .rows(8)
@@ -287,6 +292,7 @@ pub(super) fn build_tooltip_editors(
         vstack(vec![
             label("Message").body().secondary().build(),
             text_input(&text_state)
+                .label("Tooltip message")
                 .placeholder("Hover tooltip text\u{2026}")
                 .on_change(clone!(
                     [handle, auto_shortcut => auto_sc],
@@ -347,6 +353,7 @@ pub(super) fn build_tooltip_editors(
                 .build()
                 .with_style(|s| s.width_percent(100.0).align(lumina::AlignItems::Center)),
             text_input(&sc_state)
+                .label("Shortcut Hint")
                 .placeholder(format!("e.g. {}", crate::shortcuts::save().display()))
                 .on_change({
                     let handle = ctx.handle();
@@ -395,6 +402,7 @@ pub(super) fn build_tooltip_editors(
         vstack(vec![
             label("Placement").body().secondary().build(),
             select_items_with_state(&placement_opts, &placement_state)
+                .label("Tooltip placement")
                 .theme(theme)
                 .build()
                 .fill_width(),
@@ -527,6 +535,7 @@ pub(super) fn build_accessibility_editors(
         vstack(vec![
             label("Accessible Label").body().secondary().build(),
             text_input(&label_state)
+                .label("Accessible Label")
                 .placeholder("Override screen reader name\u{2026}")
                 .on_change({
                     let handle = ctx.handle();
@@ -571,7 +580,9 @@ pub(super) fn build_accessibility_editors(
     items.push(
         vstack(vec![
             label("Semantic Role").body().secondary().build(),
-            select_items_with_state(&role_options, &role_state).build(),
+            select_items_with_state(&role_options, &role_state)
+                .label("Semantic Role")
+                .build(),
         ])
         .gap(Space::Xs)
         .build(),
@@ -584,6 +595,7 @@ pub(super) fn build_accessibility_editors(
         vstack(vec![
             label("Description").body().secondary().build(),
             text_input(&desc_state)
+                .label("Accessibility Description")
                 .placeholder("Extra context announced after role\u{2026}")
                 .on_change({
                     let handle = ctx.handle();
@@ -699,6 +711,7 @@ pub(super) fn build_validation_editors(
             .collect();
 
         let type_select = select_items_with_state(&type_opts, &type_state)
+            .label(format!("Validation rule {}", idx + 1))
             .theme(theme)
             .build()
             .flex_fill();
@@ -739,6 +752,7 @@ pub(super) fn build_validation_editors(
                         label("Min chars").caption().build(),
                         spacer().into(),
                         widgets::number_input(&min_num)
+                            .label("Min chars")
                             .range(NON_NEGATIVE.min, NON_NEGATIVE.max)
                             .step(1.0)
                             .width(88.0)
@@ -771,6 +785,7 @@ pub(super) fn build_validation_editors(
                         label("Max chars").caption().build(),
                         spacer().into(),
                         widgets::number_input(&max_num)
+                            .label("Max chars")
                             .range(1.0, NON_NEGATIVE.max)
                             .step(1.0)
                             .width(88.0)
@@ -799,6 +814,7 @@ pub(super) fn build_validation_editors(
             ValidationType::Pattern { pattern } => {
                 let pat_state = ctx.text_state(&format!("__val_pattern_{idx}__"), pattern);
                 let mut pat_input = text_input(&pat_state)
+                    .label("Regex Pattern")
                     .placeholder(r"^\S+@\S+\.\S+$")
                     .on_change({
                         let handle = ctx.handle();
@@ -833,6 +849,7 @@ pub(super) fn build_validation_editors(
                 let min_col = vstack(vec![
                     label("Min").caption().build(),
                     widgets::number_input(&min_num)
+                        .label("Range minimum")
                         .range(NUMBER.min, NUMBER.max)
                         .step(1.0)
                         .on_change({
@@ -869,6 +886,7 @@ pub(super) fn build_validation_editors(
                 let max_col = vstack(vec![
                     label("Max").caption().build(),
                     widgets::number_input(&max_num)
+                        .label("Range maximum")
                         .range(NUMBER.min, NUMBER.max)
                         .step(1.0)
                         .on_change({
@@ -918,6 +936,7 @@ pub(super) fn build_validation_editors(
             vstack(vec![
                 label("Error Message").caption().build(),
                 text_input(&msg_state)
+                    .label("Error Message")
                     .placeholder(rule.rule.default_message())
                     .on_change({
                         let handle = ctx.handle();
@@ -1007,6 +1026,7 @@ pub(super) fn build_validation_editors(
             vstack(vec![
                 label("Validate Trigger").body().secondary().build(),
                 select_items_with_state(&trig_opts, &trig_state)
+                    .label("Validate Trigger")
                     .theme(theme)
                     .build()
                     .fill_width(),
@@ -1130,6 +1150,7 @@ pub(super) fn build_states_editors(
                     .focusable(false)
                     .child(
                         text_input(&inspector.rename_state_buf)
+                            .label("Rename state")
                             .key("inspector-rename-state-input")
                             .placeholder("state_name")
                             .request_focus()
@@ -1321,6 +1342,7 @@ pub(super) fn build_states_editors(
                 .focusable(false)
                 .child(
                     text_input(&inspector.new_state_name)
+                        .label("New state name")
                         .key("inspector-new-state-input")
                         .placeholder("e.g. loading, error, empty")
                         .request_focus()

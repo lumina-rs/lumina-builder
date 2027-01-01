@@ -2192,6 +2192,9 @@ impl<'a> Lowerer<'a> {
                             label_expr,
                         ],
                     );
+                    if let Some(a11y) = node.accessibility.effective_label() {
+                        e = e.method("a11y_label", vec![string(a11y)]);
+                    }
                     if disabled {
                         e = e.method("disabled", vec![Expr::atom("true")]);
                     }
@@ -2199,6 +2202,9 @@ impl<'a> Lowerer<'a> {
                         .method("on_click", vec![handler(&event, "move ||")])
                 } else if let Some(bound_checked) = bound_opt_val_ctx(node, "checked", None, ctx) {
                     let mut e = Expr::call("checkbox", vec![bound_checked, label_expr]);
+                    if let Some(a11y) = node.accessibility.effective_label() {
+                        e = e.method("a11y_label", vec![string(a11y)]);
+                    }
                     if disabled {
                         e = e.method("disabled", vec![Expr::atom("true")]);
                     }
@@ -2218,6 +2224,9 @@ impl<'a> Lowerer<'a> {
                         "checkbox",
                         vec![Expr::atom(format!("{field}.get()")), label_expr],
                     );
+                    if let Some(a11y) = node.accessibility.effective_label() {
+                        e = e.method("a11y_label", vec![string(a11y)]);
+                    }
                     if disabled {
                         e = e.method("disabled", vec![Expr::atom("true")]);
                     }
@@ -2279,6 +2288,9 @@ impl<'a> Lowerer<'a> {
                     (format!("&{field}"), Some(field))
                 };
                 let mut e = Expr::call("toggle", vec![Expr::atom(field_ref), label_expr]);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    e = e.method("a11y_label", vec![string(a11y)]);
+                }
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
                 }
@@ -2311,6 +2323,9 @@ impl<'a> Lowerer<'a> {
                     "radio_group",
                     vec![options_slice(options), Expr::atom(format!("&{field}"))],
                 );
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    e = e.method("label", vec![string(a11y)]);
+                }
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
                 }
@@ -2369,7 +2384,11 @@ impl<'a> Lowerer<'a> {
                 if *icon_only {
                     e = e.method("icon_only", vec![Expr::atom("true")]);
                 }
-                if let Some(lbl) = label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(lbl) = node
+                    .accessibility
+                    .effective_label()
+                    .or_else(|| label.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+                {
                     e = e.method("label", vec![string(lbl)]);
                 }
                 if disabled {
@@ -2409,6 +2428,9 @@ impl<'a> Lowerer<'a> {
                 if let Some(s_expr) = bound_opt_val_ctx(node, "step", step.map(num), ctx) {
                     e = e.method("step", vec![s_expr]);
                 }
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    e = e.method("label", vec![string(a11y)]);
+                }
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
                 }
@@ -2446,6 +2468,9 @@ impl<'a> Lowerer<'a> {
                     ctx,
                 ) {
                     e = e.method("placeholder", vec![ph]);
+                }
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    e = e.method("label", vec![string(a11y)]);
                 }
                 if *password {
                     e = e.method(
@@ -2558,6 +2583,9 @@ impl<'a> Lowerer<'a> {
                 ) {
                     e = e.method("placeholder", vec![ph]);
                 }
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    e = e.method("label", vec![string(a11y)]);
+                }
                 if let Some(r) = rows {
                     e = e.method("rows", vec![Expr::atom(r.to_string())]);
                 }
@@ -2615,6 +2643,9 @@ impl<'a> Lowerer<'a> {
                     )
                 };
                 let mut e = Expr::call("number_input", vec![Expr::atom(format!("&{field}"))]);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    e = e.method("label", vec![string(a11y)]);
+                }
                 if let (Some(lo), Some(hi)) = (
                     bound_opt_val_ctx(node, "min", min.map(num), ctx),
                     bound_opt_val_ctx(node, "max", max.map(num), ctx),
@@ -2687,6 +2718,9 @@ impl<'a> Lowerer<'a> {
                     self.claim(node, ctx, "DatePickerState", &seed)
                 };
                 let mut e = Expr::call("date_picker", vec![Expr::atom(format!("&{field}"))]);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    e = e.method("label", vec![string(a11y)]);
+                }
                 if let Some(ph) = bound_opt_str_ctx(
                     node,
                     "placeholder",
@@ -2793,6 +2827,9 @@ impl<'a> Lowerer<'a> {
                     self.claim(node, ctx, "CalendarState", &seed)
                 };
                 let mut e = Expr::call("calendar", vec![Expr::atom(format!("&{field}"))]);
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    e = e.method("label", vec![string(a11y)]);
+                }
                 if *show_today {
                     e = e.method("show_today", vec![Expr::atom("true")]);
                 }
@@ -2866,6 +2903,9 @@ impl<'a> Lowerer<'a> {
                 ) {
                     e = e.method("placeholder", vec![ph]);
                 }
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    e = e.method("label", vec![string(a11y)]);
+                }
                 if style.monospace == Some(true) {
                     e = e.method0("monospace");
                 }
@@ -2918,6 +2958,9 @@ impl<'a> Lowerer<'a> {
                         "multi_combobox",
                         vec![options_slice(options), Expr::atom(format!("&{field}"))],
                     );
+                    if let Some(a11y) = node.accessibility.effective_label() {
+                        e = e.method("label", vec![string(a11y)]);
+                    }
                     if let Some(ph) = bound_opt_str_ctx(
                         node,
                         "placeholder",
@@ -2974,6 +3017,9 @@ impl<'a> Lowerer<'a> {
                         "combobox",
                         vec![options_slice(options), Expr::atom(format!("&{field}"))],
                     );
+                    if let Some(a11y) = node.accessibility.effective_label() {
+                        e = e.method("label", vec![string(a11y)]);
+                    }
                     if let Some(ph) = bound_opt_str_ctx(
                         node,
                         "placeholder",
@@ -3165,6 +3211,9 @@ impl<'a> Lowerer<'a> {
                     "tabs",
                     vec![options_slice(labels), Expr::atom(format!("&{field}"))],
                 );
+                if let Some(a11y) = node.accessibility.effective_label() {
+                    e = e.method("label", vec![string(a11y)]);
+                }
                 if disabled {
                     e = e.method("disabled", vec![Expr::atom("true")]);
                 }
@@ -5052,7 +5101,9 @@ fn apply_accessibility(node: &WidgetNode, mut expr: Expr) -> Expr {
     if let Some(role) = node.accessibility.role {
         expr = expr.method("role", vec![Expr::atom(role.rust_expr())]);
     }
-    if let Some(label) = node.accessibility.effective_label() {
+    if !crate::widget_render::widget_consumes_a11y_label(&node.widget)
+        && let Some(label) = node.accessibility.effective_label()
+    {
         expr = expr.method("label", vec![string(label)]);
     }
     if let Some(desc) = node.accessibility.effective_description() {
@@ -6544,6 +6595,158 @@ mod tests {
         assert_eq!(
             build_repeater_key_format(&stack, "item", "idx", 0, 1),
             "format!(\"main.group.{}.item.{idx}\", group.id)"
+        );
+    }
+
+    #[test]
+    fn validated_form_inputs_and_controls_emit_pre_build_a11y_labels() {
+        use crate::description::{ValidationRule, ValidationType};
+
+        let mut proj = Project::new("A11yFormExport");
+        let req = || {
+            vec![ValidationRule::with_default_message(
+                ValidationType::Required,
+            )]
+        };
+
+        let email = WidgetNode::new(Widget::TextInput {
+            placeholder: "you@example.com".into(),
+            value: String::new(),
+            spellcheck: false,
+            password: false,
+            reveal_toggle: false,
+            clearable: false,
+            leading_icon: None,
+        })
+        .with_a11y_label("Email address")
+        .with_validation(req());
+
+        let bio = WidgetNode::new(Widget::TextArea {
+            placeholder: "Tell us about yourself".into(),
+            value: String::new(),
+            rows: Some(4),
+            spellcheck: false,
+        })
+        .with_a11y_label("Biography")
+        .with_validation(req());
+
+        let port = WidgetNode::new(Widget::NumberInput {
+            value: 8080.0,
+            min: Some(1.0),
+            max: Some(65535.0),
+            step: Some(1.0),
+            precision: Some(0),
+        })
+        .with_a11y_label("Listen port")
+        .with_validation(req());
+
+        let region = WidgetNode::new(Widget::Select {
+            options: vec!["US East".into(), "EU West".into()],
+            selected: None,
+            placeholder: "Choose region".into(),
+        })
+        .with_a11y_label("Deploy region")
+        .with_validation(req());
+
+        let volume = WidgetNode::new(Widget::Slider {
+            min: 0.0,
+            max: 100.0,
+            value: 50.0,
+            step: Some(5.0),
+        })
+        .with_a11y_label("Alert volume");
+
+        let plan = WidgetNode::new(Widget::RadioGroup {
+            options: vec!["Free".into(), "Pro".into()],
+            selected: 0,
+        })
+        .with_a11y_label("Billing plan");
+
+        let tabs_node = WidgetNode::new(Widget::Tabs {
+            labels: vec!["Overview".into(), "Activity".into()],
+            active: 0,
+        })
+        .with_a11y_label("Account sections");
+
+        let toggle_node = WidgetNode::new(Widget::Toggle {
+            label: String::new(),
+            on: true,
+        })
+        .with_a11y_label("Auto-update");
+
+        let checkbox_node = WidgetNode::new(Widget::Checkbox {
+            label: String::new(),
+            checked: false,
+        })
+        .with_a11y_label("Accept terms");
+
+        let panel_node =
+            WidgetNode::new(Widget::Panel { glass: None }).with_a11y_label("Summary card");
+
+        proj.screens[0].root.children.extend([
+            email,
+            bio,
+            port,
+            region,
+            volume,
+            plan,
+            tabs_node,
+            toggle_node,
+            checkbox_node,
+            panel_node,
+        ]);
+
+        let generated = crate::export::generate(&proj).expect("generate crate");
+        assert!(
+            generated
+                .cargo_toml
+                .contains("lumina-ui = { version = \"0.4.4\""),
+            "exported Cargo.toml must require lumina-ui >= 0.4.4:\n{}",
+            generated.cargo_toml
+        );
+
+        let ui = &generated.ui_rs;
+        for name in [
+            "Email address",
+            "Biography",
+            "Listen port",
+            "Deploy region",
+            "Alert volume",
+            "Billing plan",
+            "Account sections",
+        ] {
+            let needle = format!(".label(\"{name}\")");
+            assert!(
+                ui.contains(&needle),
+                "expected pre-.build() {needle} in ui.rs:\n{ui}"
+            );
+            assert!(
+                !ui.contains(&format!(".build(){needle}")),
+                "{needle} must be emitted before .build(), not after:\n{ui}"
+            );
+            assert_eq!(
+                ui.matches(&needle).count(),
+                1,
+                "{needle} must not be duplicated after .build():\n{ui}"
+            );
+        }
+
+        for name in ["Auto-update", "Accept terms"] {
+            let needle = format!(".a11y_label(\"{name}\")");
+            assert!(
+                ui.contains(&needle),
+                "expected pre-.build() {needle} in ui.rs:\n{ui}"
+            );
+            assert!(
+                !ui.contains(&format!(".label(\"{name}\")")),
+                "Toggle/Checkbox must use .a11y_label(\"{name}\") without post-.build() .label:\n{ui}"
+            );
+        }
+
+        // Non-form containers still receive post-.build() .label(...) from apply_accessibility.
+        assert!(
+            ui.contains(".label(\"Summary card\")"),
+            "Panel should still receive post-.build() .label:\n{ui}"
         );
     }
 }
